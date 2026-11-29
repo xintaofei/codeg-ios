@@ -48,7 +48,7 @@ struct ServerVersionNotice: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
             }
-        } else if scope == .all, capabilities.status == .checking {
+        } else if scope == .all, capabilities.isChecking {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).tint(Theme.textSecondary)
                 Text("Checking the server version…")

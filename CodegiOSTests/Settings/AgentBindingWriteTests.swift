@@ -4,7 +4,7 @@ import Testing
 
 /// A server stand-in for the agent settings writes: answers the lists from
 /// whatever the test (the "desktop") last set, and records every write.
-private actor RecordingBackend: AgentSettingsBackend {
+actor RecordingBackend: AgentSettingsBackend {
     var agents: [AcpAgentInfo]
     var providers: [ModelProviderInfo]
     private(set) var envWrites: [UpdateAgentEnvBody] = []

@@ -53,6 +53,9 @@ final class ServerEventHub {
     /// Called on every successful connect after the first of a `maintain` run
     /// (a reconnect) — the app re-reads the server version then.
     @ObservationIgnored var onReconnect: (@MainActor () -> Void)?
+    /// Called when a connected socket to the given server drops (not when a
+    /// connect attempt fails).
+    @ObservationIgnored var onDisconnect: (@MainActor (ServerIdentity) -> Void)?
 
     private struct Subscriber {
         let channels: Set<String>
@@ -120,6 +123,9 @@ final class ServerEventHub {
                 }
             }
             stream.close()
+            // A socket that was up went down: the server may come back as
+            // another version, so gated writes wait for the re-read.
+            if state == .connected { onDisconnect?(identity) }
             if Task.isCancelled { break }
             failures += 1
             let delay = Self.backoffDelay(afterFailures: failures)

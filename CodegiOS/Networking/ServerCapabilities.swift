@@ -210,6 +210,15 @@ final class ServerCapabilities {
     private(set) var identityEpoch = 0
     /// Routes the current server answered with codeg's own 501.
     private(set) var unsupportedRoutes: Set<String> = []
+    /// The connection may have changed under the same identity (the event
+    /// socket dropped or reconnected, the app came back to the foreground —
+    /// the server may have been restarted as another version at the same
+    /// address): until a `/health` read since then confirms the version,
+    /// every gated feature reads `.unknown` and `gate()` throws. The last
+    /// reported version stays readable for display.
+    private(set) var awaitingRecheck = false
+    /// Why the re-check failed, while `awaitingRecheck` (writes stay off).
+    private(set) var recheckFailure: String?
 
     @ObservationIgnored private let fetcher: VersionFetcher
     @ObservationIgnored private var generation = 0
@@ -242,17 +251,24 @@ final class ServerCapabilities {
         return version < Self.minimumVersion
     }
 
-    /// Why the version isn't known, when `/health` failed.
+    /// Why the version isn't known — or, after a re-check failed, can't be
+    /// trusted for writes.
     var failureReason: String? {
         if case .failed(let reason) = status { return reason }
-        return nil
+        return awaitingRecheck ? recheckFailure : nil
+    }
+
+    /// A `/health` read is (or should be) under way before gated writes can
+    /// go out again.
+    var isChecking: Bool {
+        status == .checking || (awaitingRecheck && recheckFailure == nil)
     }
 
     /// Whether the server is at least `version`. `.unknown` while the version
     /// is; below the app's minimum, `.unsupported` whatever is asked — nothing
     /// is offered on such a server.
     func atLeast(_ version: SemVer) -> CapabilityState {
-        guard let current = self.version else { return .unknown }
+        guard let current = self.version, !awaitingRecheck else { return .unknown }
         if current < Self.minimumVersion { return .unsupported }
         return current >= version ? .supported : .unsupported
     }
@@ -331,6 +347,8 @@ final class ServerCapabilities {
         identity = next
         identityEpoch += 1
         unsupportedRoutes = []
+        awaitingRecheck = false
+        recheckFailure = nil
         fetchTask?.cancel()
         fetchTask = nil
         generation += 1
@@ -343,13 +361,26 @@ final class ServerCapabilities {
     }
 
     /// Re-read `/health` for the current identity (retry, foreground, socket
-    /// reconnect). A known version stays readable while the re-read is in
-    /// flight; a failed one shows "checking" again.
+    /// reconnect). Until the answer lands, gated writes are off
+    /// (`awaitingRecheck`): the same address may now be another version — a
+    /// rolled-back server would take `preflight` as a real delete. The known
+    /// version stays readable for display. A read already in flight is
+    /// superseded: it may have been sent before the change.
     func refresh() {
-        // A read already in flight answers for now.
-        guard identity != nil, fetchTask == nil else { return }
+        guard identity != nil else { return }
+        if case .known = status { awaitingRecheck = true }
+        recheckFailure = nil
         if case .failed = status { status = .checking }
         fetch()
+    }
+
+    /// The event socket to the selected server dropped: the server may come
+    /// back as another version, so gated writes wait for the re-read the
+    /// reconnect (or a retry) brings.
+    func connectionLost(identity lost: ServerIdentity) {
+        // A socket to a server already left says nothing about this one.
+        guard lost == identity, case .known = status else { return }
+        awaitingRecheck = true
     }
 
     private func fetch() {
@@ -380,13 +411,19 @@ final class ServerCapabilities {
             }
             if version != parsed { unsupportedRoutes = [] }
             status = .known(parsed, reported: reported)
+            awaitingRecheck = false
+            recheckFailure = nil
         case .failure(let error):
             if error is CancellationError { return }
-            // A re-read that fails keeps the version already known for this
-            // identity (the server didn't change under the same address and
-            // token by failing to answer); only "nothing known yet" fails.
-            if version != nil { return }
             let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            // A re-read that fails keeps the version already known for display,
+            // but writes stay off until one succeeds: whatever answers at this
+            // address now may not be the server that version came from.
+            if version != nil {
+                awaitingRecheck = true
+                recheckFailure = reason
+                return
+            }
             status = .failed(reason: reason)
         }
     }

@@ -241,6 +241,9 @@ private let aNewURL = ServerIdentity(profileID: profile, baseURL: URL(string: "h
         await health.resolve(a, .failure(HealthDown()))
         await task?.value
         #expect(caps.version == SemVer(0, 50, 1))
+        // …for display only: until a re-read succeeds, gated writes stay off.
+        #expect(caps.state(.skillsCreateAndTwoStepDelete) == .unknown)
+        #expect(caps.failureReason == "Could not connect to the server.")
     }
 
     // MARK: - 501 marks

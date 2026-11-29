@@ -84,6 +84,7 @@ final class AppModel {
         // A reconnect may be a restarted — possibly upgraded — server.
         let capabilities = self.capabilities
         events.onReconnect = { capabilities.refresh() }
+        events.onDisconnect = { capabilities.connectionLost(identity: $0) }
     }
 
     var selectedServer: ServerProfile? {
