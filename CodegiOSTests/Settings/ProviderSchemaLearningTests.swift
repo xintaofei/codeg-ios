@@ -278,6 +278,86 @@ private actor EmptyV2Server: ModelProvidersBackend {
     }
 }
 
+/// A server mid-upgrade: lists answer from what the test set (V1 rows, then
+/// the upgraded V2 rows); a delete waits for the test and then fails.
+private actor UpgradingServer: ModelProvidersBackend {
+    let serverEndpoint: ServerEndpoint?
+    init(at endpoint: ServerEndpoint) { serverEndpoint = endpoint }
+    var rows: [ModelProviderInfo] = [HeldWriteV1Server.provider]
+    private var heldDelete: CheckedContinuation<Void, Never>?
+
+    func set(rows: [ModelProviderInfo]) { self.rows = rows }
+    func listModelProviders() async throws -> [ModelProviderInfo] { rows }
+    func deleteModelProvider(id: Int) async throws {
+        await withCheckedContinuation { heldDelete = $0 }
+        throw APIError.from(status: 400, body: Data(#"{"code":"invalid_input","message":"PROVIDER_IN_USE:Claude Code"}"#.utf8))
+    }
+    func waitForDelete() async { while heldDelete == nil { await Task.yield() } }
+    func failDelete() { heldDelete?.resume(); heldDelete = nil }
+    func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema { schema }
+    func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema) {
+        (0, schema)
+    }
+}
+
+@MainActor
+@Suite struct ProviderDeleteRollbackTests {
+    private static let a = ServerIdentity(profileID: UUID(), baseURL: URL(string: "http://10.0.0.2:3080")!, token: "ta")
+    private static let v2Provider = ModelProviderInfo(
+        id: 1, name: "Old", schema: .v2,
+        endpoints: [ProviderEndpoint(protocol: .anthropicMessages, baseUrl: "https://a")])
+
+    /// A delete is confirmed while V1 rows show; the server is confirmed
+    /// upgraded and the re-read lists the V2 rows; then the delete fails. The
+    /// rollback doesn't put the V1 rows back over the newer list (nor under
+    /// its ticket): the rows and the next Add stay V2.
+    @Test func aFailedDeleteAfterANewerListLeavesTheNewerList() async throws {
+        let reported = ReportedVersion("0.50.0")
+        let caps = ServerCapabilities(fetcher: { _ in await reported.value })
+        caps.setIdentity(Self.a)
+        await caps.fetchTask?.value
+        let server = UpgradingServer(at: ServerEndpoint(Self.a))
+        let page = ModelProvidersSettingsModel(backend: server, capabilities: caps)
+        await page.load()
+        #expect(page.items.map(\.schema) == [.v1])
+
+        let delete = Task { await page.delete(page.items[0]) }
+        await server.waitForDelete()
+
+        await reported.set("0.50.1")
+        caps.refresh()
+        await caps.fetchTask?.value
+        await server.set(rows: [Self.v2Provider])
+        await page.load()                         // the re-read the reading change starts
+        #expect(page.items.map(\.schema) == [.v2])
+
+        await server.failDelete()
+        await delete.value
+        #expect(page.refreshError != nil)
+        #expect(page.items.map(\.schema) == [.v2])
+        #expect(page.writeSchema(caps) == .v2)
+    }
+
+    /// With no newer list, a failed delete restores the rows — and with them
+    /// the reading they were listed under.
+    @Test func aFailedDeleteRestoresTheRowsWithTheirTicket() async throws {
+        let caps = ServerCapabilities(fetcher: { _ in "0.50.0" })
+        caps.setIdentity(Self.a)
+        await caps.fetchTask?.value
+        let server = UpgradingServer(at: ServerEndpoint(Self.a))
+        let page = ModelProvidersSettingsModel(backend: server, capabilities: caps)
+        await page.load()
+        let before = page.listing
+        let delete = Task { await page.delete(page.items[0]) }
+        await server.waitForDelete()
+        #expect(page.items.isEmpty)
+        await server.failDelete()
+        await delete.value
+        #expect(page.listing == before)
+        #expect(page.writeSchema(caps) == .v1)
+    }
+}
+
 private actor ReportedVersion {
     private(set) var value: String
     init(_ value: String) { self.value = value }

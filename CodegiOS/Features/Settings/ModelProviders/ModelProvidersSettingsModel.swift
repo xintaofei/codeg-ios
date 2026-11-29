@@ -46,10 +46,22 @@ final class ModelProvidersSettingsModel {
     enum Phase: Equatable { case loading, loaded, failed(String) }
 
     private(set) var phase: Phase = .loading
-    private(set) var items: [ModelProviderInfo] = []
+    /// The rows shown and the reading they were listed under, as ONE value:
+    /// whatever replaces or restores the rows replaces or restores their
+    /// ticket with them. `generation` counts applied lists, so an optimistic
+    /// edit knows whether a newer list landed under it.
+    struct Listing: Equatable {
+        var rows: [ModelProviderInfo] = []
+        var ticket: ServerCapabilities.ReadingTicket?
+        var generation = 0
+    }
+
+    private(set) var listing = Listing()
+
+    var items: [ModelProviderInfo] { listing.rows }
     /// The reading `items` was listed under. Its shape decides a write only
     /// while that reading is still current.
-    private var itemsTicket: ServerCapabilities.ReadingTicket?
+    private var itemsTicket: ServerCapabilities.ReadingTicket? { listing.ticket }
     var refreshError: String?
     /// Transient confirmation (e.g. affected-sessions notice), auto-dismissed.
     var toast: String?
@@ -153,8 +165,7 @@ final class ModelProvidersSettingsModel {
             // server, or this one at another version) is not this server's
             // now; the re-read the change starts brings the current one.
             if let ticket, let caps = capabilities, !isCurrent(ticket, caps) { return }
-            items = listed
-            itemsTicket = ticket
+            listing = Listing(rows: listed, ticket: ticket, generation: listing.generation + 1)
             if let shape = listed.first?.schema { learn(shape, under: ticket) }
             phase = .loaded
             refreshError = nil
@@ -219,12 +230,16 @@ final class ModelProvidersSettingsModel {
 
     func delete(_ provider: ModelProviderInfo) async {
         guard let backend else { return }
-        let previous = items
-        items.removeAll { $0.id == provider.id }
+        let previous = listing
+        listing.rows.removeAll { $0.id == provider.id }
         do {
             try await backend.deleteModelProvider(id: provider.id)
         } catch {
-            items = previous
+            // Put the rows back — with the ticket they were listed under —
+            // unless a newer list landed meanwhile: that one is the truth now,
+            // and restoring older rows over it would let their shape decide
+            // the next write under its reading.
+            if listing.generation == previous.generation { listing = previous }
             refreshError = Self.deleteErrorMessage(error)
         }
     }
