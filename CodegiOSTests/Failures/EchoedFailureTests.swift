@@ -108,3 +108,42 @@ import Testing
         #expect(none.failure == nil)
     }
 }
+
+/// A reconnect that fell back to the snapshot: the server sends the running
+/// turn's content with the echoed account already taken out — possibly
+/// nothing left — and `turn_error`. The turn on screen takes both.
+@MainActor
+@Suite struct ReconnectSnapshotFailureTests {
+    private func texts(_ live: LiveTurn) -> [String] {
+        live.segments.compactMap { if case .text(let run) = $0 { return run.fullText }; return nil }
+    }
+
+    @Test func anEmptiedSnapshotReplacesTheEchoAndKeepsTheFailure() {
+        let account = "You have exhausted your quota."
+        let live = LiveTurn()
+        live.appendText(account)               // streamed before the socket dropped
+        let rebuilt = LiveTurn()               // the snapshot: content [], turn_error set
+        #expect(SessionDetailViewModel.adoptSnapshotTurn(rebuilt, failure: account, into: live, turnActive: true))
+        #expect(live.segments.isEmpty)
+        #expect(live.errorMessage == account)
+        #expect(live.errorFromAgent)
+    }
+
+    @Test func aSnapshotWithContentKeepsTheFailureToo() {
+        let live = LiveTurn()
+        live.appendText("Let me look first.You have exhausted your quota.")
+        let rebuilt = LiveTurn()
+        rebuilt.appendText("Let me look first.")
+        SessionDetailViewModel.adoptSnapshotTurn(rebuilt, failure: "You have exhausted your quota.", into: live, turnActive: true)
+        #expect(texts(live) == ["Let me look first."])
+        #expect(live.errorMessage == "You have exhausted your quota.")
+    }
+
+    @Test func anEmptySnapshotWithoutAFailureLeavesTheTurn() {
+        let live = LiveTurn()
+        live.appendText("still streaming")
+        #expect(!SessionDetailViewModel.adoptSnapshotTurn(LiveTurn(), failure: nil, into: live, turnActive: true))
+        #expect(texts(live) == ["still streaming"])
+        #expect(live.errorMessage == nil)
+    }
+}

@@ -3524,6 +3524,22 @@ final class SessionDetailViewModel {
         requestScrollToBottom()
     }
 
+    /// A reconnect's snapshot of the running turn, applied to the turn on
+    /// screen: its content is the whole of what streamed, so it replaces this
+    /// turn's — even when it is EMPTY because the server took the agent's
+    /// echoed failure account out of it (`turn_error` set) — and that failure
+    /// becomes this turn's line, in the agent's words. A snapshot with no
+    /// content and no failure leaves the turn as it is. Returns whether the
+    /// failure line was set.
+    @discardableResult
+    static func adoptSnapshotTurn(_ rebuilt: LiveTurn, failure: String?, into live: LiveTurn, turnActive: Bool) -> Bool {
+        if !rebuilt.segments.isEmpty || failure != nil {
+            live.adoptContent(from: rebuilt)
+        }
+        guard let failure, turnActive else { return false }
+        return live.recordFailure(failure, details: nil, fromAgent: true)
+    }
+
     /// A terminal session failure on the running turn: its failure line, in
     /// the agent's own words when it gave any. When the agent also sent those
     /// words as the reply's text (`echoedInReply`, Antigravity), that copy
@@ -3691,8 +3707,10 @@ final class SessionDetailViewModel {
         // Its in-flight reply is then the whole of what streamed, gap
         // included; before that it is the other turn's, which this reply
         // must not take.
-        if live.serverTurnStarted, let rebuilt = buildLiveTurn(from: snap), !rebuilt.segments.isEmpty {
-            live.adoptContent(from: rebuilt)
+        if live.serverTurnStarted, let rebuilt = buildLiveTurn(from: snap) {
+            if Self.adoptSnapshotTurn(rebuilt, failure: snap.liveMessage?.failure, into: live, turnActive: isTurnActive) {
+                sendState = .error(live.errorMessage ?? "")
+            }
         }
         // After the adopt: a restored permission borrows from the live call it is
         // about, which may have arrived only in the gap.
