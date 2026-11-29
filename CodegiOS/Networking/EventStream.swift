@@ -78,6 +78,11 @@ enum WSServerMessage: Decodable, Sendable {
 /// `frames`. Lifecycle: `start()` → await `.ready` → `attach(...)` → consume
 /// `.event` frames → `close()`. Reconnection is the caller's responsibility
 /// (Phase 1 reconnects by creating a fresh stream).
+///
+/// The socket multiplexes the attach protocol (`{type, …}`) with the legacy
+/// global firehose (`{channel, payload}`, `web/ws.rs`) that every socket gets.
+/// Only a stream opened with `deliversChannels` (the `ServerEventHub`) passes
+/// firehose frames on as `.channel`; a session's stream never sees one.
 final class EventStream: @unchecked Sendable {
     enum Frame: Sendable {
         case ready
@@ -86,6 +91,8 @@ final class EventStream: @unchecked Sendable {
         case event(EventEnvelope)
         case detached(reason: String)
         case pong
+        /// A firehose frame other than `__ready__`, payload keys verbatim.
+        case channel(name: String, payload: JSONValue)
         case closed(reason: String?)
     }
 
@@ -97,6 +104,7 @@ final class EventStream: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionWebSocketTask?
     private var isClosed = false
+    private let deliversChannels: Bool
 
     /// Dedicated session for the long-lived event socket. `URLSession.shared`'s
     /// default `timeoutIntervalForRequest` (60s) is an *inactivity* timeout that,
@@ -120,9 +128,15 @@ final class EventStream: @unchecked Sendable {
     /// the socket is gone, and we surface that as a `.closed` frame.
     private static let pingInterval: TimeInterval = 20
 
-    init(baseURL: URL, token: String, session: URLSession = EventStream.streamSession) {
+    init(
+        baseURL: URL,
+        token: String,
+        session: URLSession = EventStream.streamSession,
+        deliversChannels: Bool = false
+    ) {
         self.token = token
         self.session = session
+        self.deliversChannels = deliversChannels
         self.url = EventStream.websocketURL(from: baseURL)
         var captured: AsyncStream<Frame>.Continuation!
         self.frames = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
@@ -227,27 +241,36 @@ final class EventStream: @unchecked Sendable {
         case .data(let d): data = d
         @unknown default: return
         }
-        decode(data)
+        ingest(data)
     }
 
-    private func decode(_ data: Data) {
-        // The socket multiplexes the legacy firehose ({channel, payload}) with
-        // the attach protocol ({type, ...}). Route on which key is present.
+    /// Yield the frame in `data`, if it is one this stream passes on
+    /// (internal so tests can feed frames without a socket).
+    func ingest(_ data: Data) {
+        guard let frame = Self.parseFrame(data) else { return }
+        if case .channel = frame, !deliversChannels { return }
+        continuation.yield(frame)
+    }
+
+    /// Parse one text frame. Routes on which key is present: `channel` (the
+    /// legacy firehose, `__ready__` included) or `type` (the attach protocol).
+    /// Nil for anything unrecognized.
+    static func parseFrame(_ data: Data) -> Frame? {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let channel = obj["channel"] as? String {
-                if channel == "__ready__" { continuation.yield(.ready) }
-                return // ignore other legacy global events in Phase 1
+                if channel == "__ready__" { return .ready }
+                return .channel(name: channel, payload: JSONValue(jsonObject: obj["payload"] ?? NSNull()))
             }
-            guard obj["type"] is String else { return }
+            guard obj["type"] is String else { return nil }
         }
-        guard let message = try? CodegJSON.decoder.decode(WSServerMessage.self, from: data) else { return }
+        guard let message = try? CodegJSON.decoder.decode(WSServerMessage.self, from: data) else { return nil }
         switch message {
-        case .snapshot(let snapshot): continuation.yield(.snapshot(snapshot))
-        case .replay(let events): continuation.yield(.replay(events))
-        case .event(let envelope): continuation.yield(.event(envelope))
-        case .detached(let reason): continuation.yield(.detached(reason: reason))
-        case .pong: continuation.yield(.pong)
-        case .unknown: break
+        case .snapshot(let snapshot): return .snapshot(snapshot)
+        case .replay(let events): return .replay(events)
+        case .event(let envelope): return .event(envelope)
+        case .detached(let reason): return .detached(reason: reason)
+        case .pong: return .pong
+        case .unknown: return nil
         }
     }
 

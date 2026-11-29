@@ -57,6 +57,7 @@ struct RootView: View {
         .environment(\.openCodegConversation, OpenConversationAction { model.open(.conversation($0)) })
         // The selected server's capabilities, for every screen and sheet.
         .environment(model.capabilities)
+        .environment(model.events)
         .preferredColorScheme(appearance.mode.colorScheme)
         .onOpenURL { model.handle(url: $0) }
         .onChange(of: horizontalSizeClass, initial: true) { _, size in
@@ -92,9 +93,23 @@ struct RootView: View {
             guard scenePhase == .active else { return }
             await model.activity.autoRefresh(client: model.selectedClient())
         }
+        // The global event socket: open while the app is in the foreground
+        // with a server selected; closed in the background, and reopened
+        // against the new server when the identity changes.
+        .task(id: EventHubKey(identity: model.serverIdentity, foreground: scenePhase != .background)) {
+            guard scenePhase != .background, let identity = model.serverIdentity else { return }
+            await model.events.maintain(identity)
+        }
         .sheet(isPresented: $model.serversSheetPresented) {
             ManageServersSheet(store: model.serverStore, selectedServerID: $model.selectedServerID)
         }
+    }
+
+    /// Identity for the event hub's `.task`: the server it talks to, and
+    /// whether the app is in the foreground.
+    private struct EventHubKey: Equatable {
+        let identity: ServerIdentity?
+        let foreground: Bool
     }
 
     /// Identity for the activity poller's `.task` — composes everything that

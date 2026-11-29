@@ -18,6 +18,10 @@ final class AppModel {
     /// Follows `serverIdentity` (RootView feeds it).
     let capabilities = ServerCapabilities()
 
+    /// The selected server's global event socket (plan §3.3). RootView keeps it
+    /// connected in the foreground; screens subscribe by channel.
+    let events = ServerEventHub()
+
     // MARK: - Server selection
 
     private static let lastServerKey = "codeg.lastSelectedServerID"
@@ -77,6 +81,9 @@ final class AppModel {
         // anymore — the app must come up already pointed at a server.
         let persisted = UserDefaults.standard.string(forKey: Self.lastServerKey).flatMap(UUID.init)
         self.selectedServerID = store.servers.first { $0.id == persisted }?.id ?? store.servers.first?.id
+        // A reconnect may be a restarted — possibly upgraded — server.
+        let capabilities = self.capabilities
+        events.onReconnect = { capabilities.refresh() }
     }
 
     var selectedServer: ServerProfile? {

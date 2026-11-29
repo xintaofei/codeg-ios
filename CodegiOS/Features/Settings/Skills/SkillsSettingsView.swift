@@ -8,6 +8,7 @@ struct SkillsSettingsView: View {
     @State private var editorRoute: EditorRoute?
     @State private var pendingDelete: PendingDelete?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(ServerEventHub.self) private var events: ServerEventHub?
 
     enum EditorRoute: Identifiable {
         case add
@@ -70,6 +71,16 @@ struct SkillsSettingsView: View {
         // Decided against the server shown when it opened.
         .closesOnServerIdentityChange($pendingDelete)
         .task { await model.load() }
+        // Changed elsewhere (the desktop, another client): re-read while this
+        // screen is up, and poll while the event socket is down. A reconnect
+        // re-reads the agents too; a skills change only the shown agent's list.
+        .task {
+            guard let events else { return }
+            for await event in events.events([ServerChannel.skillsChanged]) {
+                if event == .refresh { await model.load() } else { await model.reloadCurrent() }
+            }
+        }
+        .task { await events?.fallbackPoll { await model.reloadCurrent() } }
     }
 
     private var deleteDialogBinding: Binding<Bool> {

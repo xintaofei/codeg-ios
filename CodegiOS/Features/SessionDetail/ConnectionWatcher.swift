@@ -137,7 +137,9 @@ final class ConnectionWatcher {
             case .event(let envelope):
                 runs.apply(envelope.event, seq: envelope.seq)
                 onEvent?(envelope.event)
-            case .pong:
+            case .pong, .channel:
+                // A session's stream is opened without `deliversChannels`, so a
+                // firehose `.channel` never arrives here.
                 break
             case .detached(let reason):
                 if reason == "connection_gone" {

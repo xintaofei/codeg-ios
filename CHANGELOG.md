@@ -17,6 +17,9 @@ the text as the git tag message and the GitHub Release notes.
   features that depend on a newer server stay off until the version is
   confirmed. Settings and About say when the version can't be read, with
   the reason and a retry.
+- **Live MCP and skills lists** — Settings › MCP and Skills update when the
+  servers or skills change on the desktop or another client, and re-check
+  every 30 s while the app can't reach the server's event stream.
 
 ### Changed
 

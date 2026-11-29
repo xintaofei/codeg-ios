@@ -2542,7 +2542,9 @@ final class SessionDetailViewModel {
                     }
                     resumeReady(throwing: nil)
                 }
-            case .pong:
+            case .pong, .channel:
+                // A session's stream is opened without `deliversChannels`, so a
+                // firehose `.channel` never arrives here.
                 break
             case .event(let envelope):
                 if isCurrent { apply(envelope, to: live) }
@@ -2913,7 +2915,9 @@ final class SessionDetailViewModel {
             case .replay(let events):
                 for env in events { runs.apply(env.event, seq: env.seq) }
                 if let live { for env in events { handle(event: env.event, live: live) } }
-            case .pong:
+            case .pong, .channel:
+                // A session's stream is opened without `deliversChannels`, so a
+                // firehose `.channel` never arrives here.
                 break
             case .event(let envelope):
                 runs.apply(envelope.event, seq: envelope.seq)

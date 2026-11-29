@@ -154,7 +154,9 @@ final class DelegationChildWatch {
                     self.publish(id, watch.tally)
                 case .event(let envelope):
                     if watch.tally.apply(envelope.event) { self.publish(id, watch.tally) }
-                case .pong:
+                case .pong, .channel:
+                    // A session's stream is opened without `deliversChannels`, so a
+                    // firehose `.channel` never arrives here.
                     break
                 case .detached(let reason):
                     self.dropped(id, gone: reason == "connection_gone")

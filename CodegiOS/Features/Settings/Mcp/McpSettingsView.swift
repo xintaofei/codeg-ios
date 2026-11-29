@@ -7,6 +7,7 @@ struct McpSettingsView: View {
     @State private var editorRoute: EditorRoute?
     @State private var pendingDelete: LocalMcpServer?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(ServerEventHub.self) private var events: ServerEventHub?
 
     enum EditorRoute: Identifiable {
         case add
@@ -54,6 +55,13 @@ struct McpSettingsView: View {
         // Decided against the server shown when it opened.
         .closesOnServerIdentityChange($pendingDelete)
         .task { await model.load() }
+        // Changed elsewhere (the desktop, another client): re-read while this
+        // screen is up, and poll while the event socket is down.
+        .task {
+            guard let events else { return }
+            for await _ in events.events([ServerChannel.mcpChanged]) { await model.load() }
+        }
+        .task { await events?.fallbackPoll { await model.load() } }
     }
 
     @ViewBuilder
