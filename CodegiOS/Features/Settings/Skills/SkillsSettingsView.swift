@@ -10,14 +10,15 @@ struct SkillsSettingsView: View {
     @Environment(ServerEventHub.self) private var events: ServerEventHub?
     @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
+    /// An editor, with the agent and the capability reading it opened on —
+    /// every read and save goes to THAT agent, whatever the list shows by then.
     enum EditorRoute: Identifiable {
-        /// A new skill, under the capability reading taken when it opened.
-        case add(CapabilitySnapshot)
-        case edit(AgentSkillItem)
+        case add(agent: AgentType, snapshot: CapabilitySnapshot)
+        case edit(AgentSkillItem, agent: AgentType, snapshot: CapabilitySnapshot)
         var id: String {
             switch self {
-            case .add: "add"
-            case .edit(let s): "edit-\(s.scope.rawValue)-\(s.id)"
+            case .add(let agent, _): "add-\(agent.rawValue)"
+            case .edit(let s, let agent, _): "edit-\(agent.rawValue)-\(s.scope.rawValue)-\(s.id)"
             }
         }
     }
@@ -29,8 +30,14 @@ struct SkillsSettingsView: View {
     }
 
     private func openNewSkill() {
-        guard let snapshot = try? capabilities?.gate(.skillsCreateAndTwoStepDelete) else { return }
-        editorRoute = .add(snapshot)
+        guard let agent = model.resultAgent ?? model.selectedAgent,
+              let snapshot = try? capabilities?.gate(.skillsCreateAndTwoStepDelete) else { return }
+        editorRoute = .add(agent: agent, snapshot: snapshot)
+    }
+
+    private func openEditor(_ skill: AgentSkillItem) {
+        guard let agent = model.resultAgent, let snapshot = capabilities?.snapshot() else { return }
+        editorRoute = .edit(skill, agent: agent, snapshot: snapshot)
     }
 
     init(client: CodegClient?) {
@@ -177,9 +184,9 @@ struct SkillsSettingsView: View {
                     ForEach(group.items) { skill in
                         SkillRow(skill: skill)
                             .contentShape(.rect)
-                            .onTapGesture { editorRoute = .edit(skill) }
+                            .onTapGesture { openEditor(skill) }
                             .contextMenu {
-                                Button { editorRoute = .edit(skill) } label: {
+                                Button { openEditor(skill) } label: {
                                     Label(skill.isEditable ? "Edit" : "View", systemImage: skill.isEditable ? "pencil" : "eye")
                                 }
                                 if skill.isDeletable, let agent = model.resultAgent {
@@ -206,20 +213,20 @@ struct SkillsSettingsView: View {
 
     @ViewBuilder
     private func editorSheet(_ route: EditorRoute) -> some View {
-        // Capture the agent the displayed list belongs to and thread it through
-        // every read/save, so the target can't drift if the selection changes.
-        if let agent = model.resultAgent ?? model.selectedAgent {
-            switch route {
-            case .add(let snapshot):
-                SkillEditorSheet(mode: .create, agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
-                    guard let capabilities else { throw CapabilityGateError.versionUnknown }
-                    try await model.create(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
-                                           snapshot: snapshot, capabilities: capabilities)
-                }
-            case .edit(let skill):
-                SkillEditorSheet(mode: .edit(skill), agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
-                    try await model.save(skillId: id, scope: scope, content: content, layout: layout, agent: agent)
-                }
+        // The agent and snapshot come from the route (captured when it opened),
+        // never from the live list: a refresh may have swapped the shown agent.
+        switch route {
+        case .add(let agent, let snapshot):
+            SkillEditorSheet(mode: .create, agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
+                guard let capabilities else { throw CapabilityGateError.versionUnknown }
+                try await model.create(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
+                                       snapshot: snapshot, capabilities: capabilities)
+            }
+        case .edit(let skill, let agent, let snapshot):
+            SkillEditorSheet(mode: .edit(skill), agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
+                guard let capabilities else { throw CapabilityGateError.versionUnknown }
+                try await model.save(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
+                                     snapshot: snapshot, capabilities: capabilities)
             }
         }
     }

@@ -126,9 +126,16 @@ final class SkillsSettingsModel {
         return try await backend.readAgentSkill(agentType: agent, scope: skill.scope, skillId: skill.id, workspacePath: nil).content
     }
 
-    /// Save an existing skill's edit (no `create`: the id is the skill's own).
-    func save(skillId: String, scope: AgentSkillScope, content: String, layout: AgentSkillLayout?, agent: AgentType) async throws {
+    /// Save an existing skill's edit (no `create`: the id is the skill's own),
+    /// to the agent and server the editor opened on — refused when the server
+    /// changed since (`snapshot`) or that agent is no longer listed: a refresh
+    /// that swapped the list under an open editor must not land its draft on
+    /// another agent's same-id skill.
+    func save(skillId: String, scope: AgentSkillScope, content: String, layout: AgentSkillLayout?, agent: AgentType,
+              snapshot: CapabilitySnapshot, capabilities: ServerCapabilities) async throws {
         guard let backend else { return }
+        try capabilities.verify(snapshot)
+        try ensureListed(agent)
         _ = try await backend.saveAgentSkill(AgentSkillSaveBody(
             agentType: agent, scope: scope, skillId: skillId, content: content, layout: layout))
         if agent == selectedAgent { await loadSkills(agent) }
@@ -141,6 +148,7 @@ final class SkillsSettingsModel {
                 snapshot: CapabilitySnapshot, capabilities: ServerCapabilities) async throws {
         guard let backend else { return }
         try Self.ensureGated(snapshot, capabilities)
+        try ensureListed(agent)
         _ = try await backend.saveAgentSkill(AgentSkillSaveBody(
             agentType: agent, scope: scope, skillId: skillId, content: content, layout: layout, create: true))
         if agent == selectedAgent { await loadSkills(agent) }
@@ -190,6 +198,14 @@ final class SkillsSettingsModel {
             let now = listed.skills.first { $0.id == skill.id && $0.scope == skill.scope }
             if !again.describesSameDelete(as: shown) || now?.owner != skill.owner {
                 if agent == selectedAgent { result = listed; resultAgent = agent }
+                // What is there now becomes what is confirmed next — the entry
+                // as listed now and the plan just read, together — as long as
+                // it is still something this page may delete.
+                guard let now, now.isDeletable else {
+                    deleteFlow?.phase = .failed(String(localized: "This skill changed elsewhere and can no longer be deleted here."))
+                    return
+                }
+                deleteFlow?.skill = now
                 deleteFlow?.phase = .confirm(again, changed: true)
                 return
             }
@@ -232,6 +248,13 @@ final class SkillsSettingsModel {
         return plan
     }
 
+    /// The agent a write targets is still one this page lists.
+    private func ensureListed(_ agent: AgentType) throws {
+        guard agents.contains(agent) else {
+            throw APIError.transport(String(localized: "This agent is no longer available on the server. Close the editor and open it again."))
+        }
+    }
+
     /// Right before a gated request: still the server the action started on,
     /// and one that has the feature.
     private static func ensureGated(_ snapshot: CapabilitySnapshot, _ capabilities: ServerCapabilities) throws {
@@ -249,7 +272,9 @@ final class SkillsSettingsModel {
 /// was decided under, and where it stands.
 struct SkillDeleteFlow: Identifiable, Equatable {
     let id = UUID()
-    let skill: AgentSkillItem
+    /// The entry as listed when it was last confirmed (its `owner` is checked
+    /// again before the delete).
+    var skill: AgentSkillItem
     let agent: AgentType
     let snapshot: CapabilitySnapshot
     var phase: Phase

@@ -4,7 +4,7 @@ import Testing
 
 /// A server stand-in for the skills page: the list and the preflight answer
 /// whatever the test (another client) last set; every write is recorded.
-private actor SkillsServer: SkillsBackend {
+actor SkillsServer: SkillsBackend {
     var skills: [AgentSkillItem]
     var plan: SkillDeletePlan
     private(set) var deletes: [AgentSkillDeleteBody] = []
@@ -15,10 +15,13 @@ private actor SkillsServer: SkillsBackend {
         self.plan = plan
     }
 
+    var agentTypes: [AgentType] = [.codex]
+
     func set(plan: SkillDeletePlan) { self.plan = plan }
     func set(skills: [AgentSkillItem]) { self.skills = skills }
+    func set(agents: [AgentType]) { self.agentTypes = agents }
 
-    func listAgents() async throws -> [AcpAgentInfo] { [try AgentFixtures.agent(.codex)] }
+    func listAgents() async throws -> [AcpAgentInfo] { try agentTypes.map { try AgentFixtures.agent($0) } }
     func listAgentSkills(agentType: AgentType, workspacePath: String?) async throws -> AgentSkillsListResult {
         AgentSkillsListResult(supported: true, message: nil, locations: [], skills: skills)
     }
@@ -151,6 +154,72 @@ private struct HealthDown: LocalizedError {
         await model.confirmDelete(capabilities: caps)
         #expect(await server.deletes.map(\.preflight) == [true, true])
         #expect(model.deleteFlow?.phase == .confirm(Self.sharedPlan, changed: true))
+        // What was re-shown is what the next confirm checks against: the
+        // entry as listed now. Confirming it again deletes — it isn't stuck
+        // on the first owner forever.
+        #expect(model.deleteFlow?.skill.owner == "linked_elsewhere")
+        await model.confirmDelete(capabilities: caps)
+        #expect(await server.deletes.map(\.preflight) == [true, true, true, false])
+        #expect(model.deleteFlow == nil)
+    }
+
+    /// The entry that took the id's place is one this page may not delete: no
+    /// new confirmation is offered.
+    @Test func aReplacementThatCantBeDeletedHereStops() async throws {
+        let server = SkillsServer(skills: [try Self.skill()], plan: Self.sharedPlan)
+        let model = await model(server)
+        let caps = await capabilities("0.50.1")
+        await model.beginDelete(try Self.skill(), agent: .codex, capabilities: caps)
+        await server.set(skills: [try Self.skill(owner: "pack")])
+        await model.confirmDelete(capabilities: caps)
+        #expect(await server.deletes.map(\.preflight) == [true, true])
+        guard case .failed? = model.deleteFlow?.phase else {
+            Issue.record("expected a stop, got \(String(describing: model.deleteFlow?.phase))"); return
+        }
+    }
+
+    // MARK: Editor target
+
+    /// An editor opened on Codex: a refresh then dropped Codex (disabled on
+    /// the desktop) and listed another agent. The save is refused — it must
+    /// not land on the other agent's same-id skill.
+    @Test func anEditorsSaveIsRefusedOnceItsAgentLeftTheList() async throws {
+        let server = SkillsServer(skills: [try Self.skill()], plan: Self.sharedPlan)
+        let model = await model(server)
+        let caps = await capabilities("0.50.1")
+        let snapshot = try #require(caps.snapshot())
+        await server.set(agents: [.claudeCode])
+        await model.load()
+        #expect(model.selectedAgent == .claudeCode)
+        await #expect(throws: (any Error).self) {
+            try await model.save(skillId: "tidy", scope: .global, content: "draft", layout: nil, agent: .codex,
+                                 snapshot: snapshot, capabilities: caps)
+        }
+        await #expect(throws: (any Error).self) {
+            try await model.create(skillId: "tidy", scope: .global, content: "draft", layout: nil, agent: .codex,
+                                   snapshot: snapshot, capabilities: caps)
+        }
+        #expect(await server.saves.isEmpty)
+    }
+
+    @Test func anEditorsSaveIsRefusedOnAnotherServer() async throws {
+        let server = SkillsServer(skills: [try Self.skill()], plan: Self.sharedPlan)
+        let model = await model(server)
+        let caps = await capabilities("0.50.1")
+        let snapshot = try #require(caps.snapshot())
+        caps.setIdentity(Self.other)
+        await #expect(throws: CapabilityGateError.identityChanged) {
+            try await model.save(skillId: "tidy", scope: .global, content: "draft", layout: nil, agent: .codex,
+                                 snapshot: snapshot, capabilities: caps)
+        }
+        #expect(await server.saves.isEmpty)
+        // The edit still saves on the server it opened on.
+        let fresh = await capabilities("0.50.1")
+        let current = try #require(fresh.snapshot())
+        try await model.save(skillId: "tidy", scope: .global, content: "draft", layout: nil, agent: .codex,
+                             snapshot: current, capabilities: fresh)
+        #expect(await server.saves.map(\.agentType) == [.codex])
+        #expect(await server.saves.first?.create == nil)
     }
 
     /// The token changed after the confirmation opened: nothing more goes out.

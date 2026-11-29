@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This skill changed elsewhere and can no longer be deleted here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "技能已在别处变化，无法在这里删除。"
+          }
+        }
+      }
+    },
+    "This agent is no longer available on the server. Close the editor and open it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该智能体已不在服务器上可用。请关闭编辑器后重新打开。"
+          }
+        }
+      }
+    },
     "Harness plugin · %@" : {
       "extractionState" : "manual",
       "localizations" : {
