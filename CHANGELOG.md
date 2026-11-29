@@ -58,6 +58,11 @@ the text as the git tag message and the GitHub Release notes.
   in Chats, Activity, project counts or search, and its working folder
   never appears as an empty group, as on the desktop. A link to one still
   opens it.
+- **An Antigravity failure is said once** — when Antigravity sends its
+  account of a failed turn (quota, region, an MCP server that won't start)
+  as reply text too, the live reply now shows it only as the failure line,
+  keeping whatever else the reply said; reopening a session mid-failure
+  shows the same line.
 
 ## [1.1.0] - 2026-11-15
 

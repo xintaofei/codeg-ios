@@ -2960,7 +2960,10 @@ final class SessionDetailViewModel {
         let blocks = snap.liveMessage?.content ?? []
         let hasPending = snap.pendingPermission != nil || snap.pendingQuestion != nil
             || snap.pendingPlanApproval != nil
-        guard !blocks.isEmpty || hasPending || snap.status == .prompting else { return nil }
+        // A turn that failed in the agent's words may have no content left —
+        // the server takes the reply's copy of the failure out — yet is a turn.
+        let turnError = snap.liveMessage?.failure
+        guard !blocks.isEmpty || hasPending || snap.status == .prompting || turnError != nil else { return nil }
 
         let live = LiveTurn()
         let toolsById = Dictionary((snap.activeToolCalls ?? []).map { ($0.id, $0) },
@@ -3006,6 +3009,7 @@ final class SessionDetailViewModel {
                 live.appendText(entry.text, parentToolUseId: entry.parent)
             }
         }
+        if let turnError { live.recordFailure(turnError, details: nil, fromAgent: true) }
         applySnapshotError(snap, to: live)
         live.flushAllText()
         return live
@@ -3292,8 +3296,10 @@ final class SessionDetailViewModel {
                 // The turn closes on the adapter's own account of it — the
                 // title its transcript keeps too (web `TURN_FAILED`). No notice
                 // as well: the failure line already says it on this screen.
-                markTurnFailed(live, message: record.ownTitle ?? record.categoryLabel,
-                               details: record.details, fromAgent: record.ownTitle != nil)
+                if Self.applyTerminalFailure(record, to: live, turnActive: isTurnActive) {
+                    sendState = .error(live.errorMessage ?? record.categoryLabel)
+                    requestScrollToBottom()
+                }
             case .advisory?:
                 notice = SessionNotices.present(record)
             case nil:
@@ -3513,17 +3519,25 @@ final class SessionDetailViewModel {
     /// over codeg's verdict whichever arrives first; otherwise the later one
     /// replaces the earlier.
     private func markTurnFailed(_ live: LiveTurn, message: String, details: String?, fromAgent: Bool) {
-        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, isTurnActive else { return }
-        if live.errorMessage != nil, live.errorFromAgent, !fromAgent { return }
-        live.errorMessage = text
-        live.errorFromAgent = fromAgent
-        live.errorIsCancellation = false
-        if let trimmed = details?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-            live.errorDetails = trimmed
-        }
-        sendState = .error(text)
+        guard isTurnActive, live.recordFailure(message, details: details, fromAgent: fromAgent) else { return }
+        sendState = .error(live.errorMessage ?? message)
         requestScrollToBottom()
+    }
+
+    /// A terminal session failure on the running turn: its failure line, in
+    /// the agent's own words when it gave any. When the agent also sent those
+    /// words as the reply's text (`echoedInReply`, Antigravity), that copy
+    /// comes out of the reply first — only while the turn is running, as the
+    /// desktop's prompting guard; a replayed record that isn't newer never
+    /// gets here (`SessionFailures.notice`). Returns whether the failure line
+    /// was set.
+    static func applyTerminalFailure(_ record: SessionFailureRecord, to live: LiveTurn, turnActive: Bool) -> Bool {
+        guard turnActive else { return false }
+        if record.echoedInReply, let own = record.ownTitle {
+            live.dropEchoedFailureText(own)
+        }
+        return live.recordFailure(record.ownTitle ?? record.categoryLabel, details: record.details,
+                                  fromAgent: record.ownTitle != nil)
     }
 
     private func failLive(_ live: LiveTurn, message: String?, details: String? = nil) {

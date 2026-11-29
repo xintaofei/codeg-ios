@@ -23,13 +23,18 @@ struct SessionFailureRecord: Decodable, Hashable, Sendable, Identifiable {
     var resolved: Bool
     /// Closed by the user (client-local): settled, but NOT recovered.
     var dismissed: Bool = false
+    /// The agent also sent this account as the reply's own text (Antigravity:
+    /// an executor failure arrives as one reply chunk plus `end_turn`; codeg
+    /// ≥ 0.48.1). The live reply drops that copy so it isn't said twice.
+    var echoedInReply: Bool = false
 
     private enum CodingKeys: String, CodingKey {
-        case id, revision, category, severity, title, details, actions, resolved
+        case id, revision, category, severity, title, details, actions, resolved, echoedInReply
     }
 
     init(id: String, revision: Int, category: String, severity: String, title: String,
-         details: String? = nil, actions: [String] = [], resolved: Bool = false, dismissed: Bool = false) {
+         details: String? = nil, actions: [String] = [], resolved: Bool = false, dismissed: Bool = false,
+         echoedInReply: Bool = false) {
         self.id = id
         self.revision = revision
         self.category = category
@@ -39,6 +44,7 @@ struct SessionFailureRecord: Decodable, Hashable, Sendable, Identifiable {
         self.actions = actions
         self.resolved = resolved
         self.dismissed = dismissed
+        self.echoedInReply = echoedInReply
     }
 
     init(from decoder: Decoder) throws {
@@ -51,6 +57,7 @@ struct SessionFailureRecord: Decodable, Hashable, Sendable, Identifiable {
         details = try c.decodeIfPresent(String.self, forKey: .details)
         actions = (try? c.decodeIfPresent([String].self, forKey: .actions)) ?? []
         resolved = (try? c.decodeIfPresent(Bool.self, forKey: .resolved)) ?? false
+        echoedInReply = (try? c.decodeIfPresent(Bool.self, forKey: .echoedInReply)) ?? false
     }
 
     var isWarning: Bool { severity == "warning" }

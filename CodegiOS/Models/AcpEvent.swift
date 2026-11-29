@@ -528,11 +528,22 @@ struct SessionLastError: Sendable, Decodable {
 /// In-flight assistant message carried by a snapshot (Rust `LiveMessage`).
 struct LiveMessageSnapshot: Sendable, Decodable {
     let content: [LiveContentBlockSnapshot]
+    /// The in-flight turn's terminal failure, in the agent's own words
+    /// (`turn_error`, codeg ≥ 0.48.1). When the agent also sent it as reply
+    /// text, the server has already taken that copy out of `content`.
+    let turnError: String?
 
-    private enum CodingKeys: String, CodingKey { case content }
+    private enum CodingKeys: String, CodingKey { case content, turnError }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         content = try c.decodeIfPresent([LiveContentBlockSnapshot].self, forKey: .content) ?? []
+        turnError = try c.decodeIfPresent(String.self, forKey: .turnError)
+    }
+
+    /// `turnError`, trimmed; nil when blank.
+    var failure: String? {
+        let t = turnError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return t.isEmpty ? nil : t
     }
 }
 
