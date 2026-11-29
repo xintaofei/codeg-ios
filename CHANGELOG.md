@@ -20,6 +20,19 @@ the text as the git tag message and the GitHub Release notes.
 - **Live MCP and skills lists** — Settings › MCP and Skills update when the
   servers or skills change on the desktop or another client, and re-check
   every 30 s while the app can't reach the server's event stream.
+- **Provider templates and model fetching** — on codeg 0.50.1 a new model
+  provider can start from one of the desktop's 15 vendor templates (its
+  endpoints filled in, with a link to the vendor's key page), and "Fetch
+  models" lists the provider's models — on an edit with the saved key, no
+  retyping. The list shows each provider's template and the agents using
+  it, and filters by message format; an agent's model fields suggest the
+  bound provider's models.
+- **Claude Code cache mode** — switches for a 1-hour prompt cache for the
+  main agent and for subagents.
+- **Codex under-development warning switch** — on codeg 0.49 and later,
+  hide codex's "Under-development features enabled" notice.
+- **Reasoning-effort ranges** — on codeg 0.48 and later the model list
+  shows each model's reasoning-effort range when the agent names it.
 
 ### Changed
 
@@ -30,9 +43,29 @@ the text as the git tag message and the GitHub Release notes.
 - **Runs on iOS 18 and later** — the minimum system drops from iOS 26 to
   iOS 18. iOS 26 keeps Liquid Glass; earlier systems draw flat surfaces and
   the standard bordered buttons in its place.
+- **MCP on the server's MCP engine** — Settings › MCP now lists every
+  agent's servers as each agent has them, without merging: definitions
+  that differ between agents are shown apart, secrets are masked until
+  shown, and each agent has its own switch. Add a server as JSON or by
+  pasting a configuration, edit a definition, rename or remove a server:
+  every change shows what each agent's file would get before it's saved,
+  is checked again if a file changed meanwhile, and the result says per
+  agent what was written — and, for a save that failed part-way, where the
+  copy from before is.
+- **Each conversation keeps its own options** — on codeg 0.48 and later,
+  opening a conversation restores that conversation's own model, mode and
+  options, and a choice made in it no longer becomes the default for new
+  sessions. Its options sheet doesn't start the agent just to show them:
+  until the conversation is connected it says it keeps its last settings.
 
 ### Fixed
 
+- **Deleting a provider that's in use** — the app checks the provider as
+  the server has it now and names the agents still using it instead of
+  sending the delete; an endpoint change that would leave a bound agent
+  with no format it can use is flagged before saving.
+- **Antigravity's mode and mode option agree** — picking a mode, or the
+  mode option, shows on the other one right away.
 - **Model providers on codeg 0.50.1** — the Model Providers page reads the
   new provider shape (one base URL per message format) as well as the old
   one, and adds and edits providers in whichever shape the server speaks:
