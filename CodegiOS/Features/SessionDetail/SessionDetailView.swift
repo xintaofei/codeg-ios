@@ -75,6 +75,15 @@ struct SessionDetailView: View {
         "\(client.baseURL.absoluteString)|\(client.token)"
     }
 
+    /// The principal title with the conversation's tag chips beneath it.
+    private var titleWithTagsHeader: some View {
+        TitleWithTagsHeader(
+            title: navTitle,
+            tags: headerTags,
+            onEditTags: model.canEditTags ? { tagging = model.summary } : nil
+        )
+    }
+
     var body: some View {
         ZStack {
             CodegBackground()
@@ -86,14 +95,14 @@ struct SessionDetailView: View {
             // A tagged conversation's title carries its chips beneath it (web
             // `ConversationHeaderTags`); an untagged one keeps the system title.
             if !headerTags.isEmpty {
-                ToolbarItem(placement: .principal) {
-                    TitleWithTagsHeader(
-                        title: navTitle,
-                        tags: headerTags,
-                        onEditTags: model.canEditTags ? { tagging = model.summary } : nil
-                    )
+                // iOS 26 draws a shared glass plate behind toolbar items; the
+                // chips sit on the bare bar. Earlier systems have no plate.
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .principal) { titleWithTagsHeader }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .principal) { titleWithTagsHeader }
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
             // The agent avatar (formerly in the compose bar) sits to the right of
             // the title. Shown once loaded; for an editable draft its sheet also

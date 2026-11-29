@@ -212,7 +212,7 @@ struct KimiConfigSection: View {
                             Label("Add", systemImage: "plus").labelStyle(.titleAndIcon)
                         }
                         .font(.subheadline.weight(.medium))
-                        .buttonStyle(.glass).tint(Theme.accent)
+                        .codegGlassButtonStyle().tint(Theme.accent)
                         .disabled(customEffort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }

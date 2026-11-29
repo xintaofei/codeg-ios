@@ -104,7 +104,7 @@ struct ComposeBar: View {
                 )
             }
 
-            GlassEffectContainer(spacing: 8) {
+            CodegGlassEffectContainer(spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     addButton
                     TextField("Message", text: $text, selection: $selection,
@@ -310,7 +310,7 @@ struct ComposeBar: View {
                         .font(.system(size: 16, weight: .bold))
                         .frame(width: 26, height: 26)
                 }
-                .buttonStyle(.glassProminent)
+                .codegGlassButtonStyle(prominent: true)
                 .tint(Theme.danger)
                 .clipShape(Circle())
                 .accessibilityLabel("Stop")
@@ -360,7 +360,7 @@ struct ComposeBar: View {
             } primaryAction: {
                 send()
             }
-            .buttonStyle(.glassProminent)
+            .codegGlassButtonStyle(prominent: true)
             .tint(Theme.accent)
             .clipShape(Circle())
             .accessibilityLabel("Queue message")
@@ -368,7 +368,7 @@ struct ComposeBar: View {
             Button(action: send) {
                 sendGlyph
             }
-            .buttonStyle(.glassProminent)
+            .codegGlassButtonStyle(prominent: true)
             .tint(Theme.accent)
             .clipShape(Circle())
             .disabled(isSteering)

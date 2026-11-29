@@ -770,7 +770,7 @@ private struct SettingListPicker: View {
                                     }
                                 }
                             }
-                            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+                            .codegGlassEffect(in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                             .hairlineBorder(Theme.Radius.md)
                             .padding(16)
                         }
