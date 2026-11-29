@@ -1,6 +1,94 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The server doesn't provide this endpoint. Upgrade the server to use it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器缺少该接口，请升级服务器后再使用。"
+          }
+        }
+      }
+    },
+    "After this change an agent would have no message format it can use on this provider. Bind it to another provider in its settings first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改动后，有智能体在这个供应商上就没有能用的消息格式了。请先在它的设置里改绑到其他供应商。"
+          }
+        }
+      }
+    },
+    "After this change %@ would have no message format it can use on this provider. Bind it to another provider in its settings first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改动后，%1$@ 在这个供应商上就没有能用的消息格式了。请先在 %1$@ 的设置里改绑到其他供应商。"
+          }
+        }
+      }
+    },
+    "This change would also reach other agents that share a skills folder. Make it on the desktop’s Harness Engineering page (Harness Engineering › Skills or Skill Packs), which shows who is affected and asks first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这项改动也会波及共用同一个技能目录的其他智能体。请到桌面端的驾驭工程页面（驾驭工程 › 技能或技能包）去做，那里会列出受影响的智能体并先请你确认。"
+          }
+        }
+      }
+    },
+    "What this would do changed since it was shown." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自显示以来，这项操作的影响已经变了。"
+          }
+        }
+      }
+    },
+    "“%@” is already taken." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” 已被占用。"
+          }
+        }
+      }
+    },
+    "This name is already taken." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该名称已被占用。"
+          }
+        }
+      }
+    },
+    "This task was deleted elsewhere." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此待办已在别处被删除。"
+          }
+        }
+      }
+    },
     "model name" : {
       "extractionState" : "manual",
       "localizations" : {

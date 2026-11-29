@@ -250,8 +250,52 @@ struct CloneRepositoryBody: Encodable, Sendable {
     var credentials: GitCredentials?
 }
 
-/// Error envelope returned by the server on non-2xx (`{code, message}`).
-struct ServerError: Decodable, Sendable {
-    let code: String?
-    let message: String?
+/// Error envelope returned by the server on non-2xx: Rust `AppCommandError`,
+/// `{code, message, detail?, i18n_key?, i18n_params?}` (`app_error.rs`), or the
+/// router's own `{code: "not_implemented", message}` for a route it doesn't
+/// have. Read off the raw JSON tree by the server's own key names — not through
+/// the snake_case-converting decoder — so `i18n_params` and the keys inside it
+/// are exactly what the server wrote.
+struct ServerError: Equatable, Sendable {
+    var code: String?
+    var message: String?
+    var detail: String?
+    var i18nKey: String?
+    /// Pre-stringified on the server (`BTreeMap<String, String>`); a stray
+    /// number or bool is stringified here rather than dropped.
+    var i18nParams: [String: String]?
+
+    /// `i18n_params.code` — the stable refusal code (`id_taken`, …).
+    var reason: String? { i18nParams?["code"] }
+    /// `i18n_params.detail` — what the refusal names (a path, an agent, …).
+    var reasonDetail: String? { i18nParams?["detail"] }
+
+    /// The envelope in `body`, or nil when it isn't a JSON object (a proxy's
+    /// HTML error page, an empty body). Fields of the wrong type read as absent.
+    static func parse(_ body: Data) -> ServerError? {
+        guard !body.isEmpty,
+              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        else { return nil }
+        var params: [String: String]?
+        if let raw = object["i18n_params"] as? [String: Any] {
+            params = raw.compactMapValues(Self.text)
+        }
+        return ServerError(
+            code: object["code"] as? String,
+            message: object["message"] as? String,
+            detail: object["detail"] as? String,
+            i18nKey: object["i18n_key"] as? String,
+            i18nParams: params
+        )
+    }
+
+    private static func text(_ value: Any) -> String? {
+        switch value {
+        case let string as String: return string
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+            return number.stringValue
+        default: return nil
+        }
+    }
 }

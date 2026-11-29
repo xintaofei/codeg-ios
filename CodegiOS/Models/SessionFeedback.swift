@@ -192,7 +192,7 @@ enum TurnRejection {
     /// The same, read off a thrown error: the backend's stable code, or its
     /// stable text for a server that predates the code.
     static func isNoActiveTurn(_ error: Error) -> Bool {
-        if case APIError.server(_, let code, let message) = error {
+        if case APIError.server(_, let code, let message, _, _, _) = error {
             return code == "no_active_turn" || isNoActiveTurn(message)
         }
         return false

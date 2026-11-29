@@ -88,19 +88,11 @@ final class ModelProvidersSettingsModel {
         }
     }
 
-    /// Map the server's `PROVIDER_IN_USE:{names}` sentinel to a readable message.
-    /// The block comes from persisted agent *settings* that reference this provider
-    /// (`model_provider_id`), so the fix is to unlink it in those agents' settings —
-    /// not to stop running sessions. Mirrors the web's "unlink before deleting".
+    /// The server's `PROVIDER_IN_USE:{names}` sentinel reads as "unlink it in
+    /// those agents' settings first" (`ServerErrorText`): the block comes from
+    /// persisted agent *settings* that reference this provider
+    /// (`model_provider_id`), not from running sessions.
     private static func deleteErrorMessage(_ error: Error) -> String {
-        if case let APIError.server(_, _, message) = error,
-           let range = message.range(of: "PROVIDER_IN_USE:") {
-            let names = message[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            if names.isEmpty {
-                return String(localized: "An agent is currently using this provider. Unlink it in agent settings before deleting.")
-            }
-            return String(localized: "\(names) is currently using this provider. Unlink it in those agents’ settings before deleting.")
-        }
-        return error.localizedDescription
+        ServerErrorText.localized(error) ?? error.localizedDescription
     }
 }

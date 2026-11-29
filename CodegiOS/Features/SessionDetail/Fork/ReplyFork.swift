@@ -125,7 +125,7 @@ enum ForkFailure {
     static func isConnectionGone(_ error: Error) -> Bool {
         guard let api = error as? APIError else { return false }
         if api.isStaleConnection { return true }
-        if case .server(_, _, let message) = api {
+        if case .server(_, _, let message, _, _, _) = api {
             return message.lowercased().contains("connection not found")
         }
         return false
@@ -134,14 +134,14 @@ enum ForkFailure {
     /// The agent has no `session/fork` (backend: "This agent does not support
     /// session/fork"). Fixed for the agent, so the affordance can go.
     static func isUnsupported(_ error: Error) -> Bool {
-        guard let api = error as? APIError, case .server(_, _, let message) = api else { return false }
+        guard let api = error as? APIError, case .server(_, _, let message, _, _, _) = api else { return false }
         return message.lowercased().contains("does not support session/fork")
     }
 
     /// The failure in words for a notice: the server's own message, without
     /// the `AcpError::Protocol` prefix that tells the user nothing.
     static func message(_ error: Error) -> String {
-        if let api = error as? APIError, case .server(_, _, let message) = api, !message.isEmpty {
+        if let api = error as? APIError, case .server(_, _, let message, _, _, _) = api, !message.isEmpty {
             return AcpErrorRoute.rejectedPromptText(message)
         }
         if let described = (error as? LocalizedError)?.errorDescription { return described }

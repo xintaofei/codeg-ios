@@ -29,7 +29,7 @@ struct ConversationMoved: Equatable, Sendable {
 
     /// The same, read off a send's thrown error.
     static func from(_ error: Error) -> ConversationMoved? {
-        guard case APIError.server(_, _, let message) = error else { return nil }
+        guard case APIError.server(_, _, let message, _, _, _) = error else { return nil }
         return from(message: message)
     }
 }
