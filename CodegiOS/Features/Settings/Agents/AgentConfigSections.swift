@@ -95,6 +95,42 @@ struct ClaudeConfigSection: View {
     private var selectedProvider: ModelProviderInfo? { providers.first { $0.id == draft.modelProviderId } }
 
     var body: some View {
+        Group {
+            configurationSection
+            cacheSection
+        }
+    }
+
+    /// Cache mode (plan §B3): `promptCacheTtl` / `subagentPromptCacheTtl` at
+    /// the top of settings.json, read from the config text each render.
+    /// Locked while the config isn't valid JSON — never rebuilt from `{}`.
+    private var cacheSection: some View {
+        let main = ClaudePromptCache.isOneHour(draft.configText, key: ClaudePromptCache.mainKey)
+        let subagent = ClaudePromptCache.isOneHour(draft.configText, key: ClaudePromptCache.subagentKey)
+        let locked = main == nil
+        return EditorSection(
+            title: "Cache mode",
+            footer: locked ? "Fix the JSON in the raw editor first."
+                : "1-hour cache survives long breaks, but cache writes cost more than with the 5-minute cache."
+        ) {
+            cacheToggle("1-hour cache for the main agent", isOn: main ?? false, key: ClaudePromptCache.mainKey)
+            divider
+            cacheToggle("1-hour cache for subagents", isOn: subagent ?? false, key: ClaudePromptCache.subagentKey)
+        }
+        .disabled(locked)
+    }
+
+    private func cacheToggle(_ title: LocalizedStringKey, isOn: Bool, key: String) -> some View {
+        Toggle(title, isOn: Binding(get: { isOn }, set: { on in
+            guard let next = ClaudePromptCache.set(draft.configText, key: key, on: on) else { return }
+            draft.configText = next
+            draft.reapply(.claudeCode)
+        }))
+        .tint(Theme.accent).foregroundStyle(Theme.textPrimary)
+        .padding(.horizontal, 16).padding(.vertical, 11)
+    }
+
+    private var configurationSection: some View {
         // Web `generalConfigDescriptionClaude` → section footer (out of the card,
         // so the first thing in the card is an actual control, not gray prose).
         EditorSection(title: "Configuration",

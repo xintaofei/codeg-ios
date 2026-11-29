@@ -1,6 +1,61 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Cache mode" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缓存模式"
+          }
+        }
+      }
+    },
+    "1-hour cache for the main agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主智能体使用 1 小时缓存"
+          }
+        }
+      }
+    },
+    "1-hour cache for subagents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子智能体使用 1 小时缓存"
+          }
+        }
+      }
+    },
+    "1-hour cache survives long breaks, but cache writes cost more than with the 5-minute cache." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 小时缓存在较长停顿后依然有效，但写入缓存的计费高于 5 分钟缓存。"
+          }
+        }
+      }
+    },
+    "Fix the JSON in the raw editor first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在原始编辑器里修正 JSON。"
+          }
+        }
+      }
+    },
     "Reasoning effort: %@" : {
       "extractionState" : "manual",
       "localizations" : {

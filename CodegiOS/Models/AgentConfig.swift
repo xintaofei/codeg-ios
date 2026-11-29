@@ -157,6 +157,37 @@ let openCodeNpmOptions: [String] = [
     "@ai-sdk/deepseek",
 ]
 
+// MARK: - Claude prompt cache
+
+/// Claude Code's cache-mode switches (plan §B3): top-level keys of
+/// `~/.claude/settings.json`, no env mirror. On writes `"1h"`; off REMOVES the
+/// key (never `"5m"`, the upstream default); only exactly `"1h"` reads as on.
+/// Read from the config text on every render, so an edit in the raw editor
+/// moves the switch. A config that isn't a JSON object locks the switches —
+/// they never rebuild the file from `{}`.
+enum ClaudePromptCache {
+    /// The main conversation's cache lifetime.
+    static let mainKey = "promptCacheTtl"
+    /// Sub-agents', workflows' and background helpers'.
+    static let subagentKey = "subagentPromptCacheTtl"
+    static let oneHour = "1h"
+
+    /// Whether `key` is on; nil when the config doesn't parse (the switch is locked).
+    static func isOneHour(_ configText: String, key: String) -> Bool? {
+        let parsed = JSONConfig.parse(configText)
+        guard parsed.error == nil else { return nil }
+        return parsed.config[key] as? String == oneHour
+    }
+
+    /// The config with `key` turned on or off; nil when it doesn't parse.
+    static func set(_ configText: String, key: String, on: Bool) -> String? {
+        var parsed = JSONConfig.parse(configText)
+        guard parsed.error == nil else { return nil }
+        if on { parsed.config[key] = oneHour } else { parsed.config.removeValue(forKey: key) }
+        return JSONConfig.serialize(parsed.config)
+    }
+}
+
 // MARK: - JSON primitives
 
 enum JSONConfig {
