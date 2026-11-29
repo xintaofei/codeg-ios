@@ -66,6 +66,34 @@ private struct BoundProviderRows: View {
     }
 }
 
+/// A model field's suggestions: the models the bound provider lists (a V2
+/// provider's `models`, the desktop's model suggestions). Picking one fills
+/// the field; typing anything else still works.
+struct ModelSuggestionsMenu: View {
+    let models: [ProviderModelEntry]
+    @Binding var text: String
+
+    var body: some View {
+        if !models.isEmpty {
+            Menu {
+                ForEach(models, id: \.id) { model in
+                    Button { text = model.id } label: {
+                        if let name = model.name, name != model.id {
+                            Text(verbatim: "\(model.id) — \(name)")
+                        } else {
+                            Text(verbatim: model.id)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "list.bullet.circle")
+                    .foregroundStyle(Theme.accent)
+            }
+            .accessibilityLabel("Suggested models")
+        }
+    }
+}
+
 /// A tertiary explainer row inside a provider section.
 private struct ProviderHint: View {
     let text: LocalizedStringKey
@@ -180,16 +208,32 @@ struct ClaudeConfigSection: View {
     // three per-tier defaults collapse behind a disclosure row. Labels mirror
     // web `claude.*Model`.
     @ViewBuilder private var modelFields: some View {
-        divider; FieldRow(label: "Main Model") { TextField("claude-sonnet-4-6", text: bind(\.claudeMainModel)).agentField() }
-        divider; FieldRow(label: "Reasoning Model (thinking)") { TextField("claude-opus-4-8", text: bind(\.claudeReasoningModel)).agentField() }
+        divider; modelField("Main Model", "claude-sonnet-4-6", \.claudeMainModel)
+        divider; modelField("Reasoning Model (thinking)", "claude-opus-4-8", \.claudeReasoningModel)
         divider; tierDisclosureRow
         if showTierModels {
-            divider; FieldRow(label: "Default Haiku Model") { TextField("claude-haiku-4-5-20251001", text: bind(\.claudeDefaultHaikuModel)).agentField() }
-            divider; FieldRow(label: "Default Sonnet Model") { TextField("claude-sonnet-4-6", text: bind(\.claudeDefaultSonnetModel)).agentField() }
-            divider; FieldRow(label: "Default Opus Model") { TextField("claude-opus-4-8", text: bind(\.claudeDefaultOpusModel)).agentField() }
-            divider; FieldRow(label: "Default Fable Model") { TextField("claude-fable", text: bind(\.claudeDefaultFableModel)).agentField() }
+            divider; modelField("Default Haiku Model", "claude-haiku-4-5-20251001", \.claudeDefaultHaikuModel)
+            divider; modelField("Default Sonnet Model", "claude-sonnet-4-6", \.claudeDefaultSonnetModel)
+            divider; modelField("Default Opus Model", "claude-opus-4-8", \.claudeDefaultOpusModel)
+            divider; modelField("Default Fable Model", "claude-fable", \.claudeDefaultFableModel)
         }
         subCaption("Leave a field empty to use the system default model.")
+    }
+
+    private func modelField(_ label: LocalizedStringKey, _ placeholder: String,
+                            _ kp: WritableKeyPath<AgentDraft, String>) -> some View {
+        FieldRow(label: label) {
+            HStack(spacing: 8) {
+                TextField(placeholder, text: bind(kp)).agentField()
+                ModelSuggestionsMenu(models: suggestedModels, text: bind(kp))
+            }
+        }
+    }
+
+    /// The bound V2 provider's models, offered beside each model field.
+    private var suggestedModels: [ProviderModelEntry] {
+        guard draft.claudeAuthMode == .modelProvider, let p = selectedProvider, p.schema == .v2 else { return [] }
+        return p.models
     }
 
     // Model-provider mode: picker (or empty hint), then the endpoint the binding
@@ -466,7 +510,14 @@ struct GeminiConfigSection: View {
             // field isn't shown — an edit here would not take effect.
             if mode != .modelProvider || selectedProvider?.schema == .v2 {
                 divider
-                FieldRow(label: "Model") { TextField("gemini-3-pro-preview", text: bind(\.model)).agentField() }
+                FieldRow(label: "Model") {
+                    HStack(spacing: 8) {
+                        TextField("gemini-3-pro-preview", text: bind(\.model)).agentField()
+                        if mode == .modelProvider, let p = selectedProvider {
+                            ModelSuggestionsMenu(models: p.models, text: bind(\.model))
+                        }
+                    }
+                }
             }
         }
     }

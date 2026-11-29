@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Suggested models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "候选模型"
+          }
+        }
+      }
+    },
     "%@ (China)" : {
       "extractionState" : "manual",
       "localizations" : {
