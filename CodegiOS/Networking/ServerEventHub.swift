@@ -41,10 +41,50 @@ final class ServerEventHub {
 
     /// Reconnect delays after consecutive failures; the last one repeats.
     nonisolated static let backoff: [TimeInterval] = [1, 2, 5, 10, 30]
+    /// A connection that stayed up at least this long after `__ready__` was
+    /// healthy: the next attempt starts over at the first delay. One that
+    /// dropped sooner counts as a failure, so a flapping socket backs off
+    /// instead of reconnecting every second — each drop and reconnect
+    /// re-reads `/health`, and a re-read superseded every second would never
+    /// answer, leaving gated writes off for good.
+    nonisolated static let stableAfter: TimeInterval = 10
+
+    /// Reconnect timing (scaled down in tests).
+    struct Timing: Sendable {
+        var backoff: [TimeInterval]
+        var stableAfter: TimeInterval
+        static let standard = Timing(backoff: ServerEventHub.backoff, stableAfter: ServerEventHub.stableAfter)
+    }
 
     /// The delay before the next attempt after `failures` failures in a row (≥ 1).
     nonisolated static func backoffDelay(afterFailures failures: Int) -> TimeInterval {
-        backoff[min(max(failures, 1), backoff.count) - 1]
+        backoffDelay(afterFailures: failures, in: backoff)
+    }
+
+    nonisolated static func backoffDelay(afterFailures failures: Int, in delays: [TimeInterval]) -> TimeInterval {
+        delays[min(max(failures, 1), delays.count) - 1]
+    }
+
+    /// Consecutive failures after a socket ended: reset by a connection that
+    /// stayed up `stableAfter` past `__ready__`, else one more.
+    nonisolated static func failures(after previous: Int, upFor: TimeInterval?, stableAfter: TimeInterval) -> Int {
+        if let upFor, upFor >= stableAfter { return 1 }
+        return previous + 1
+    }
+
+    /// Opens the event socket: its frames, and how to close it.
+    typealias Connector = @MainActor (ServerIdentity) -> (frames: AsyncStream<EventStream.Frame>, close: @Sendable () -> Void)
+
+    @ObservationIgnored private let timing: Timing
+    @ObservationIgnored private let connector: Connector
+
+    init(timing: Timing = .standard, connector: Connector? = nil) {
+        self.timing = timing
+        self.connector = connector ?? { identity in
+            let stream = EventStream(baseURL: identity.baseURL, token: identity.token, deliversChannels: true)
+            stream.start()
+            return (stream.frames, { stream.close() })
+        }
     }
 
     private(set) var state: ConnectionState = .idle
@@ -105,12 +145,12 @@ final class ServerEventHub {
         defer { state = .idle }
         while !Task.isCancelled {
             state = .connecting
-            let stream = EventStream(baseURL: identity.baseURL, token: identity.token, deliversChannels: true)
-            stream.start()
-            for await frame in stream.frames {
+            let socket = connector(identity)
+            var readyAt: ContinuousClock.Instant?
+            for await frame in socket.frames {
                 switch frame {
                 case .ready:
-                    failures = 0
+                    readyAt = .now
                     connects += 1
                     state = .connected
                     if connects > 1 { onReconnect?() }
@@ -122,13 +162,16 @@ final class ServerEventHub {
                     break
                 }
             }
-            stream.close()
-            // A socket that was up went down: the server may come back as
-            // another version, so gated writes wait for the re-read.
-            if state == .connected { onDisconnect?(identity) }
+            socket.close()
+            // A socket that got as far as `__ready__` went down: the server may
+            // come back as another version, so gated writes wait for a re-read
+            // (`onDisconnect` starts one). Told for every such socket, by
+            // whether it got ready rather than by the shared `state`.
+            if readyAt != nil { onDisconnect?(identity) }
             if Task.isCancelled { break }
-            failures += 1
-            let delay = Self.backoffDelay(afterFailures: failures)
+            let upFor = readyAt.map { seconds(ContinuousClock.now - $0) }
+            failures = Self.failures(after: failures, upFor: upFor, stableAfter: timing.stableAfter)
+            let delay = Self.backoffDelay(afterFailures: failures, in: timing.backoff)
             state = .waiting(retryIn: delay)
             try? await Task.sleep(for: .seconds(delay))
         }
@@ -152,4 +195,9 @@ final class ServerEventHub {
             if !isConnected || connectedInterval != nil { await refetch() }
         }
     }
+}
+
+private func seconds(_ duration: Duration) -> TimeInterval {
+    let (whole, attos) = duration.components
+    return TimeInterval(whole) + TimeInterval(attos) / 1e18
 }
