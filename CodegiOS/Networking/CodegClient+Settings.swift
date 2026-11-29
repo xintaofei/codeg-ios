@@ -120,17 +120,15 @@ extension CodegClient {
     // MARK: - Experts (built-in expert skills)
     // (`builtInExperts()` for `experts_list` lives in CodegClient.swift.)
 
-    func expertInstallStatus(expertId: String) async throws -> [ExpertInstallStatus] {
-        try await postJSON("experts_get_install_status", ExpertIdBody(expertId: expertId))
-    }
+    // (`expertsAllInstallStatuses()` for the bulk status snapshot lives there
+    // too.)
 
-    @discardableResult
-    func expertLink(expertId: String, agentType: AgentType) async throws -> ExpertInstallStatus {
-        try await postJSON("experts_link_to_agent", ExpertAgentBody(expertId: expertId, agentType: agentType))
-    }
-
-    func expertUnlink(expertId: String, agentType: AgentType) async throws {
-        _ = try await send("experts_unlink_from_agent", body: ExpertAgentBody(expertId: expertId, agentType: agentType))
+    /// Link / unlink experts in one batch (`experts_apply_links`): one result
+    /// per op, in order; a failed op doesn't stop the rest. Re-read the status
+    /// snapshot afterwards — an op on a shared skills folder changes other
+    /// agents' rows too.
+    func expertsApplyLinks(_ ops: [ExpertLinkOp]) async throws -> [ExpertLinkOpResult] {
+        try await postJSON("experts_apply_links", ExpertApplyLinksBody(ops: ops))
     }
 
     func expertContent(expertId: String) async throws -> String {

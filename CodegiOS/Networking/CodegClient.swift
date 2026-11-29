@@ -421,7 +421,9 @@ struct CodegClient: Sendable {
                 .filter { $0.agentType == agentType && $0.state == .linkedToCodeg }
                 .map(\.expertId)
         )
-        return try await catalog.filter { linkedIDs.contains($0.id) }
+        // An expert whose name a skill of the user's own holds isn't the
+        // built-in one, whatever the link says.
+        return try await catalog.filter { linkedIDs.contains($0.id) && !$0.nameTaken }
     }
 
     /// The global built-in expert catalog (`experts_list`). Agent-linked experts

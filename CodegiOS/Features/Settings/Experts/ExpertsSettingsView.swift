@@ -88,10 +88,19 @@ private struct ExpertRow: View {
             HStack(spacing: 13) {
                 ExpertIconTile(icon: expert.metadata.icon, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(expert.metadata.localizedName)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(expert.metadata.localizedName)
+                            .font(.headline)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        if expert.nameTaken {
+                            Text("Name taken")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.warning)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.warning.opacity(0.14), in: Capsule())
+                        }
+                    }
                     if let description = expert.metadata.localizedDescription, !description.isEmpty {
                         Text(description)
                             .font(.subheadline)

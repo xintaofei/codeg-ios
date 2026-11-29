@@ -39,7 +39,23 @@ struct QuickMessage: Decodable, Hashable, Sendable, Identifiable {
 /// Rust `ExpertListItem`). We only need its metadata to render + insert.
 struct ExpertListItem: Decodable, Hashable, Sendable, Identifiable {
     let metadata: ExpertMetadata
+    /// A skill of the user's own in Codeg's store already has this name, so
+    /// the expert can't be turned on (codeg ≥ 0.46; absent before → false).
+    let nameTaken: Bool
     var id: String { metadata.id }
+
+    private enum CodingKeys: String, CodingKey { case metadata, nameTaken }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        metadata = try c.decode(ExpertMetadata.self, forKey: .metadata)
+        nameTaken = try c.decodeIfPresent(Bool.self, forKey: .nameTaken) ?? false
+    }
+
+    init(metadata: ExpertMetadata, nameTaken: Bool = false) {
+        self.metadata = metadata
+        self.nameTaken = nameTaken
+    }
 }
 
 /// Expert metadata (Rust `ExpertMetadata`). `displayName`/`description` are

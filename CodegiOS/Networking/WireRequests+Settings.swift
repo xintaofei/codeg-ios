@@ -175,9 +175,9 @@ struct ExpertIdBody: Encodable, Sendable {
     let expertId: String
 }
 
-struct ExpertAgentBody: Encodable, Sendable {
-    let expertId: String
-    let agentType: AgentType
+/// `experts_apply_links`: `{ops: [{expertId, agentType, enable}]}`.
+struct ExpertApplyLinksBody: Encodable, Sendable {
+    let ops: [ExpertLinkOp]
 }
 
 // MARK: - MCP

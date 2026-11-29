@@ -46,6 +46,13 @@ the text as the git tag message and the GitHub Release notes.
 - **Claude provider models keep their extra settings** — saving a Claude
   Code provider no longer drops its Fable model, custom model option or
   picker models.
+- **Expert switches work again on codeg 0.46+** — an expert's detail page
+  reads every agent's link state from the server's bulk snapshot and turns
+  experts on and off through the batch link endpoint, then re-reads the
+  state (a shared skills folder changes other agents too). An agent without
+  a skills folder, an expert whose name one of your own skills holds, and
+  a change that would reach agents sharing a folder each say why instead of
+  failing.
 
 ## [1.1.0] - 2026-11-15
 

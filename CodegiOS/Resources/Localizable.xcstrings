@@ -1,6 +1,138 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This agent shares its skills folder with other agents, so changing it here would change them too. Do it from Harness Engineering → Skill Packs in Codeg (desktop or web), which asks first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个智能体和其他智能体共用技能目录，在这里修改会连带影响它们。请到 Codeg 桌面端或网页端的「驾驭工程 → 技能包」中操作，那里会先征求确认。"
+          }
+        }
+      }
+    },
+    "A skill of your own in Codeg's skill store uses this name, so this expert can't be turned on. Rename that skill in Codeg to use the built-in one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 技能仓库里有一个你自己的技能用了这个名字，所以无法启用这个专家。在 Codeg 中给那个技能改名后即可使用内置专家。"
+          }
+        }
+      }
+    },
+    "Codeg is busy changing skills. Try again in a moment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 正在修改技能，请稍后再试。"
+          }
+        }
+      }
+    },
+    "This expert isn't in Codeg's skill store." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个专家不在 Codeg 技能仓库中。"
+          }
+        }
+      }
+    },
+    "A folder with this name is already in the agent's skills folder. Remove or rename it first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体的技能目录里已经有同名文件夹，请先删除或改名。"
+          }
+        }
+      }
+    },
+    "A different link with this name is already in the agent's skills folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体的技能目录里已经有一个指向别处的同名链接。"
+          }
+        }
+      }
+    },
+    "A broken link with this name is in the agent's skills folder. Repair or remove it first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体的技能目录里有一个同名的断链，请先修复或删除。"
+          }
+        }
+      }
+    },
+    "This agent has no skills folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个智能体没有技能目录。"
+          }
+        }
+      }
+    },
+    "A Harness plugin provides this skill; it changes with the plugin." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个技能由 Harness 插件提供，随插件一起变化。"
+          }
+        }
+      }
+    },
+    "The change didn’t go through." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改未能完成。"
+          }
+        }
+      }
+    },
+    "No skills folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有技能目录"
+          }
+        }
+      }
+    },
+    "Name taken" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称被占用"
+          }
+        }
+      }
+    },
     "Format" : {
       "extractionState" : "manual",
       "localizations" : {
