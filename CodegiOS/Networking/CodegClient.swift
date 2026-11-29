@@ -334,12 +334,13 @@ struct CodegClient: Sendable {
 
     /// Experts/skills linked to an agent, for the "+" menu's Expert Skills list.
     ///
-    /// There is no server-side "list for one agent" endpoint — web derives this
-    /// client-side too (`useEnabledSkillIds`): fetch the global catalog plus the
-    /// bulk per-(expert, agent) link-status snapshot, then keep only the entries
-    /// linked to THIS agent. (An earlier version of this call posted to a
-    /// `experts_list_for_agent` route that was never implemented server-side —
-    /// every request 501'd in web/server mode.)
+    /// codeg no longer has a "list for one agent" endpoint: `experts_list_for_agent`
+    /// was removed server-side when the web folded expert skills into its slash
+    /// menus, so posting to it fails (501 in web/server mode). Its result is
+    /// rebuilt from two calls that remain: the global catalog plus the bulk
+    /// per-(expert, agent) link-status snapshot, keeping only the entries
+    /// `linked_to_codeg` for THIS agent — the same check the removed command
+    /// made, and the web's own fallback in `use-enabled-skill-ids.ts`.
     func experts(agentType: AgentType) async throws -> [ExpertListItem] {
         async let catalog = builtInExperts()
         async let statuses = expertsAllInstallStatuses()
@@ -358,9 +359,10 @@ struct CodegClient: Sendable {
         try await postJSON("experts_list", EmptyBody())
     }
 
-    /// Bulk (expert, agent) link-status snapshot — the same one call the web
-    /// client fans out to office-tools/science and merges (`use-enabled-skill-ids.ts`);
-    /// this app only manages built-in experts today, so no merge is needed here.
+    /// Bulk (expert, agent) link-status snapshot for the built-in experts. The
+    /// web merges this with the office-tools/science snapshots (when the newer
+    /// `skills_inventory` is unavailable); this app only lists built-in experts,
+    /// so no merge is needed here.
     func expertsAllInstallStatuses() async throws -> [ExpertInstallStatus] {
         try await postJSON("experts_list_all_install_statuses", EmptyBody())
     }
