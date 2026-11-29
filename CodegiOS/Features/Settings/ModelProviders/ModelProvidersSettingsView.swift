@@ -13,7 +13,10 @@ struct ModelProvidersSettingsView: View {
     @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     enum EditorRoute: Identifiable {
-        case add
+        /// A new provider, in the shape decided when the sheet was presented —
+        /// kept for that sheet's whole life, so a shape learned meanwhile (a
+        /// 422 on its own save) can't swap the editor and lose the draft.
+        case add(ProviderSchema)
         case edit(ModelProviderInfo)
         var id: String {
             switch self {
@@ -39,7 +42,7 @@ struct ModelProvidersSettingsView: View {
         .navigationBarTitleDisplayMode(horizontalSizeClass == .compact ? .large : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { editorRoute = .add } label: { Image(systemName: "plus") }
+                Button { editorRoute = .add(model.writeSchema(capabilities)) } label: { Image(systemName: "plus") }
                     .tint(Theme.accent)
                     .accessibilityLabel("Add Model Provider")
             }
@@ -81,7 +84,7 @@ struct ModelProvidersSettingsView: View {
                     title: "No Model Providers",
                     message: "Add a custom OpenAI-compatible endpoint to route an agent through your own model.",
                     actionTitle: "Add Provider",
-                    action: { editorRoute = .add }
+                    action: { editorRoute = .add(model.writeSchema(capabilities)) }
                 )
             }
         } else {
@@ -152,14 +155,15 @@ struct ModelProvidersSettingsView: View {
 
     @ViewBuilder
     private func editorSheet(_ route: EditorRoute) -> some View {
-        let create: (ModelProviderDraft) async throws -> Void = { draft in
-            try await self.model.create(draft, capabilities: capabilities)
-        }
         switch route {
-        case .add:
-            // The editor for the shape the server is believed to speak; a
-            // wrong guess is retried once in the other shape on save.
-            if model.writeSchema(capabilities) == .v2 {
+        case .add(let schema):
+            // The editor for the shape the server was believed to speak when
+            // it opened; a wrong guess is retried once in the other shape on
+            // save when that loses nothing.
+            let create: (ModelProviderDraft) async throws -> Void = { draft in
+                try await self.model.create(draft, schema: schema, capabilities: capabilities)
+            }
+            if schema == .v2 {
                 ModelProviderEditorV2Sheet(editing: nil, onCreate: create, onUpdate: { _ in })
             } else {
                 ModelProviderEditorSheet(editing: nil, onCreate: create, onUpdate: { _ in })

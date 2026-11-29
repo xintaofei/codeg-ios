@@ -393,9 +393,25 @@ final class ServerCapabilities {
         refresh()
     }
 
-    /// Record the provider shape the server was seen to speak.
-    func learnProviderSchema(_ schema: ProviderSchema) {
-        guard identity != nil else { return }
+    /// Which reading a request went out under: the identity snapshot and
+    /// the version known then. Evidence a response brings (the provider
+    /// shape) counts only while both are still current.
+    struct ReadingTicket: Equatable, Sendable {
+        let snapshot: CapabilitySnapshot
+        let version: SemVer?
+    }
+
+    /// The current reading, for a request to carry.
+    func ticket() -> ReadingTicket? {
+        snapshot().map { ReadingTicket(snapshot: $0, version: version) }
+    }
+
+    /// Record the provider shape the server was seen to speak — by a response
+    /// to a request sent under `ticket`. Dropped when the identity or the
+    /// version has changed since: it describes another server (or another
+    /// version of this one), and a late answer must not teach the current one.
+    func learnProviderSchema(_ schema: ProviderSchema, under ticket: ReadingTicket?) {
+        guard let ticket, isCurrent(ticket.snapshot), ticket.version == version else { return }
         providerSchema = schema
     }
 

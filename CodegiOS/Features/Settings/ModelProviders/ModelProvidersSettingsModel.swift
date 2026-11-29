@@ -32,8 +32,9 @@ final class ModelProvidersSettingsModel {
     var refreshError: String?
     /// Transient confirmation (e.g. affected-sessions notice), auto-dismissed.
     var toast: String?
-    /// The shape this server was seen to speak, when there's no capability
-    /// reading to keep it on (the copy that outlives this page lives there).
+    /// The shape this server was seen to speak — only without a capability
+    /// reading (outside the app shell). With one, the shape lives there,
+    /// scoped to the identity and version it was seen under.
     private var learnedSchema: ProviderSchema?
     /// The selected server's capabilities (set by the view), where the shape
     /// learned for this server identity is kept.
@@ -53,15 +54,19 @@ final class ModelProvidersSettingsModel {
     /// known — a wrong guess costs one rejected request, never a write).
     func writeSchema(_ capabilities: ServerCapabilities?) -> ProviderSchema {
         if let listed = items.first?.schema { return listed }
-        if let learned = (capabilities ?? self.capabilities)?.providerSchema ?? learnedSchema { return learned }
-        return (capabilities ?? self.capabilities)?.state(.modelProvidersV2) == .supported ? .v2 : .v1
+        guard let caps = capabilities ?? self.capabilities else { return learnedSchema ?? .v1 }
+        if let learned = caps.providerSchema { return learned }
+        return caps.state(.modelProvidersV2) == .supported ? .v2 : .v1
     }
 
-    /// The server showed it speaks `schema`. An empty list shows nothing and
-    /// isn't recorded.
-    private func learn(_ schema: ProviderSchema) {
-        learnedSchema = schema
-        capabilities?.learnProviderSchema(schema)
+    /// The server showed it speaks `schema`, in answer to a request sent
+    /// under `ticket`. An empty list shows nothing and isn't recorded.
+    private func learn(_ schema: ProviderSchema, under ticket: ServerCapabilities.ReadingTicket?) {
+        if let capabilities {
+            capabilities.learnProviderSchema(schema, under: ticket)
+        } else {
+            learnedSchema = schema
+        }
     }
 
     /// V1 providers grouped by their agent, for the sectioned list. Sections
@@ -94,9 +99,10 @@ final class ModelProvidersSettingsModel {
     func load() async {
         guard let backend else { phase = .failed("No server selected."); return }
         if items.isEmpty { phase = .loading }
+        let ticket = capabilities?.ticket()
         do {
             items = try await backend.listModelProviders()
-            if let listed = items.first?.schema { learn(listed) }
+            if let listed = items.first?.schema { learn(listed, under: ticket) }
             phase = .loaded
             refreshError = nil
         } catch {
@@ -105,17 +111,20 @@ final class ModelProvidersSettingsModel {
         }
     }
 
-    func create(_ draft: ModelProviderDraft, capabilities: ServerCapabilities?) async throws {
+    /// Create in `schema` — the shape the editor was opened for, captured
+    /// when it was presented, so a shape learned meanwhile can't swap the open
+    /// editor (and its draft) for the other one; it applies at the next open.
+    func create(_ draft: ModelProviderDraft, schema: ProviderSchema, capabilities: ServerCapabilities?) async throws {
         guard let backend else { return }
         if let capabilities { self.capabilities = capabilities }
-        let schema = writeSchema(capabilities)
+        let ticket = self.capabilities?.ticket()
         do {
-            learn(try await backend.createModelProvider(draft, schema: schema))
+            learn(try await backend.createModelProvider(draft, schema: schema), under: ticket)
         } catch let error as ProviderShapeChangedError {
             // The 422 said which shape the server speaks, but the draft had
             // no lossless form in it: nothing was written. Keep that shape, so
             // the editor reopens in it — even over an empty list.
-            learn(error.serverSchema)
+            learn(error.serverSchema, under: ticket)
             await load()
             throw error
         }
@@ -124,17 +133,18 @@ final class ModelProvidersSettingsModel {
 
     func update(_ change: ModelProviderChange, schema: ProviderSchema) async throws {
         guard let backend else { return }
+        let ticket = capabilities?.ticket()
         let result: (affected: Int, schema: ProviderSchema)
         do {
             result = try await backend.updateModelProvider(change, schema: schema)
         } catch let error as ProviderShapeChangedError {
             // Nothing was written; the list now shows the provider as the
             // server has it, for the user to reopen.
-            learn(error.serverSchema)
+            learn(error.serverSchema, under: ticket)
             await load()
             throw error
         }
-        learn(result.schema)
+        learn(result.schema, under: ticket)
         surfaceAffected(result.affected)
         await load()
     }
