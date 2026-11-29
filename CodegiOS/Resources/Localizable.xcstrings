@@ -1,6 +1,204 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Harness plugin · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Harness 插件 · %@"
+          }
+        }
+      }
+    },
+    "Skill pack · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "技能包 · %@"
+          }
+        }
+      }
+    },
+    "Skill pack" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "技能包"
+          }
+        }
+      }
+    },
+    "From SRN Harness" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自 SRN Harness"
+          }
+        }
+      }
+    },
+    "Custom" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义"
+          }
+        }
+      }
+    },
+    "Linked elsewhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接到别处"
+          }
+        }
+      }
+    },
+    "Broken link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失效的链接"
+          }
+        }
+      }
+    },
+    "The skill wasn’t deleted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "技能未被删除。"
+          }
+        }
+      }
+    },
+    "Checking what this deletes…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查会删除什么…"
+          }
+        }
+      }
+    },
+    "Remove the link “%@” from %@?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 %2$@ 删除链接“%1$@”？"
+          }
+        }
+      }
+    },
+    "Delete “%@” from %@?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 %2$@ 删除“%1$@”？"
+          }
+        }
+      }
+    },
+    "This skill changed elsewhere. Please confirm again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "技能已在别处变化，请重新确认。"
+          }
+        }
+      }
+    },
+    "Only the link is removed; what it points to is not touched." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只删除链接，不动它指向的内容。"
+          }
+        }
+      }
+    },
+    "The skill's folder or file is deleted:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会删除这项技能的文件夹或文件："
+          }
+        }
+      }
+    },
+    "Only %@ reads this folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有 %@ 读取这个目录。"
+          }
+        }
+      }
+    },
+    "This folder is shared: %@ lose it too." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个目录是共享的：%@ 也会失去它。"
+          }
+        }
+      }
+    },
+    "This cannot be undone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "%@ has no skill folder of its own (shared with %@). Create it as a custom skill on the desktop." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 没有自己的技能目录（与 %2$@ 共用），请在桌面端创建为自定义技能。"
+          }
+        }
+      }
+    },
     "This agent shares its skills folder with other agents, so changing it here would change them too. Do it from Harness Engineering → Skill Packs in Codeg (desktop or web), which asks first." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5339,7 +5537,7 @@
       }
     },
     "Deleting…" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

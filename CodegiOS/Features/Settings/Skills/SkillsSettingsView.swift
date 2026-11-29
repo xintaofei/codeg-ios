@@ -6,12 +6,13 @@ import SwiftUI
 struct SkillsSettingsView: View {
     @State private var model: SkillsSettingsModel
     @State private var editorRoute: EditorRoute?
-    @State private var pendingDelete: PendingDelete?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(ServerEventHub.self) private var events: ServerEventHub?
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     enum EditorRoute: Identifiable {
-        case add
+        /// A new skill, under the capability reading taken when it opened.
+        case add(CapabilitySnapshot)
         case edit(AgentSkillItem)
         var id: String {
             switch self {
@@ -21,12 +22,15 @@ struct SkillsSettingsView: View {
         }
     }
 
-    /// Captures both the skill AND the agent it belongs to, so a confirm that
-    /// fires after an agent switch still deletes from the correct agent.
-    struct PendingDelete: Identifiable {
-        let skill: AgentSkillItem
-        let agent: AgentType
-        var id: String { "\(agent.rawValue)-\(skill.scope.rawValue)-\(skill.id)" }
+    /// New and delete need codeg 0.46's `create` / two-step delete — never
+    /// guessed: off while the version is unknown or below the minimum.
+    private var canCreateAndDelete: Bool {
+        capabilities?.state(.skillsCreateAndTwoStepDelete) == .supported
+    }
+
+    private func openNewSkill() {
+        guard let snapshot = try? capabilities?.gate(.skillsCreateAndTwoStepDelete) else { return }
+        editorRoute = .add(snapshot)
     }
 
     init(client: CodegClient?) {
@@ -47,29 +51,24 @@ struct SkillsSettingsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if model.selectedAgent != nil, model.result?.supported == true {
-                    Button { editorRoute = .add } label: { Image(systemName: "plus") }
+                    Button { openNewSkill() } label: { Image(systemName: "plus") }
                         .tint(Theme.accent)
+                        .disabled(!canCreateAndDelete)
                         .accessibilityLabel("New Skill")
                 }
             }
         }
         .sheet(item: $editorRoute) { editorSheet($0) }
-        .confirmationDialog(
-            "Delete Skill",
-            isPresented: deleteDialogBinding,
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { pending in
-            Button("Delete \(pending.skill.name.isEmpty ? pending.skill.id : pending.skill.name)", role: .destructive) {
-                Task { await model.delete(pending.skill, agent: pending.agent) }
-                pendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text("Remove the skill file “\(pending.skill.id)”. This can't be undone.")
+        .sheet(item: $model.deleteFlow) { flow in
+            SkillDeleteSheet(
+                flow: flow,
+                confirm: { Task { if let capabilities { await model.confirmDelete(capabilities: capabilities) } } },
+                cancel: { model.cancelDelete() }
+            )
         }
-        // Decided against the server shown when it opened.
-        .closesOnServerIdentityChange($pendingDelete)
+        // Decided against the server shown when they opened.
+        .closesOnServerIdentityChange($model.deleteFlow)
+        .closesOnServerIdentityChange($editorRoute)
         .task { await model.load() }
         // Changed elsewhere (the desktop, another client): re-read while this
         // screen is up, and poll while the event socket is down. A reconnect
@@ -81,10 +80,6 @@ struct SkillsSettingsView: View {
             }
         }
         .task { await events?.fallbackPoll { await model.reloadCurrent() } }
-    }
-
-    private var deleteDialogBinding: Binding<Bool> {
-        Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
     }
 
     @ViewBuilder
@@ -109,13 +104,20 @@ struct SkillsSettingsView: View {
     /// with a bottom hairline (the app's pinned-bar pattern) so the skills list
     /// scrolls cleanly beneath it instead of refracting through stacked glass.
     private var agentBar: some View {
-        HStack(spacing: 0) {
-            AgentSelectorPill(
-                agents: model.agents,
-                selected: model.selectedAgent,
-                onSelect: { agent in Task { await model.select(agent) } }
-            )
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 0) {
+                AgentSelectorPill(
+                    agents: model.agents,
+                    selected: model.selectedAgent,
+                    onSelect: { agent in Task { await model.select(agent) } }
+                )
+                Spacer(minLength: 0)
+            }
+            // Why New and Delete are off: the version isn't known yet, can't be
+            // read, or is below the minimum.
+            if let capabilities, !canCreateAndDelete {
+                ServerVersionNotice(capabilities: capabilities, scope: .all)
+            }
         }
         .padding(.horizontal, Theme.Layout.screenHMargin)
         .padding(.vertical, 10)
@@ -144,8 +146,8 @@ struct SkillsSettingsView: View {
                 icon: "wand.and.stars",
                 title: "No Skills",
                 message: "Create a skill to guide this agent.",
-                actionTitle: "New Skill",
-                action: { editorRoute = .add }
+                actionTitle: canCreateAndDelete ? "New Skill" : nil,
+                action: canCreateAndDelete ? { openNewSkill() } : nil
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -178,13 +180,17 @@ struct SkillsSettingsView: View {
                             .onTapGesture { editorRoute = .edit(skill) }
                             .contextMenu {
                                 Button { editorRoute = .edit(skill) } label: {
-                                    Label(skill.readOnly ? "View" : "Edit", systemImage: skill.readOnly ? "eye" : "pencil")
+                                    Label(skill.isEditable ? "Edit" : "View", systemImage: skill.isEditable ? "pencil" : "eye")
                                 }
-                                if !skill.readOnly, let agent = model.resultAgent {
+                                if skill.isDeletable, let agent = model.resultAgent {
                                     Divider()
-                                    Button(role: .destructive) { pendingDelete = PendingDelete(skill: skill, agent: agent) } label: {
+                                    Button(role: .destructive) {
+                                        guard let capabilities else { return }
+                                        Task { await model.beginDelete(skill, agent: agent, capabilities: capabilities) }
+                                    } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
+                                    .disabled(!canCreateAndDelete)
                                 }
                             }
                     }
@@ -204,9 +210,11 @@ struct SkillsSettingsView: View {
         // every read/save, so the target can't drift if the selection changes.
         if let agent = model.resultAgent ?? model.selectedAgent {
             switch route {
-            case .add:
+            case .add(let snapshot):
                 SkillEditorSheet(mode: .create, agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
-                    try await model.save(skillId: id, scope: scope, content: content, layout: layout, agent: agent)
+                    guard let capabilities else { throw CapabilityGateError.versionUnknown }
+                    try await model.create(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
+                                           snapshot: snapshot, capabilities: capabilities)
                 }
             case .edit(let skill):
                 SkillEditorSheet(mode: .edit(skill), agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
@@ -238,7 +246,13 @@ private struct SkillRow: View {
                             .font(.headline)
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
-                        if skill.readOnly { ReadOnlyBadge() }
+                        if !skill.isEditable { ReadOnlyBadge() }
+                    }
+                    if let note = skill.ownerNote {
+                        Text(verbatim: note)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
                     }
                     if let description = skill.description, !description.isEmpty {
                         Text(description)
@@ -333,5 +347,117 @@ private struct AgentSelectorPill: View {
         .background(Theme.bgElevated, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
         .contentShape(Capsule())
+    }
+}
+
+/// The two-step delete's confirmation: what the server says the delete would
+/// reach (the entry, or only the link; who else reads the folder), confirmed
+/// against a second preflight before anything is deleted.
+private struct SkillDeleteSheet: View {
+    let flow: SkillDeleteFlow
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    private var skillName: String { flow.skill.id }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CodegBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                }
+            }
+            .navigationTitle("Delete Skill")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isFailed ? "Close" : "Cancel") { cancel() }.tint(Theme.textSecondary)
+                }
+                if case .confirm = flow.phase {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Delete", role: .destructive) { confirm() }
+                            .fontWeight(.semibold)
+                            .tint(Theme.danger)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(flow.phase == .deleting)
+    }
+
+    private var isFailed: Bool {
+        if case .failed = flow.phase { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch flow.phase {
+        case .checking:
+            progress("Checking what this deletes…")
+        case .deleting:
+            progress("Deleting…")
+        case .failed(let message):
+            Label {
+                Text(verbatim: message).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.textPrimary)
+        case .confirm(let plan, let changed):
+            Group {
+                if plan.isLink {
+                    Text("Remove the link “\(skillName)” from \(flow.agent.label)?")
+                } else {
+                    Text("Delete “\(skillName)” from \(flow.agent.label)?")
+                }
+            }
+            .font(.headline)
+            .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            if changed {
+                Label("This skill changed elsewhere. Please confirm again.", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if plan.isLink {
+                Text("Only the link is removed; what it points to is not touched.")
+                    .font(.subheadline).foregroundStyle(Theme.textSecondary)
+            } else {
+                Text("The skill's folder or file is deleted:")
+                    .font(.subheadline).foregroundStyle(Theme.textSecondary)
+                Text(verbatim: plan.path)
+                    .font(.mono(12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .textSelection(.enabled)
+            }
+            if plan.sharedWith.isEmpty {
+                Text("Only \(flow.agent.label) reads this folder.")
+                    .font(.subheadline).foregroundStyle(Theme.textSecondary)
+            } else {
+                Label("This folder is shared: \(plan.sharedWith.map(\.label).joined(separator: ", ")) lose it too.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("This cannot be undone.")
+                .font(.footnote).foregroundStyle(Theme.textTertiary)
+        }
+    }
+
+    private func progress(_ label: LocalizedStringKey) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small).tint(Theme.accent)
+            Text(label).font(.subheadline).foregroundStyle(Theme.textSecondary)
+        }
     }
 }

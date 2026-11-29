@@ -153,20 +153,30 @@ struct AgentSkillReadBody: Encodable, Sendable {
     var workspacePath: String?
 }
 
-struct AgentSkillSaveBody: Encodable, Sendable {
+/// `acp_save_agent_skill`. `create: true` (codeg ≥ 0.46) refuses an id
+/// already in use (`id_taken`) instead of overwriting it — only ever sent by
+/// version, since an older server ignores it and overwrites.
+struct AgentSkillSaveBody: Encodable, Sendable, Equatable {
     let agentType: AgentType
     let scope: AgentSkillScope
     let skillId: String
     let content: String
     var workspacePath: String?
     var layout: AgentSkillLayout?
+    var create: Bool?
 }
 
-struct AgentSkillDeleteBody: Encodable, Sendable {
+/// `acp_delete_agent_skill`. `preflight: true` (codeg ≥ 0.46) says what the
+/// delete would do and deletes nothing; the real delete carries the
+/// preflight's `ack`. Only ever sent by version: an older server ignores
+/// `preflight` and really deletes.
+struct AgentSkillDeleteBody: Encodable, Sendable, Equatable {
     let agentType: AgentType
     let scope: AgentSkillScope
     let skillId: String
     var workspacePath: String?
+    var preflight: Bool?
+    var ack: String?
 }
 
 // MARK: - Experts

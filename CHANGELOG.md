@@ -66,6 +66,15 @@ the text as the git tag message and the GitHub Release notes.
 - **A turn a Codex hook blocked shows as failed** — when a Codex hook blocks
   or stops a turn (codeg 0.46+), the reply ends with a failure line giving
   the hook's reason, instead of looking as if the agent said nothing.
+- **Skills on codeg 0.46+** — a new skill whose id is already taken is
+  refused (shown under the ID field) instead of overwriting the existing
+  one. Deleting first asks the server what it would remove — the folder or
+  only a link, and which other agents reading the same folder lose it too —
+  and checks again just before deleting: if anything changed meanwhile,
+  nothing is deleted and you're asked to confirm the new state. Skills
+  Codeg manages (packs, SRN Harness, custom skills, plugins) open read-only
+  and say where they come from. New and delete stay off until the server's
+  version is confirmed.
 
 ## [1.1.0] - 2026-11-15
 

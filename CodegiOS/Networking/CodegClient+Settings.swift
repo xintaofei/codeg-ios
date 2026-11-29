@@ -109,12 +109,17 @@ extension CodegClient {
     }
 
     @discardableResult
-    func saveAgentSkill(agentType: AgentType, scope: AgentSkillScope, skillId: String, content: String, workspacePath: String? = nil, layout: AgentSkillLayout? = nil) async throws -> AgentSkillItem {
-        try await postJSON("acp_save_agent_skill", AgentSkillSaveBody(agentType: agentType, scope: scope, skillId: skillId, content: content, workspacePath: workspacePath, layout: layout))
+    func saveAgentSkill(_ body: AgentSkillSaveBody) async throws -> AgentSkillItem {
+        try await postJSON("acp_save_agent_skill", body)
     }
 
-    func deleteAgentSkill(agentType: AgentType, scope: AgentSkillScope, skillId: String, workspacePath: String? = nil) async throws {
-        _ = try await send("acp_delete_agent_skill", body: AgentSkillDeleteBody(agentType: agentType, scope: scope, skillId: skillId, workspacePath: workspacePath))
+    /// The delete (or, with `preflight`, its plan). A pre-0.46 server answers
+    /// `null`; read as nil.
+    func deleteAgentSkill(_ body: AgentSkillDeleteBody) async throws -> SkillDeletePlan? {
+        let data = try await send("acp_delete_agent_skill", body: body)
+        if Self.isJSONNull(data) { return nil }
+        do { return try CodegJSON.decoder.decode(SkillDeletePlan.self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
     }
 
     // MARK: - Experts (built-in expert skills)

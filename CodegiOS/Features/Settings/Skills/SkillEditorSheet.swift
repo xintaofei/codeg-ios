@@ -19,6 +19,8 @@ struct SkillEditorSheet: View {
     @State private var isLoadingContent: Bool
     @State private var isSaving = false
     @State private var saveError: String?
+    /// The id is taken (`id_taken`): shown under the field, the editor stays.
+    @State private var idError: String?
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -44,7 +46,9 @@ struct SkillEditorSheet: View {
     private var existing: AgentSkillItem? {
         if case .edit(let skill) = mode { return skill } else { return nil }
     }
-    private var isReadOnly: Bool { existing?.readOnly ?? false }
+    /// Not editable here: by `owner` on codeg ≥ 0.46 (a pack / Harness /
+    /// Custom skill lives in Codeg's store), else by `read_only`.
+    private var isReadOnly: Bool { existing.map { !$0.isEditable } ?? false }
     private var scope: AgentSkillScope { existing?.scope ?? .global }
     /// Preserve an existing skill's layout; new skills default to `skill_directory`
     /// (the web's default for every current agent).
@@ -73,6 +77,13 @@ struct SkillEditorSheet: View {
                                     TextField("my-skill", text: $skillId)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled(true)
+                                        .onChange(of: skillId) { _, _ in idError = nil }
+                                    if let idError {
+                                        Text(verbatim: idError)
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.danger)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
                             // Existing skills show their on-disk path (selectable to
@@ -188,8 +199,17 @@ struct SkillEditorSheet: View {
                 try await onSave(snapshotId, scope, snapshotContent, layout)
                 dismiss()
             } catch {
-                saveError = error.localizedDescription
                 isSaving = false
+                guard let api = error as? APIError else { saveError = error.localizedDescription; return }
+                switch api.reason {
+                case ServerErrorText.Reason.idTaken:
+                    idError = String(localized: "“\(snapshotId)” is already taken.")
+                case "no_own_directory":
+                    let shared = api.reasonDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    saveError = String(localized: "\(agent.label) has no skill folder of its own (shared with \(shared)). Create it as a custom skill on the desktop.")
+                default:
+                    saveError = error.localizedDescription
+                }
             }
         }
     }
