@@ -261,10 +261,19 @@ final class EventStream: @unchecked Sendable {
     }
 
     static func websocketURL(from baseURL: URL) -> URL {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.scheme = (baseURL.scheme == "https") ? "wss" : "ws"
-        components?.path = "/ws/events"
+        // Append the endpoint to the configured server URL so deployments under
+        // a reverse-proxy path (e.g. https://host/codeg) keep their base path.
+        let endpointURL = baseURL
+            .appendingPathComponent("ws")
+            .appendingPathComponent("events")
+        var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
+        // Schemes are case-insensitive and `ServerProfile.baseURL` keeps the
+        // typed case, so a pasted "HTTPS://…" must still upgrade to TLS rather
+        // than send the bearer token over plaintext ws://.
+        components?.scheme = (baseURL.scheme?.lowercased() == "https") ? "wss" : "ws"
+        // The endpoint takes no query, and RFC 6455 §3 forbids fragments in ws URIs.
         components?.query = nil
-        return components?.url ?? baseURL
+        components?.fragment = nil
+        return components?.url ?? endpointURL
     }
 }
