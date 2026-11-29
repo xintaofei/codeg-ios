@@ -402,11 +402,27 @@ struct ListProviderModelsBody: Encodable, Sendable {
         let baseUrl: String
         let keySource: KeySource
     }
-    /// Rust `ModelsKeySource`, internally tagged by `kind`. Only the inline key
-    /// this client's settings forms hold is modelled.
-    struct KeySource: Encodable, Sendable {
-        let kind = "inline"
-        let apiKey: String
+    /// Rust `ModelsKeySource`, internally tagged by `kind` (camelCase): a key
+    /// typed into the form, or a saved provider's own key — so an edit can
+    /// list models without the key being typed again (a typed one wins).
+    enum KeySource: Encodable, Sendable, Equatable {
+        case inline(apiKey: String)
+        case provider(id: Int, apiKey: String?)
+
+        private enum CodingKeys: String, CodingKey { case kind, apiKey, providerId }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .inline(let apiKey):
+                try c.encode("inline", forKey: .kind)
+                try c.encode(apiKey, forKey: .apiKey)
+            case .provider(let id, let apiKey):
+                try c.encode("provider", forKey: .kind)
+                try c.encode(id, forKey: .providerId)
+                try c.encodeIfPresent(apiKey, forKey: .apiKey)
+            }
+        }
     }
     let params: Params
 }
@@ -414,9 +430,10 @@ struct ListProviderModelsBody: Encodable, Sendable {
 /// Rust `ModelList`: the URL that answered, and the models in the provider's
 /// order. camelCase on the wire, which the snake-case decoder leaves intact.
 struct ProviderModelList: Decodable, Sendable {
-    struct Model: Decodable, Sendable {
+    struct Model: Decodable, Sendable, Hashable {
         let id: String
         let displayName: String?
+        var contextWindow: Int? = nil
     }
     let url: String?
     let models: [Model]

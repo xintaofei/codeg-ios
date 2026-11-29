@@ -1,0 +1,104 @@
+import Foundation
+
+/// The V2 provider page's rules apart from any view (the desktop's
+/// `model-provider-dialog.tsx` / `model-provider-settings.tsx`): templates,
+/// model fetching, the list's format filter, and the local checks made before
+/// a write the server would refuse.
+enum ProviderEditing {
+    // MARK: Templates
+
+    /// The name after picking `next`: it follows the template until the user
+    /// typed their own — blank, or still the previous template's label.
+    static func nameAfterPreset(current: String, previous: ProviderPreset?, next: ProviderPreset) -> String {
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || current == previous?.label { return next.label }
+        return current
+    }
+
+    /// `presetId` for an update: nil when unchanged, `""` to clear one.
+    static func presetChange(existing: String?, chosen: String?) -> String? {
+        let before = existing.flatMap { $0.isEmpty ? nil : $0 }
+        guard before != chosen else { return nil }
+        return chosen ?? ""
+    }
+
+    // MARK: Fetching models
+
+    /// The endpoint models are listed through: the first with a URL.
+    static func listingEndpoint(_ endpoints: [ProviderEndpoint]) -> ProviderEndpoint? {
+        endpoints.first { !$0.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.protocol.isKnown }
+    }
+
+    /// Whose key lists the models: the key typed here, else — on an edit —
+    /// the saved provider's own (`kind: provider`), so it needn't be typed
+    /// again. Nil when there is no key at all (a new provider, nothing typed).
+    static func keySource(editing providerId: Int?, typedKey: String) -> ListProviderModelsBody.KeySource? {
+        let key = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let providerId { return .provider(id: providerId, apiKey: key.isEmpty ? nil : key) }
+        return key.isEmpty ? nil : .inline(apiKey: key)
+    }
+
+    static func modelsBody(endpoint: ProviderEndpoint, keySource: ListProviderModelsBody.KeySource) -> ListProviderModelsBody {
+        ListProviderModelsBody(params: .init(
+            protocol: endpoint.protocol.modelsProtocol,
+            baseUrl: endpoint.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            keySource: keySource))
+    }
+
+    /// The models to save, in the user's order, each with the name and
+    /// context window known for it (the server's list, or a fetch).
+    static func entries(_ modelIds: [String], known: [ProviderModelEntry]) -> [ProviderModelEntry] {
+        var byId: [String: ProviderModelEntry] = [:]
+        for entry in known where byId[entry.id] == nil || byId[entry.id]?.name == nil {
+            byId[entry.id] = entry
+        }
+        var seen = Set<String>()
+        return modelIds.compactMap { raw in
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { return nil }
+            return byId[id] ?? ProviderModelEntry(id: id)
+        }
+    }
+
+    static func entry(_ model: ProviderModelList.Model) -> ProviderModelEntry {
+        ProviderModelEntry(id: model.id, name: model.displayName, contextWindow: model.contextWindow)
+    }
+
+    // MARK: Local checks
+
+    /// The bound agents an endpoint edit would leave with no format they can
+    /// use on this provider — a warning before the server's
+    /// `PROVIDER_ENDPOINT_IN_USE`. Moving an agent to another format it
+    /// speaks is fine (the server migrates the binding), so only "none left"
+    /// counts; an agent this build doesn't know isn't judged.
+    static func agentsLosingAllFormats(_ boundAgents: [ProviderBoundAgent], endpoints: [ProviderEndpoint]) -> [AgentType] {
+        let served = Set(endpoints.map(\.protocol))
+        var seen = Set<AgentType>()
+        return boundAgents.compactMap { bound in
+            let speaks = ProviderBinding.protocols(bound.agentType)
+            guard !speaks.isEmpty, !speaks.contains(where: served.contains),
+                  seen.insert(bound.agentType).inserted else { return nil }
+            return bound.agentType
+        }
+    }
+
+    /// The agents that keep `provider` from being deleted, as the server's
+    /// `PROVIDER_IN_USE` would name them (a V2 list's `bound_agents`).
+    static func deleteBlockers(_ provider: ModelProviderInfo) -> [AgentType] {
+        var seen = Set<AgentType>()
+        return provider.boundAgents.map(\.agentType).filter { seen.insert($0).inserted }
+    }
+
+    /// The "In use by" names, joined the way the server joins them.
+    static func names(_ agents: [AgentType]) -> String {
+        agents.map(\.displayName).joined(separator: ", ")
+    }
+
+    // MARK: The list
+
+    /// The providers serving `proto` (all of them for nil).
+    static func filter(_ providers: [ModelProviderInfo], by proto: ProviderProtocol?) -> [ModelProviderInfo] {
+        guard let proto else { return providers }
+        return providers.filter { provider in provider.endpoints.contains { $0.protocol == proto } }
+    }
+}

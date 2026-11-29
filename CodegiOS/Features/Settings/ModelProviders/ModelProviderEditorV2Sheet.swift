@@ -2,20 +2,28 @@ import SwiftUI
 
 /// Add / Edit a model provider on a codeg ≥ 0.50.1 server, where a provider
 /// serves one base URL per message format and agents are matched to it by
-/// those formats (the desktop's `model-provider-dialog`, minus templates and
-/// model fetching):
+/// those formats (the desktop's `model-provider-dialog`):
+/// - a template (`ProviderPreset`): picking one fills the endpoint rows, and
+///   the name until the user types their own; "Get API key" opens the
+///   vendor's key page;
 /// - name and API key (required to create; on edit blank keeps the stored key
 ///   — never the masked one, never "", which the server would store and
 ///   cascade into every bound agent's env);
 /// - endpoint rows (format + base URL), at most one per format; an endpoint
-///   in a format this build doesn't know is kept as it is;
-/// - model ids (suggestions for the agents bound to it).
+///   in a format this build doesn't know is kept as it is. An edit that would
+///   leave a bound agent with no format it speaks is flagged before saving
+///   (the server refuses it with `PROVIDER_ENDPOINT_IN_USE`);
+/// - model ids (suggestions for the agents bound to it), typed or fetched
+///   from the provider through the first endpoint — with the key typed here
+///   or, on an edit, the saved one (`kind: provider`).
 /// On edit only what changed is sent: unchanged endpoints / models aren't, so
 /// nothing the server holds that this screen doesn't show can be lost.
 struct ModelProviderEditorV2Sheet: View {
     let editing: ModelProviderInfo?
     let onCreate: (ModelProviderDraft) async throws -> Void
     let onUpdate: (ModelProviderChange) async throws -> Void
+    /// Lists a provider's models (the page's server).
+    var fetchModels: ((ListProviderModelsBody) async throws -> ProviderModelList)? = nil
 
     private struct EndpointRow: Identifiable, Equatable {
         let id = UUID()
@@ -23,6 +31,7 @@ struct ModelProviderEditorV2Sheet: View {
         var baseUrl: String
     }
 
+    @State private var presetId: String?
     @State private var name: String
     @State private var apiKey = ""
     @State private var rows: [EndpointRow]
@@ -30,16 +39,30 @@ struct ModelProviderEditorV2Sheet: View {
     @State private var newModelId = ""
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var fetch: FetchState = .idle
     @Environment(\.dismiss) private var dismiss
+
+    private enum FetchState: Equatable {
+        case idle
+        case loading
+        case loaded([ProviderModelList.Model])
+        case failed(String)
+    }
 
     init(
         editing: ModelProviderInfo?,
         onCreate: @escaping (ModelProviderDraft) async throws -> Void,
-        onUpdate: @escaping (ModelProviderChange) async throws -> Void
+        onUpdate: @escaping (ModelProviderChange) async throws -> Void,
+        fetchModels: ((ListProviderModelsBody) async throws -> ProviderModelList)? = nil
     ) {
         self.editing = editing
         self.onCreate = onCreate
         self.onUpdate = onUpdate
+        self.fetchModels = fetchModels
+        // Kept as stored even when this build doesn't know it (a newer
+        // desktop's template): an edit that doesn't touch the template must
+        // not clear it.
+        _presetId = State(initialValue: editing?.presetId.flatMap { $0.isEmpty ? nil : $0 })
         _name = State(initialValue: editing?.name ?? "")
         let existing = editing?.endpoints.map { EndpointRow(proto: $0.protocol, baseUrl: $0.baseUrl) } ?? []
         _rows = State(initialValue: existing.isEmpty ? [EndpointRow(proto: .anthropicMessages, baseUrl: "")] : existing)
@@ -78,6 +101,7 @@ struct ModelProviderEditorV2Sheet: View {
                 CodegBackground()
                 ScrollView {
                     VStack(spacing: 18) {
+                        templateSection
                         detailsSection
                         endpointsSection
                         modelsSection
@@ -117,6 +141,41 @@ struct ModelProviderEditorV2Sheet: View {
 
     private var divider: some View { Divider().overlay(Theme.hairline) }
 
+    private var preset: ProviderPreset? { ProviderPreset.find(presetId) }
+
+    private var templateSection: some View {
+        EditorSection(title: "Template") {
+            FieldRow(label: "Template") {
+                SelectField(selection: Binding(get: { presetId }, set: applyPreset),
+                            options: [SelectOption(value: String?.none, label: String(localized: "Custom"))]
+                                + ProviderPreset.all.map { SelectOption(value: Optional($0.id), label: $0.label) }
+                                + (presetId.map { id in preset == nil ? [SelectOption(value: Optional(id), label: id)] : [] } ?? []))
+            }
+            if let preset, let url = URL(string: preset.keysUrl) {
+                divider
+                Link(destination: url) {
+                    Label("Get API key", systemImage: "arrow.up.right.square")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 13)
+                }
+                .foregroundStyle(Theme.accent)
+            }
+        }
+    }
+
+    /// Pick a template: its endpoints replace the rows; the name follows it
+    /// until the user typed their own. "Custom" keeps everything as it is.
+    private func applyPreset(_ id: String?) {
+        guard let id else {
+            presetId = nil
+            return
+        }
+        guard let next = ProviderPreset.find(id) else { return }
+        name = ProviderEditing.nameAfterPreset(current: name, previous: preset, next: next)
+        presetId = next.id
+        rows = next.endpoints.map { EndpointRow(proto: $0.protocol, baseUrl: $0.baseUrl) }
+    }
+
     private var detailsSection: some View {
         EditorSection(
             title: "Provider",
@@ -134,11 +193,31 @@ struct ModelProviderEditorV2Sheet: View {
         }
     }
 
+    /// The bound agents this edit would leave with no format they speak here.
+    private var agentsLosingAllFormats: [AgentType] {
+        guard let editing, endpoints != editing.endpoints else { return [] }
+        return ProviderEditing.agentsLosingAllFormats(editing.boundAgents, endpoints: endpoints)
+    }
+
     private var endpointsSection: some View {
         EditorSection(
             title: "API endpoints",
             footer: validationMessage ?? "One base URL per message format the provider serves. Agents are matched to a provider by these formats."
         ) {
+            let losing = agentsLosingAllFormats
+            if !losing.isEmpty {
+                Label {
+                    Text("After this change \(ProviderEditing.names(losing)) would have no message format it can use on this provider. Bind it to another provider in its settings first.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.warning)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                divider
+            }
             ForEach($rows) { $row in
                 if row.id != rows.first?.id { divider }
                 endpointRow($row)
@@ -246,6 +325,7 @@ struct ModelProviderEditorV2Sheet: View {
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 divider
             }
+            fetchedModels
             HStack(spacing: 10) {
                 TextField("Add model ID", text: $newModelId)
                     .font(.mono(14))
@@ -260,6 +340,88 @@ struct ModelProviderEditorV2Sheet: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
         }
+    }
+
+    /// "Fetch models" and what it found: tap a model to add or drop it.
+    @ViewBuilder private var fetchedModels: some View {
+        if fetchModels != nil {
+            let listing = ProviderEditing.listingEndpoint(endpoints)
+            let source = ProviderEditing.keySource(editing: editing?.id, typedKey: trimmedKey)
+            Button {
+                if let listing, let source { runFetch(listing, source) }
+            } label: {
+                HStack(spacing: 8) {
+                    Label("Fetch models", systemImage: "arrow.down.circle")
+                    Spacer(minLength: 8)
+                    if fetch == .loading { ProgressView().controlSize(.small) }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 13)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+            .disabled(listing == nil || source == nil || fetch == .loading)
+            if listing == nil || source == nil {
+                Text(listing == nil ? "Add an endpoint with a base URL to fetch its models."
+                                    : "Enter the API key to fetch the models.")
+                    .font(.caption).foregroundStyle(Theme.textTertiary)
+                    .padding(.horizontal, 16).padding(.bottom, 11)
+            }
+            switch fetch {
+            case .failed(let message):
+                Text(verbatim: message)
+                    .font(.caption).foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.bottom, 11)
+            case .loaded(let models) where models.isEmpty:
+                Text("The provider listed no models.")
+                    .font(.caption).foregroundStyle(Theme.textTertiary)
+                    .padding(.horizontal, 16).padding(.bottom, 11)
+            case .loaded(let models):
+                ForEach(models, id: \.id) { model in
+                    divider
+                    Button { toggle(model.id) } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: model.id).font(.mono(13)).foregroundStyle(Theme.textPrimary)
+                                    .lineLimit(1).truncationMode(.middle)
+                                if let display = model.displayName, display != model.id {
+                                    Text(verbatim: display).font(.caption).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: modelIds.contains(model.id) ? "checkmark.circle.fill" : "plus.circle")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            default:
+                EmptyView()
+            }
+            divider
+        }
+    }
+
+    private func toggle(_ id: String) {
+        if modelIds.contains(id) { modelIds.removeAll { $0 == id } } else { modelIds.append(id) }
+    }
+
+    private func runFetch(_ endpoint: ProviderEndpoint, _ source: ListProviderModelsBody.KeySource) {
+        guard let fetchModels else { return }
+        fetch = .loading
+        let body = ProviderEditing.modelsBody(endpoint: endpoint, keySource: source)
+        Task {
+            do { fetch = .loaded(try await fetchModels(body).models) }
+            catch { fetch = .failed(error.localizedDescription) }
+        }
+    }
+
+    /// The fetched models, as entries carrying what the provider said about them.
+    private var fetchedEntries: [ProviderModelEntry] {
+        if case .loaded(let models) = fetch { return models.map(ProviderEditing.entry) }
+        return []
     }
 
     private func addModelId() {
@@ -278,11 +440,13 @@ struct ModelProviderEditorV2Sheet: View {
             do {
                 if let editing {
                     try await onUpdate(Self.change(for: editing, name: trimmedName, apiKey: trimmedKey,
-                                                   endpoints: endpoints, modelIds: modelIds))
+                                                   endpoints: endpoints, modelIds: modelIds,
+                                                   presetId: .some(presetId), fetched: fetchedEntries))
                 } else {
                     try await onCreate(ModelProviderDraft(
                         name: trimmedName, apiKey: trimmedKey, endpoints: endpoints,
-                        models: modelIds.map { ProviderModelEntry(id: $0) }))
+                        models: ProviderEditing.entries(modelIds, known: fetchedEntries),
+                        presetId: presetId))
                 }
                 dismiss()
             } catch {
@@ -293,18 +457,24 @@ struct ModelProviderEditorV2Sheet: View {
     }
 
     /// The edit to send: only what changed. A kept model keeps the name and
-    /// context window the server knows for it.
+    /// context window the server knows for it; a fetched one, what the
+    /// provider said. `presetId` is the template on screen (`.some(nil)` =
+    /// Custom, which clears a stored one with `""`); nil leaves it alone.
     static func change(
         for existing: ModelProviderInfo, name: String, apiKey: String,
-        endpoints: [ProviderEndpoint], modelIds: [String]
+        endpoints: [ProviderEndpoint], modelIds: [String],
+        presetId: String?? = nil, fetched: [ProviderModelEntry] = []
     ) -> ModelProviderChange {
         var change = ModelProviderChange(id: existing.id)
         change.name = name != existing.name ? name : nil
         change.apiKey = apiKey.isEmpty ? nil : apiKey
         change.endpoints = endpoints != existing.endpoints ? endpoints : nil
         if modelIds != existing.models.map(\.id) {
-            let known = Dictionary(existing.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            change.models = modelIds.map { known[$0] ?? ProviderModelEntry(id: $0) }
+            change.models = ProviderEditing.entries(modelIds, known: existing.models + fetched)
+        }
+        // `presetId` nil: the template wasn't part of this edit.
+        if let chosen = presetId {
+            change.presetId = ProviderEditing.presetChange(existing: existing.presetId, chosen: chosen)
         }
         return change
     }

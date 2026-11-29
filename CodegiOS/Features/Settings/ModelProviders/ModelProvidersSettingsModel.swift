@@ -11,6 +11,14 @@ protocol ModelProvidersBackend: Sendable {
     func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema
     func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema)
     func deleteModelProvider(id: Int) async throws
+    /// The models a provider lists (the editor's "Fetch models").
+    func listProviderModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList
+}
+
+extension ModelProvidersBackend {
+    func listProviderModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList {
+        throw APIError.transport("Listing models isn't available here.")
+    }
 }
 
 /// Where a client's requests go: address and token.
@@ -142,7 +150,20 @@ final class ModelProvidersSettingsModel {
     }
 
     /// V2 providers, flat, by name: a V2 provider belongs to no single agent.
-    var flat: [ModelProviderInfo] { Self.byName(items.filter { $0.schema == .v2 }) }
+    /// Narrowed to the ones serving `formatFilter` when one is picked.
+    var flat: [ModelProviderInfo] {
+        Self.byName(ProviderEditing.filter(items.filter { $0.schema == .v2 }, by: formatFilter))
+    }
+
+    /// The list's "Filter by message format" (nil = all).
+    var formatFilter: ProviderProtocol?
+
+    /// The models a provider lists, through this page's server (the V2
+    /// editor's "Fetch models").
+    func fetchModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList {
+        guard let backend else { throw APIError.transport("No server selected.") }
+        return try await backend.listProviderModels(body)
+    }
 
     private static func byName(_ list: [ModelProviderInfo]) -> [ModelProviderInfo] {
         list.sorted { lhs, rhs in
@@ -230,6 +251,32 @@ final class ModelProvidersSettingsModel {
 
     func delete(_ provider: ModelProviderInfo) async {
         guard let backend else { return }
+        // A V2 provider names the agents bound to it: check them on the row
+        // as the server has it NOW (the desktop may have bound or unbound one
+        // since this list was read) before asking to delete. The server
+        // refuses a bound provider anyway (`PROVIDER_IN_USE`); this says so
+        // without the round trip, and with the current names.
+        if provider.schema == .v2 {
+            let ticket = currentTicket()
+            if isScoped, ticket == nil { return }
+            let fresh: [ModelProviderInfo]
+            do { fresh = try await backend.listModelProviders() } catch {
+                refreshError = error.localizedDescription
+                return
+            }
+            // Answered under a reading that has moved on: not this server's now.
+            if let ticket, let caps = capabilities, !isCurrent(ticket, caps) { return }
+            listing = Listing(rows: fresh, ticket: ticket, generation: listing.generation + 1)
+            if let shape = fresh.first?.schema { learn(shape, under: ticket) }
+            // Gone already (deleted elsewhere): nothing left to do.
+            guard let now = fresh.first(where: { $0.id == provider.id }) else { return }
+            let blockers = ProviderEditing.deleteBlockers(now)
+            if !blockers.isEmpty {
+                let names = ProviderEditing.names(blockers)
+                refreshError = String(localized: "\(names) is currently using this provider. Unlink it in those agents’ settings before deleting.")
+                return
+            }
+        }
         let previous = listing
         listing.rows.removeAll { $0.id == provider.id }
         do {

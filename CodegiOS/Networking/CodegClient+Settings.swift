@@ -205,10 +205,14 @@ extension CodegClient {
     /// The model ids a provider lists, asked the way the agent's SDK would ask
     /// (`protocol`: `openai` / `anthropic` / `gemini`).
     func listProviderModels(protocol proto: String, baseUrl: String, apiKey: String) async throws -> [String] {
-        let body = ListProviderModelsBody(params: .init(
-            protocol: proto, baseUrl: baseUrl, keySource: .init(apiKey: apiKey)))
-        let list: ProviderModelList = try await postJSON("list_provider_models", body)
-        return list.models.map(\.id)
+        try await listProviderModels(ListProviderModelsBody(params: .init(
+            protocol: proto, baseUrl: baseUrl, keySource: .inline(apiKey: apiKey)))).models.map(\.id)
+    }
+
+    /// `list_provider_models` with any key source (a saved provider's key, on
+    /// an edit).
+    func listProviderModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList {
+        try await postJSON("list_provider_models", body)
     }
 
     /// Probe `cursor-agent status` for the Cursor panel's auth card. `apiKey` is

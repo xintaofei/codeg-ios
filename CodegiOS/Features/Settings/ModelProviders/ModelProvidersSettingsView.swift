@@ -41,6 +41,9 @@ struct ModelProvidersSettingsView: View {
         .navigationTitle("Model Providers")
         .navigationBarTitleDisplayMode(horizontalSizeClass == .compact ? .large : .automatic)
         .toolbar {
+            if model.items.contains(where: { $0.schema == .v2 }) {
+                ToolbarItem(placement: .topBarTrailing) { formatFilterMenu }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editorRoute = .add(model.writeSchema(capabilities)) } label: { Image(systemName: "plus") }
                     .tint(Theme.accent)
@@ -62,6 +65,8 @@ struct ModelProvidersSettingsView: View {
         } message: { provider in
             Text("Remove “\(provider.name)”. Running sessions that use it must be restarted.")
         }
+        // Decided against the server shown when it opened.
+        .closesOnServerIdentityChange($pendingDelete)
         .overlay(alignment: .bottom) { toastView }
         .animation(.snappy(duration: 0.25), value: model.toast)
         .task {
@@ -102,6 +107,11 @@ struct ModelProvidersSettingsView: View {
                             dismiss: { model.refreshError = nil }
                         )
                     }
+                    if model.formatFilter != nil, model.flat.isEmpty, model.grouped.isEmpty {
+                        Text("No provider serves this format.")
+                            .font(.subheadline).foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    }
                     ForEach(model.flat) { provider in
                         providerCard(ModelProviderV2Row(provider: provider), provider)
                     }
@@ -124,6 +134,24 @@ struct ModelProvidersSettingsView: View {
             .scrollContentBackground(.hidden)
             .refreshable { await model.load() }
         }
+    }
+
+    /// "Filter by message format": all, or the providers serving one format.
+    private var formatFilterMenu: some View {
+        Menu {
+            Picker("Filter by message format", selection: Binding(
+                get: { model.formatFilter }, set: { model.formatFilter = $0 })) {
+                Text("All formats").tag(ProviderProtocol?.none)
+                ForEach(ProviderProtocol.known) { proto in
+                    Text(verbatim: proto.displayName).tag(Optional(proto))
+                }
+            }
+        } label: {
+            Image(systemName: model.formatFilter == nil
+                  ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .tint(Theme.accent)
+        .accessibilityLabel("Filter by message format")
     }
 
     private func providerCard(_ card: some View, _ provider: ModelProviderInfo) -> some View {
@@ -169,7 +197,8 @@ struct ModelProvidersSettingsView: View {
                 try await self.model.create(draft, schema: schema, capabilities: capabilities)
             }
             if schema == .v2 {
-                ModelProviderEditorV2Sheet(editing: nil, onCreate: create, onUpdate: { _ in })
+                ModelProviderEditorV2Sheet(editing: nil, onCreate: create, onUpdate: { _ in },
+                                           fetchModels: { try await self.model.fetchModels($0) })
             } else {
                 ModelProviderEditorSheet(editing: nil, onCreate: create, onUpdate: { _ in })
             }
@@ -178,7 +207,8 @@ struct ModelProvidersSettingsView: View {
                 try await self.model.update(change, schema: provider.schema)
             }
             if provider.schema == .v2 {
-                ModelProviderEditorV2Sheet(editing: provider, onCreate: { _ in }, onUpdate: update)
+                ModelProviderEditorV2Sheet(editing: provider, onCreate: { _ in }, onUpdate: update,
+                                           fetchModels: { try await self.model.fetchModels($0) })
             } else {
                 ModelProviderEditorSheet(editing: provider, onCreate: { _ in }, onUpdate: update)
             }
@@ -270,10 +300,19 @@ private struct ModelProviderV2Row: View {
         GlassCard(cornerRadius: Theme.Radius.md, padding: 13) {
             HStack(spacing: 13) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(provider.name)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(provider.name)
+                            .font(.headline)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        // The template, when the name doesn't already say it.
+                        if let preset = ProviderPreset.find(provider.presetId), preset.label != provider.name {
+                            Text(verbatim: preset.label)
+                                .font(.caption)
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(1)
+                        }
+                    }
                     ForEach(provider.endpoints, id: \.protocol) { endpoint in
                         HStack(spacing: 6) {
                             Text(verbatim: endpoint.protocol.displayName)
@@ -297,6 +336,19 @@ private struct ModelProviderV2Row: View {
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                         }
+                    }
+                    let bound = ProviderEditing.deleteBlockers(provider)
+                    if !bound.isEmpty {
+                        HStack(spacing: 5) {
+                            Text("Used by")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                            ForEach(bound, id: \.self) { agent in
+                                AgentAvatar(agent: agent, size: 18)
+                                    .accessibilityLabel(Text(verbatim: agent.displayName))
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
