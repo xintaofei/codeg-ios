@@ -108,11 +108,52 @@ private struct HealthDown: LocalizedError {
         caps.connectionLost(identity: Self.identity)
         #expect(caps.state(.skillsCreateAndTwoStepDelete) == .unknown)
         #expect(throws: CapabilityGateError.versionUnknown) { try caps.gate(.skillsCreateAndTwoStepDelete) }
-        // A fresh answer confirming the version turns them back on.
-        caps.refresh()
+        // The drop itself re-reads /health: its answer confirming the version
+        // turns writes back on while the socket is still down — no reconnect,
+        // no retry needed.
         let recheck = caps.fetchTask
         await health.resolve(.success("0.50.1"))
         await recheck?.value
+        #expect(caps.state(.skillsCreateAndTwoStepDelete) == .supported)
+    }
+
+    /// A /health sent BEFORE the drop answers after it: it may be the old
+    /// server's, so it is ignored — only the read the drop sent counts.
+    @Test func anAnswerToAReadSentBeforeTheDropIsIgnored() async throws {
+        let caps = await supportingCapabilities()
+        let server = SkillsServer(skills: [try Self.skill()], plan: SkillDeletePlan(path: "/p/tidy", kind: "folder"))
+        let skills = SkillsSettingsModel(backend: server)
+        await skills.load()
+        let snapshot = try #require(caps.snapshot())
+
+        caps.refresh()                                  // e.g. back in the foreground: read #2 out
+        let beforeDrop = caps.fetchTask
+        caps.connectionLost(identity: Self.identity)    // the socket drops: read #3 out
+        let afterDrop = caps.fetchTask
+        await health.resolve(.success("0.50.1"))        // read #2's answer lands late…
+        await beforeDrop?.value                         // …and has been applied (or not)
+        try await expectNoGatedWrites(caps, skills, server, snapshot: snapshot)
+
+        await health.resolve(.success("0.45.0"))        // read #3: the rolled-back server
+        await afterDrop?.value
+        #expect(caps.state(.skillsCreateAndTwoStepDelete) == .unsupported)
+        await skills.beginDelete(try Self.skill(), agent: .codex, capabilities: caps)
+        #expect(await server.deletes.isEmpty)
+    }
+
+    /// The same during the very first check: a drop supersedes it too.
+    @Test func aDropDuringTheFirstCheckSupersedesIt() async throws {
+        let health = self.health
+        let caps = ServerCapabilities(fetcher: { _ in try await health.fetch() })
+        caps.setIdentity(Self.identity)
+        let first = caps.fetchTask
+        caps.connectionLost(identity: Self.identity)
+        let afterDrop = caps.fetchTask
+        await health.resolve(.success("0.50.1"))        // the first read, sent before the drop
+        await first?.value
+        #expect(caps.state(.skillsCreateAndTwoStepDelete) == .unknown)
+        await health.resolve(.success("0.50.1"))        // the drop's own read
+        await afterDrop?.value
         #expect(caps.state(.skillsCreateAndTwoStepDelete) == .supported)
     }
 

@@ -219,6 +219,12 @@ final class ServerCapabilities {
     private(set) var awaitingRecheck = false
     /// Why the re-check failed, while `awaitingRecheck` (writes stay off).
     private(set) var recheckFailure: String?
+    /// The model-provider wire shape this server was seen to speak — by a
+    /// listed provider, an accepted write, or the 422 refusing the other
+    /// shape. Outranks the version when there's no provider to tell it by
+    /// (an empty list says nothing and leaves it). Forgotten when the
+    /// identity or the version changes.
+    private(set) var providerSchema: ProviderSchema?
 
     @ObservationIgnored private let fetcher: VersionFetcher
     @ObservationIgnored private var generation = 0
@@ -349,6 +355,7 @@ final class ServerCapabilities {
         unsupportedRoutes = []
         awaitingRecheck = false
         recheckFailure = nil
+        providerSchema = nil
         fetchTask?.cancel()
         fetchTask = nil
         generation += 1
@@ -361,11 +368,12 @@ final class ServerCapabilities {
     }
 
     /// Re-read `/health` for the current identity (retry, foreground, socket
-    /// reconnect). Until the answer lands, gated writes are off
+    /// reconnect or drop). Until the answer lands, gated writes are off
     /// (`awaitingRecheck`): the same address may now be another version — a
     /// rolled-back server would take `preflight` as a real delete. The known
-    /// version stays readable for display. A read already in flight is
-    /// superseded: it may have been sent before the change.
+    /// version stays readable for display. Every call issues a fresh read and
+    /// supersedes any in flight (only the latest read's answer is accepted):
+    /// an answer to a read sent before the change may be the old server's.
     func refresh() {
         guard identity != nil else { return }
         if case .known = status { awaitingRecheck = true }
@@ -375,12 +383,20 @@ final class ServerCapabilities {
     }
 
     /// The event socket to the selected server dropped: the server may come
-    /// back as another version, so gated writes wait for the re-read the
-    /// reconnect (or a retry) brings.
+    /// back as another version. Re-read `/health` now — superseding any read
+    /// in flight, the initial one included — so writes stay off until an
+    /// answer sent after the drop confirms the version, and come back with
+    /// it even if the socket stays down.
     func connectionLost(identity lost: ServerIdentity) {
         // A socket to a server already left says nothing about this one.
-        guard lost == identity, case .known = status else { return }
-        awaitingRecheck = true
+        guard lost == identity else { return }
+        refresh()
+    }
+
+    /// Record the provider shape the server was seen to speak.
+    func learnProviderSchema(_ schema: ProviderSchema) {
+        guard identity != nil else { return }
+        providerSchema = schema
     }
 
     private func fetch() {
@@ -409,7 +425,10 @@ final class ServerCapabilities {
                 status = .failed(reason: String(localized: "The server reported a version Codeg can't read: “\(reported)”."))
                 return
             }
-            if version != parsed { unsupportedRoutes = [] }
+            if version != parsed {
+                unsupportedRoutes = []
+                providerSchema = nil
+            }
             status = .known(parsed, reported: reported)
             awaitingRecheck = false
             recheckFailure = nil

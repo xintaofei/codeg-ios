@@ -55,6 +55,12 @@ struct ServerVersionNotice: View {
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 0)
+                // A read that hangs (or a socket that won't come back) must
+                // not be a dead end: Retry re-reads /health only.
+                Button("Retry") { capabilities.refresh() }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.accent)
             }
             .padding(.horizontal, 4)
         }
