@@ -61,7 +61,10 @@ struct ModelProvidersSettingsView: View {
         }
         .overlay(alignment: .bottom) { toastView }
         .animation(.snappy(duration: 0.25), value: model.toast)
-        .task { await model.load() }
+        .task {
+            model.capabilities = capabilities
+            await model.load()
+        }
     }
 
     @ViewBuilder

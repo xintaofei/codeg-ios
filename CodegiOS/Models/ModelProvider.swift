@@ -331,6 +331,9 @@ enum ProviderShapeMismatch {
 /// The edit was refused for being in the other shape, and has no equivalent
 /// in that shape that writes the same thing — so nothing was saved.
 struct ProviderShapeChangedError: LocalizedError, Equatable {
+    /// The shape the server's 422 showed it speaks.
+    let serverSchema: ProviderSchema
+
     var errorDescription: String? {
         String(localized: "The server's model provider format changed while this editor was open, so nothing was saved. Close the editor and open it again.")
     }
@@ -375,8 +378,8 @@ enum ProviderShapeFlip {
             return schema
         } catch {
             guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: false) else { throw error }
-            guard let other = alternate(draft, from: schema) else { throw ProviderShapeChangedError() }
             let otherSchema: ProviderSchema = schema == .v1 ? .v2 : .v1
+            guard let other = alternate(draft, from: schema) else { throw ProviderShapeChangedError(serverSchema: otherSchema) }
             try await send(try body(other, otherSchema))
             return otherSchema
         }
@@ -390,8 +393,8 @@ enum ProviderShapeFlip {
             return (try await send(body(change, schema)), schema)
         } catch {
             guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: true) else { throw error }
-            guard let other = alternate(change) else { throw ProviderShapeChangedError() }
             let otherSchema: ProviderSchema = schema == .v1 ? .v2 : .v1
+            guard let other = alternate(change) else { throw ProviderShapeChangedError(serverSchema: otherSchema) }
             return (try await send(body(other, otherSchema)), otherSchema)
         }
     }

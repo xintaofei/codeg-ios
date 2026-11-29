@@ -1,11 +1,24 @@
 import SwiftUI
 import Observation
 
+/// The provider calls the Model Providers page makes. `CodegClient` in the
+/// app; a stand-in server in tests.
+protocol ModelProvidersBackend: Sendable {
+    func listModelProviders() async throws -> [ModelProviderInfo]
+    func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema
+    func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema)
+    func deleteModelProvider(id: Int) async throws
+}
+
+extension CodegClient: ModelProvidersBackend {}
+
 /// Loads and mutates model providers in whichever shape the server speaks
 /// (`ProviderSchema`). Reads tell the shape per element; writes go out in the
-/// shape the list showed — with an empty list, the one the server's version
-/// implies (V2 from codeg 0.50.1) — and `CodegClient` flips once on the 422 a
-/// server answers a body in the other shape with. `update` surfaces the
+/// shape the list showed — with an empty list, the shape this server was last
+/// seen to speak (an accepted write, or the 422 refusing the other shape),
+/// else the one its version implies (V2 from codeg 0.50.1) — and
+/// `ProviderShapeFlip` retries once in the other shape when that loses
+/// nothing. `update` surfaces the
 /// server's "N running sessions affected" count as a transient toast. Delete is
 /// optimistic with rollback (the server rejects deletion while agents are
 /// bound to the provider — `PROVIDER_IN_USE` → "unlink first").
@@ -19,21 +32,36 @@ final class ModelProvidersSettingsModel {
     var refreshError: String?
     /// Transient confirmation (e.g. affected-sessions notice), auto-dismissed.
     var toast: String?
-    /// The shape a write was last accepted in, while the list is empty (so
-    /// there's no element to tell it by).
-    private var acceptedSchema: ProviderSchema?
+    /// The shape this server was seen to speak, when there's no capability
+    /// reading to keep it on (the copy that outlives this page lives there).
+    private var learnedSchema: ProviderSchema?
+    /// The selected server's capabilities (set by the view), where the shape
+    /// learned for this server identity is kept.
+    var capabilities: ServerCapabilities?
 
-    private let client: CodegClient?
+    private let backend: ModelProvidersBackend?
 
-    init(client: CodegClient?) { self.client = client }
+    init(client: CodegClient?) { self.backend = client }
 
-    /// The shape to write in: what the list shows, else what a write was last
-    /// accepted in, else what the server's version implies (V1 when it isn't
+    init(backend: ModelProvidersBackend, capabilities: ServerCapabilities?) {
+        self.backend = backend
+        self.capabilities = capabilities
+    }
+
+    /// The shape to write in: what the list shows, else what this server was
+    /// last seen to speak, else what its version implies (V1 when it isn't
     /// known — a wrong guess costs one rejected request, never a write).
     func writeSchema(_ capabilities: ServerCapabilities?) -> ProviderSchema {
         if let listed = items.first?.schema { return listed }
-        if let acceptedSchema { return acceptedSchema }
-        return capabilities?.state(.modelProvidersV2) == .supported ? .v2 : .v1
+        if let learned = (capabilities ?? self.capabilities)?.providerSchema ?? learnedSchema { return learned }
+        return (capabilities ?? self.capabilities)?.state(.modelProvidersV2) == .supported ? .v2 : .v1
+    }
+
+    /// The server showed it speaks `schema`. An empty list shows nothing and
+    /// isn't recorded.
+    private func learn(_ schema: ProviderSchema) {
+        learnedSchema = schema
+        capabilities?.learnProviderSchema(schema)
     }
 
     /// V1 providers grouped by their agent, for the sectioned list. Sections
@@ -64,11 +92,11 @@ final class ModelProvidersSettingsModel {
     }
 
     func load() async {
-        guard let client else { phase = .failed("No server selected."); return }
+        guard let backend else { phase = .failed("No server selected."); return }
         if items.isEmpty { phase = .loading }
         do {
-            items = try await client.listModelProviders()
-            if !items.isEmpty { acceptedSchema = nil }
+            items = try await backend.listModelProviders()
+            if let listed = items.first?.schema { learn(listed) }
             phase = .loaded
             refreshError = nil
         } catch {
@@ -78,32 +106,35 @@ final class ModelProvidersSettingsModel {
     }
 
     func create(_ draft: ModelProviderDraft, capabilities: ServerCapabilities?) async throws {
-        guard let client else { return }
+        guard let backend else { return }
+        if let capabilities { self.capabilities = capabilities }
         let schema = writeSchema(capabilities)
         do {
-            acceptedSchema = try await client.createModelProvider(draft, schema: schema)
-        } catch {
-            // Even the retry in the other shape failed, or there was none to
-            // make: read the shape afresh from the list rather than trusting
-            // this guess.
-            acceptedSchema = nil
-            if error is ProviderShapeChangedError { await load() }
+            learn(try await backend.createModelProvider(draft, schema: schema))
+        } catch let error as ProviderShapeChangedError {
+            // The 422 said which shape the server speaks, but the draft had
+            // no lossless form in it: nothing was written. Keep that shape, so
+            // the editor reopens in it — even over an empty list.
+            learn(error.serverSchema)
+            await load()
             throw error
         }
         await load()
     }
 
     func update(_ change: ModelProviderChange, schema: ProviderSchema) async throws {
-        guard let client else { return }
+        guard let backend else { return }
         let result: (affected: Int, schema: ProviderSchema)
         do {
-            result = try await client.updateModelProvider(change, schema: schema)
+            result = try await backend.updateModelProvider(change, schema: schema)
         } catch let error as ProviderShapeChangedError {
             // Nothing was written; the list now shows the provider as the
             // server has it, for the user to reopen.
+            learn(error.serverSchema)
             await load()
             throw error
         }
+        learn(result.schema)
         surfaceAffected(result.affected)
         await load()
     }
@@ -114,11 +145,11 @@ final class ModelProvidersSettingsModel {
     }
 
     func delete(_ provider: ModelProviderInfo) async {
-        guard let client else { return }
+        guard let backend else { return }
         let previous = items
         items.removeAll { $0.id == provider.id }
         do {
-            try await client.deleteModelProvider(id: provider.id)
+            try await backend.deleteModelProvider(id: provider.id)
         } catch {
             items = previous
             refreshError = Self.deleteErrorMessage(error)
