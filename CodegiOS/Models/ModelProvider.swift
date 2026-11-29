@@ -1,77 +1,327 @@
 import Foundation
 
-/// A configured OpenAI-compatible model provider endpoint for a given agent.
-/// Mirrors the server's `ModelProviderInfo`. We intentionally do NOT decode the
-/// cleartext `api_key` — the UI only ever shows `apiKeyMasked`, and a new key is
-/// sent only when the user re-enters one (blank = keep). Extra wire fields
-/// (`api_key`, `created_at`, `updated_at`) are ignored by the decoder.
+// MARK: - Wire format
+
+/// The wire format a provider endpoint speaks (Rust `ProviderProtocol`). A
+/// value this build doesn't know keeps its raw string (`unknown`), so it is
+/// shown and written back as the server sent it.
+enum ProviderProtocol: Hashable, Sendable, Codable, Identifiable {
+    case anthropicMessages
+    case openaiChat
+    case openaiResponses
+    case gemini
+    case unknown(String)
+
+    /// The formats this build knows, in the server's order.
+    static let known: [ProviderProtocol] = [.anthropicMessages, .openaiChat, .openaiResponses, .gemini]
+
+    init(wire: String) {
+        switch wire {
+        case "anthropic_messages": self = .anthropicMessages
+        case "openai_chat": self = .openaiChat
+        case "openai_responses": self = .openaiResponses
+        case "gemini": self = .gemini
+        default: self = .unknown(wire)
+        }
+    }
+
+    var wire: String {
+        switch self {
+        case .anthropicMessages: "anthropic_messages"
+        case .openaiChat: "openai_chat"
+        case .openaiResponses: "openai_responses"
+        case .gemini: "gemini"
+        case .unknown(let raw): raw
+        }
+    }
+
+    var id: String { wire }
+
+    var isKnown: Bool {
+        if case .unknown = self { return false }
+        return true
+    }
+
+    /// Product names — not translated (the desktop doesn't either).
+    var displayName: String {
+        switch self {
+        case .anthropicMessages: "Anthropic Messages"
+        case .openaiChat: "OpenAI Chat Completions"
+        case .openaiResponses: "OpenAI Responses"
+        case .gemini: "Gemini"
+        case .unknown(let raw): raw
+        }
+    }
+
+    /// How this format lists its models (`list_provider_models`' `protocol`).
+    var modelsProtocol: String {
+        switch self {
+        case .anthropicMessages: "anthropic"
+        case .gemini: "gemini"
+        default: "openai"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init(wire: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(wire)
+    }
+}
+
+/// One format a provider serves, at its base URL. camelCase on the wire both
+/// ways (`baseUrl`).
+struct ProviderEndpoint: Codable, Hashable, Sendable {
+    var `protocol`: ProviderProtocol
+    var baseUrl: String
+}
+
+/// A model the provider serves (a suggestion for the agents bound to it).
+/// `name` / `contextWindow` are omitted from the wire when nil, both ways.
+struct ProviderModelEntry: Codable, Hashable, Sendable {
+    var id: String
+    var name: String?
+    var contextWindow: Int?
+}
+
+/// An agent bound to a provider (the list's "used by"); `protocol` may be null.
+struct ProviderBoundAgent: Decodable, Hashable, Sendable {
+    let agentType: AgentType
+    let `protocol`: ProviderProtocol?
+}
+
+/// Which provider API a server speaks. V1 (codeg ≤ 0.50.0): one provider per
+/// agent type, a single `api_url`, the agent's model on the provider. V2
+/// (≥ 0.50.1): a provider serves formats at `endpoints`, and each agent keeps
+/// its own model value on its binding.
+enum ProviderSchema: Equatable, Sendable {
+    case v1
+    case v2
+}
+
+// MARK: - Provider
+
+/// A configured model provider (Rust `ModelProviderInfo`), read from either
+/// server shape. The shape is told per element by whether the `endpoints` key
+/// is there (a V2 row with unparseable endpoints reads `[]`, so it's the KEY
+/// that counts, not its contents); a V1 row gets the one endpoint the server's
+/// `legacy::endpoints` would give it, so lists, pickers and binding rules are
+/// written once.
+///
+/// The cleartext `api_key` is never decoded — the UI only shows
+/// `apiKeyMasked`, and a key is sent only when the user types a new one.
+///
+/// Decoded with `CodegJSON.rawDecoder`: the top level is snake_case and the
+/// nested objects camelCase, so every key is spelled out as the server writes
+/// it.
 struct ModelProviderInfo: Decodable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
-    let apiUrl: String
     let apiKeyMasked: String
-    let agentType: AgentType
-    /// Interpretation depends on `agentType`: for `.claudeCode` it's a JSON
-    /// string of `{main,reasoning,haiku,sonnet,opus}`; for others a plain model
-    /// name. May be nil/empty.
-    let model: String?
+    let schema: ProviderSchema
+    let endpoints: [ProviderEndpoint]
+    let models: [ProviderModelEntry]
+    let presetId: String?
+    let boundAgents: [ProviderBoundAgent]
+    /// V1 only: the agent type the provider is for (immutable server-side).
+    let legacyAgentType: AgentType?
+    /// V1 only: the agent's model value, in that agent's format (Claude's slot
+    /// JSON, Codex's model config or slug, else a model id).
+    let legacyModel: String?
+    /// V1 only: the provider's single URL, as stored.
+    let legacyApiUrl: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, endpoints, models, model
+        case apiKeyMasked = "api_key_masked"
+        case presetId = "preset_id"
+        case boundAgents = "bound_agents"
+        case apiUrl = "api_url"
+        case agentType = "agent_type"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        apiKeyMasked = try c.decodeIfPresent(String.self, forKey: .apiKeyMasked) ?? ""
+        if c.contains(.endpoints) {
+            schema = .v2
+            endpoints = try c.decodeIfPresent([ProviderEndpoint].self, forKey: .endpoints) ?? []
+            models = try c.decodeIfPresent([ProviderModelEntry].self, forKey: .models) ?? []
+            presetId = try c.decodeIfPresent(String.self, forKey: .presetId)
+            boundAgents = try c.decodeIfPresent([ProviderBoundAgent].self, forKey: .boundAgents) ?? []
+            legacyAgentType = nil
+            legacyModel = nil
+            legacyApiUrl = nil
+        } else {
+            schema = .v1
+            let agent = try c.decodeIfPresent(AgentType.self, forKey: .agentType)
+            let url = try c.decodeIfPresent(String.self, forKey: .apiUrl) ?? ""
+            legacyAgentType = agent
+            legacyModel = try c.decodeIfPresent(String.self, forKey: .model)
+            legacyApiUrl = url
+            endpoints = Self.legacyEndpoints(agent: agent, apiUrl: url)
+            models = []
+            presetId = nil
+            boundAgents = []
+        }
+    }
+
+    init(
+        id: Int, name: String, apiKeyMasked: String = "", schema: ProviderSchema,
+        endpoints: [ProviderEndpoint] = [], models: [ProviderModelEntry] = [],
+        presetId: String? = nil, boundAgents: [ProviderBoundAgent] = [],
+        legacyAgentType: AgentType? = nil, legacyModel: String? = nil, legacyApiUrl: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.apiKeyMasked = apiKeyMasked
+        self.schema = schema
+        self.endpoints = endpoints
+        self.models = models
+        self.presetId = presetId
+        self.boundAgents = boundAgents
+        self.legacyAgentType = legacyAgentType
+        self.legacyModel = legacyModel
+        self.legacyApiUrl = legacyApiUrl
+    }
+
+    /// The endpoint a V1 row stands for (server `legacy::endpoints`): only
+    /// Claude Code, Codex and Gemini could have a provider, and a blank URL is
+    /// none.
+    static func legacyEndpoints(agent: AgentType?, apiUrl: String) -> [ProviderEndpoint] {
+        let url = apiUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty, let agent else { return [] }
+        let proto: ProviderProtocol
+        switch agent {
+        case .claudeCode: proto = .anthropicMessages
+        case .codex: proto = .openaiResponses
+        case .gemini: proto = .gemini
+        default: return []
+        }
+        return [ProviderEndpoint(protocol: proto, baseUrl: url)]
+    }
+
+    /// The URL to show for a V1 row.
+    var apiUrl: String { legacyApiUrl ?? endpoints.first?.baseUrl ?? "" }
 }
 
-/// Result of `update_model_provider`: the updated provider plus how many running
-/// sessions still hold the old credentials until restarted (surfaced as a toast).
-/// `affectedRunningSessions` is already camelCase on the wire, so it matches the
-/// `.convertFromSnakeCase` decoder as-is.
+/// Result of `update_model_provider`: how many running sessions still hold the
+/// old credentials until restarted. The provider itself (either shape) isn't
+/// needed — the list is re-read after a save.
 struct UpdateModelProviderResult: Decodable, Sendable {
-    let provider: ModelProviderInfo
     let affectedRunningSessions: Int
+
+    private enum CodingKeys: String, CodingKey { case affectedRunningSessions }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        affectedRunningSessions = try c.decodeIfPresent(Int.self, forKey: .affectedRunningSessions) ?? 0
+    }
 }
 
-/// Per-model overrides for a `claude_code` provider, (de)serialized to/from the
-/// provider `model` JSON string. Mirrors the web's `ClaudeProviderModel` plus its
-/// `parseClaudeProviderModel` / `serializeClaudeProviderModel` helpers.
+// MARK: - Claude slots
+
+/// A Claude Code model value: the slot JSON object
+/// `{main?, reasoning?, haiku?, sonnet?, opus?, fable?, customOption?,
+/// customOptionName?, customOptionDescription?, pickerModels?}` — on a V1
+/// provider's `model`, or on a V2 binding's `modelProviderModel`. This type
+/// edits the six model slots; everything else in the object (the custom model
+/// option trio, `pickerModels`, a key a newer server adds) is carried through
+/// untouched by `merged(onto:)`.
 struct ClaudeProviderModel: Equatable, Sendable {
     var main: String = ""
     var reasoning: String = ""
     var haiku: String = ""
     var sonnet: String = ""
     var opus: String = ""
+    var fable: String = ""
 
-    /// Parse the provider `model` JSON string into per-model fields (lenient:
-    /// non-string / blank values are dropped). Empty / invalid input → all-blank.
+    /// The slot keys this type edits, in the server's order.
+    static let slotKeys = ["main", "reasoning", "haiku", "sonnet", "opus", "fable"]
+
+    /// Parse a slot JSON string (lenient: non-string / blank values read as
+    /// unset). Empty / invalid input → all-blank.
     static func parse(_ raw: String?) -> ClaudeProviderModel {
-        guard let raw, let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ClaudeProviderModel()
-        }
+        let obj = Self.object(raw) ?? [:]
         func field(_ key: String) -> String {
             guard let v = obj[key] as? String else { return "" }
             return v.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return ClaudeProviderModel(
             main: field("main"), reasoning: field("reasoning"),
-            haiku: field("haiku"), sonnet: field("sonnet"), opus: field("opus")
+            haiku: field("haiku"), sonnet: field("sonnet"), opus: field("opus"),
+            fable: field("fable")
         )
     }
 
-    /// Serialize the trimmed non-empty fields to a compact JSON string, or nil
-    /// when nothing is set (mirrors `serializeClaudeProviderModel`).
-    func serialized() -> String? {
-        var out: [String: String] = [:]
-        func put(_ key: String, _ value: String) {
+    private var slotValues: [String] { [main, reasoning, haiku, sonnet, opus, fable] }
+
+    var isEmpty: Bool { slotValues.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+
+    /// `mergeClaudeSlots`: the stored object `raw` with the six slots replaced
+    /// by these (a blank slot removes its key) and every other key kept. Nil
+    /// when the result is an empty object. `raw` that isn't a JSON object
+    /// counts as `{}`. Keys are sorted so equal values serialize equally.
+    func merged(onto raw: String?) -> String? {
+        var obj = Self.object(raw) ?? [:]
+        for (key, value) in zip(Self.slotKeys, slotValues) {
             let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { out[key] = t }
+            if t.isEmpty { obj.removeValue(forKey: key) } else { obj[key] = t }
         }
-        put("main", main); put("reasoning", reasoning)
-        put("haiku", haiku); put("sonnet", sonnet); put("opus", opus)
-        guard !out.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]),
+        guard !obj.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return nil }
         return json
+    }
+
+    /// The slots alone (no stored object to merge onto).
+    func serialized() -> String? { merged(onto: nil) }
+
+    /// The JSON object in `raw`, keys verbatim; nil unless it is one.
+    static func object(_ raw: String?) -> [String: Any]? {
+        guard let raw, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
     }
 }
 
 extension AgentType {
-    /// Agent types that support a custom model provider (matches the web's
+    /// Agent types a V1 provider can be created for (the old
     /// `MODEL_PROVIDER_AGENT_TYPES`).
     static let modelProviderSupported: [AgentType] = [.claudeCode, .codex, .gemini]
+}
+
+// MARK: - Shape mismatch
+
+/// A provider write the server refused for being in the other shape: axum
+/// rejects a body its handler can't deserialize with a plain-text 422
+/// (`Failed to deserialize the JSON body into the target type: missing field
+/// `input` at line 1 column 57`). Only a TOP-LEVEL missing field means the
+/// shape is wrong — a V1 body on a V2 server lacks `input`; a V2 body on a V1
+/// server lacks `name` (create) or `id` (update). A field missing inside
+/// `input` is reported with its path (`input: missing field `name``) and is a
+/// real error in the right shape, never a reason to flip.
+enum ProviderShapeMismatch {
+    static let axumPrefix = "Failed to deserialize the JSON body into the target type: "
+
+    /// The field whose absence at the top level says `sent` was the wrong shape.
+    static func telltaleField(sent: ProviderSchema, isUpdate: Bool) -> String {
+        switch sent {
+        case .v1: "input"
+        case .v2: isUpdate ? "id" : "name"
+        }
+    }
+
+    static func matches(_ error: Error, sent: ProviderSchema, isUpdate: Bool) -> Bool {
+        // axum's own plain-text refusal: no codeg envelope (no `code`).
+        guard let api = error as? APIError, api.serverStatus == 422, api.serverCode == nil else { return false }
+        var text = (api.serverDetail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix(axumPrefix) { text = String(text.dropFirst(axumPrefix.count)) }
+        return text.hasPrefix("missing field `\(telltaleField(sent: sent, isUpdate: isUpdate))`")
+    }
 }

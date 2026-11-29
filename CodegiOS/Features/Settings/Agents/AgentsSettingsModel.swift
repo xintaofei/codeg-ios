@@ -1,6 +1,19 @@
 import SwiftUI
 import Observation
 
+/// The agent-settings calls whose order and freshness decide what a write
+/// sends: every `acp_update_agent_env` carries the binding triple, which a
+/// codeg ≥ 0.50.1 server overwrites wholesale, so each write re-reads the row
+/// first. `CodegClient` in the app; a recorder in tests.
+protocol AgentSettingsBackend: Sendable {
+    func listAgents() async throws -> [AcpAgentInfo]
+    func listModelProviders() async throws -> [ModelProviderInfo]
+    func updateAgentEnv(_ body: UpdateAgentEnvBody) async throws -> Int
+    func updateAgentConfig(_ body: UpdateAgentConfigBody) async throws -> Int
+}
+
+extension CodegClient: AgentSettingsBackend {}
+
 /// Loads + manages the server's agents. The list supports drag-reorder; the
 /// detail edits enabled + env vars + model-provider link via the single
 /// `acp_update_agent_env` call (which replaces all three together — so each
@@ -22,6 +35,7 @@ final class AgentsSettingsModel {
     private(set) var installing: Set<AgentType> = []
 
     private let client: CodegClient?
+    private let backend: AgentSettingsBackend?
 
     /// Tail of a serial chain that ALL agent round-trips (load + enable/env writes)
     /// append to, so they run in call order and never interleave: a refresh can't
@@ -34,7 +48,26 @@ final class AgentsSettingsModel {
     /// and `any Error` isn't), so a serialized `update` can relay its failure.
     private struct OpError: LocalizedError { let message: String; var errorDescription: String? { message } }
 
-    init(client: CodegClient?) { self.client = client }
+    init(client: CodegClient?) {
+        self.client = client
+        self.backend = client
+    }
+
+    /// For tests: the binding writes go to `backend`.
+    init(backend: AgentSettingsBackend) {
+        self.client = nil
+        self.backend = backend
+    }
+
+    /// The outcome of a detail save.
+    enum SaveOutcome: Sendable, Equatable {
+        case saved
+        case failed(String)
+        /// The user edited the binding, and since the page opened it was
+        /// changed elsewhere: nothing was written. Saving again with
+        /// `overwriteBinding` replaces it with the user's.
+        case bindingChangedElsewhere
+    }
 
     func load() async {
         let prior = opTail
@@ -47,13 +80,10 @@ final class AgentsSettingsModel {
     }
 
     private func loadBody() async {
-        guard let client else { phase = .failed("No server selected."); return }
+        guard let backend else { phase = .failed("No server selected."); return }
         if agents.isEmpty { phase = .loading }
         do {
-            agents = try await client.listAgents().sorted { $0.sortOrder < $1.sortOrder }
-            // Free refresh of the custom-agent name/icon cache the session rows and
-            // timeline avatars read from — this page's list is the authoritative one.
-            CustomAgentRegistry.shared.ingest(agents)
+            adopt(try await backend.listAgents())
             phase = .loaded
             refreshError = nil
         } catch {
@@ -62,16 +92,45 @@ final class AgentsSettingsModel {
         }
     }
 
-    /// Detail save — enabled + full env + provider in one call. Serialized with
-    /// toggles so the two can't issue overlapping `updateAgentEnv` writes. Throws
-    /// so the detail can surface its own error; on success the list reloads.
-    func update(_ agent: AcpAgentInfo, enabled: Bool, env: [String: String], modelProviderId: Int?) async throws {
+    private func adopt(_ list: [AcpAgentInfo]) {
+        agents = list.sorted { $0.sortOrder < $1.sortOrder }
+        // Free refresh of the custom-agent name/icon cache the session rows and
+        // timeline avatars read from — this page's list is the authoritative one.
+        CustomAgentRegistry.shared.ingest(agents)
+    }
+
+    /// The agent's row as the server has it NOW (plan §3.6). Every
+    /// `acp_update_agent_env` re-reads it first and sends ITS binding triple
+    /// (unless the user edited the binding): a V2 server overwrites the three
+    /// columns from the request, so a row loaded minutes ago would quietly
+    /// undo a binding the desktop just saved. A failed read aborts the write.
+    private func latestRow(_ agentType: AgentType, _ backend: AgentSettingsBackend) async throws -> AcpAgentInfo {
+        adopt(try await backend.listAgents())
+        guard let row = agents.first(where: { $0.agentType == agentType }) else {
+            throw OpError(message: String(localized: "This agent is no longer registered on the server."))
+        }
+        return row
+    }
+
+    /// The env write an instant toggle sends: just `enabled` flipped, the env
+    /// and the binding triple exactly as in `latest` (the row just re-read).
+    static func toggleBody(latest: AcpAgentInfo, enabled: Bool) -> UpdateAgentEnvBody {
+        UpdateAgentEnvBody(agentType: latest.agentType, enabled: enabled, env: latest.env ?? [:],
+                           binding: latest.savedBinding)
+    }
+
+    /// Replace the agent's env only (the Pi panel's runtime save), keeping its
+    /// enabled flag and binding as the server has them now. Serialized with the
+    /// toggles and saves; on success the list reloads.
+    func updateEnv(_ agentType: AgentType, env: [String: String]) async throws {
         let prior = opTail
         let task = Task { @MainActor () -> String? in
             await prior.value
-            guard let client = self.client else { return nil }
+            guard let backend = self.backend else { return nil }
             do {
-                let affected = try await client.updateAgentEnv(agentType: agent.agentType, enabled: enabled, env: env, modelProviderId: modelProviderId)
+                let latest = try await self.latestRow(agentType, backend)
+                let affected = try await backend.updateAgentEnv(UpdateAgentEnvBody(
+                    agentType: agentType, enabled: latest.enabled, env: env, binding: latest.savedBinding))
                 self.surfaceAffected(affected)
                 await self.loadBody()
                 return nil
@@ -89,31 +148,47 @@ final class AgentsSettingsModel {
         agents.first { $0.agentType == agentType }
     }
 
-    /// Full structured save: enabled + flat env + provider via `acp_update_agent_env`,
+    /// Full structured save: enabled + flat env + binding via `acp_update_agent_env`,
     /// then — strictly AFTER (codex needs it; safe for all) — the native config via
     /// `acp_update_agent_config`. Serialized on `opTail` so it can't interleave with
-    /// an enable toggle; reads the LIVE `enabled` at its slot; surfaces ONE
-    /// affected-sessions toast (max of the two calls). Hermes saves via its own path.
-    func saveAgentConfig(_ agentType: AgentType, draft: AgentDraft) async throws {
+    /// an enable toggle; surfaces ONE affected-sessions toast (max of the two
+    /// calls). Hermes saves via its own path.
+    ///
+    /// Both writes share ONE final binding, decided against the row re-read at
+    /// this slot (plan §3.6): the user didn't touch a binding field → the row's
+    /// binding as it is now; they did, and it's unchanged since the page opened
+    /// (or `overwriteBinding`) → theirs; they did, and it changed elsewhere →
+    /// `.bindingChangedElsewhere`, nothing written. With a provider bound, the
+    /// native config's binding-managed model keys follow that final binding —
+    /// never the draft the page opened with, which a stale local value would
+    /// otherwise put back over the new binding at the next launch.
+    func saveAgentConfig(_ agentType: AgentType, draft: AgentDraft, overwriteBinding: Bool = false) async -> SaveOutcome {
         let prior = opTail
-        let task = Task { @MainActor () -> String? in
+        let task = Task { @MainActor () -> SaveOutcome in
             await prior.value
-            guard let client = self.client,
-                  let original = self.agents.first(where: { $0.agentType == agentType }) else { return nil }
+            guard let backend = self.backend,
+                  let original = self.agents.first(where: { $0.agentType == agentType }) else { return .saved }
             // Reject an unparseable native-config edit BEFORE any write — otherwise a
             // merge agent would diff against `[:]` and emit a destructive delete-all.
-            if let parseError = JSONConfig.parse(draft.configText).error { return parseError }
-            // Enforce the linked-provider scrub at SAVE time (not just on a structured
-            // edit) so opening a linked agent and pressing Save can't re-emit stale
-            // provider-managed secrets.
-            var payload = draft
-            if payload.modelProviderId != nil { payload.reapply(agentType) }
-            let liveEnabled = original.enabled
+            if let parseError = JSONConfig.parse(draft.configText).error { return .failed(parseError) }
             do {
+                let latest = try await self.latestRow(agentType, backend)
+                guard let plan = try await Self.planBinding(
+                    agentType, draft: draft, latest: latest, overwrite: overwriteBinding, backend: backend
+                ) else { return .bindingChangedElsewhere }
+
+                // Enforce the linked-provider scrub at SAVE time (not just on a
+                // structured edit) so a linked save can't re-emit stale
+                // provider-managed secrets — then the binding's own model keys.
+                var payload = draft
+                payload.modelProviderId = plan.binding?.providerId
+                if payload.modelProviderId != nil { payload.reapply(agentType) }
+                if let keys = plan.configModelEnv {
+                    payload.configText = AgentConfig.applyBindingModelKeys(payload.configText, keys)
+                }
                 let envMap = EnvText.parse(payload.envText)
-                let affectedEnv = try await client.updateAgentEnv(
-                    agentType: agentType, enabled: liveEnabled,
-                    env: envMap, modelProviderId: payload.modelProviderId)
+                let affectedEnv = try await backend.updateAgentEnv(UpdateAgentEnvBody(
+                    agentType: agentType, enabled: latest.enabled, env: envMap, binding: plan.binding))
                 // A user-registered ACP agent has no config file for the server to
                 // write (`agent_local_config_path` returns None for it), and its
                 // editor surfaces the environment only — so the env write above is
@@ -122,12 +197,12 @@ final class AgentsSettingsModel {
                 guard agentType.isBuiltin else {
                     self.surfaceAffected(affectedEnv)
                     await self.loadBody()
-                    return nil
+                    return .saved
                 }
                 let body = self.makeConfigBody(agentType, draft: payload, original: original)
                 let affectedConfig: Int
                 do {
-                    affectedConfig = try await client.updateAgentConfig(body)
+                    affectedConfig = try await backend.updateAgentConfig(body)
                 } catch {
                     // The two writes are not one transaction. For an agent whose env
                     // and native config are two halves of ONE permission decision, a
@@ -137,23 +212,79 @@ final class AgentsSettingsModel {
                     // invalid JSON under Advanced) would otherwise leave commands
                     // auto-approved with the new rules never applied. Put the env back
                     // exactly as it was, then report the original failure. Mirrors the
-                    // web Cursor panel's explicit rollback.
-                    if agentType == .cursor, let previousEnv = original.env {
-                        _ = try? await client.updateAgentEnv(
-                            agentType: agentType, enabled: liveEnabled,
-                            env: previousEnv, modelProviderId: original.modelProviderId)
+                    // web Cursor panel's explicit rollback. The rollback re-reads the
+                    // row too, and sends its binding as it is now.
+                    if agentType == .cursor, let previousEnv = latest.env,
+                       let now = try? await self.latestRow(agentType, backend) {
+                        _ = try? await backend.updateAgentEnv(UpdateAgentEnvBody(
+                            agentType: agentType, enabled: now.enabled, env: previousEnv,
+                            binding: now.savedBinding))
                     }
                     throw error
                 }
                 self.surfaceAffected(max(affectedEnv, affectedConfig))
                 await self.loadBody()
-                return nil
+                return .saved
             } catch {
-                return error.localizedDescription
+                return .failed(error.localizedDescription)
             }
         }
         opTail = Task { @MainActor in _ = await task.value }
-        if let message = await task.value { throw OpError(message: message) }
+        return await task.value
+    }
+
+    /// The binding a detail save sends, and what it does to the native config.
+    struct BindingPlan: Sendable {
+        /// The triple for `acp_update_agent_env` (nil = unbind).
+        let binding: ProviderBindingArgs?
+        /// The binding-managed model keys for the config patch (nil = leave the
+        /// config's model keys to the draft — nothing is bound, or the agent's
+        /// native config isn't one this app writes them into).
+        let configModelEnv: [String: String?]?
+    }
+
+    /// Decide a detail save's final binding against `latest` (the row as
+    /// re-read for this save). Nil when the user's binding edit collides with a
+    /// change made elsewhere and `overwrite` isn't set. Reads the providers
+    /// list when it needs a provider: the format and model value of an edited
+    /// binding follow the provider as it is now, and on a V1 server the
+    /// model keys come from the bound provider's own `model`.
+    static func planBinding(
+        _ agentType: AgentType, draft: AgentDraft, latest: AcpAgentInfo,
+        overwrite: Bool, backend: AgentSettingsBackend
+    ) async throws -> BindingPlan? {
+        let saved = latest.savedBinding
+        let touched = draft.bindingTouched(agentType)
+        if touched, saved != draft.bindingOrigin, !overwrite { return nil }
+
+        let wantsModelKeys = !ProviderBinding.configModelEnv(agentType, raw: nil).isEmpty
+        let boundId = touched ? draft.modelProviderId : saved?.providerId
+        guard let boundId else { return BindingPlan(binding: nil, configModelEnv: nil) }
+        if !touched && !wantsModelKeys { return BindingPlan(binding: saved, configModelEnv: nil) }
+
+        let providers = try await backend.listModelProviders()
+        let provider = providers.first { $0.id == boundId }
+        let binding: ProviderBindingArgs
+        if touched {
+            guard let provider else {
+                throw OpError(message: String(localized: "The selected model provider no longer exists. Pick another one."))
+            }
+            binding = ProviderBindingArgs(
+                providerId: boundId,
+                protocol: provider.schema == .v2
+                    ? ProviderBinding.effectiveProtocol(agentType, provider, stored: draft.modelProviderProtocol)?.wire
+                    : draft.modelProviderProtocol,
+                model: AgentConfig.bindingModel(agentType, draft, schema: provider.schema))
+        } else {
+            binding = saved!
+        }
+        guard wantsModelKeys else { return BindingPlan(binding: binding, configModelEnv: nil) }
+        // The model the server writes for this binding: a V2 binding carries
+        // it; a V1 server reads it off the bound provider (`model`) — never
+        // "none" just because a V1 binding has no model field.
+        let modelValue = provider?.schema == .v1 ? provider?.legacyModel : binding.model
+        return BindingPlan(binding: binding,
+                           configModelEnv: ProviderBinding.configModelEnv(agentType, raw: modelValue))
     }
 
     /// Build the `acp_update_agent_config` payload, applying the per-type save rules
@@ -391,7 +522,7 @@ final class AgentsSettingsModel {
     /// Save — no stale snapshot or env clobber. Reconciles by id (never a captured
     /// index). Mirrors the web's instant enable switch.
     func setEnabled(_ agent: AcpAgentInfo, _ enabled: Bool) async -> ToggleOutcome {
-        guard client != nil else { return .failed("No server selected.") }
+        guard backend != nil else { return .failed("No server selected.") }
         // Reentrancy guard (the toggle is also disabled in-flight in the UI).
         guard !togglingEnabled.contains(agent.agentType),
               agents.contains(where: { $0.id == agent.id }) else { return .noChange }
@@ -399,21 +530,20 @@ final class AgentsSettingsModel {
         let prior = opTail
         let task = Task { @MainActor () -> ToggleOutcome in
             await prior.value
-            guard let client = self.client,
+            guard let backend = self.backend,
                   let index = self.agents.firstIndex(where: { $0.id == agent.id }) else { return .noChange }
-            // Read the agent's CURRENT persisted env/provider at this chain slot —
-            // a preceding Save's reload may have changed them since this toggle was
-            // enqueued from a (possibly stale) row/detail snapshot. Sending the
-            // captured `agent.env` could overwrite a just-saved env; sending the
-            // live values flips only `enabled`.
-            let current = self.agents[index]
-            let previous = current.enabled
+            var previous = self.agents[index].enabled
             self.agents[index].enabled = enabled   // optimistic, at this slot in the chain
             do {
-                let affected = try await client.updateAgentEnv(
-                    agentType: agent.agentType, enabled: enabled,
-                    env: current.env ?? [:], modelProviderId: current.modelProviderId
-                )
+                // Re-read the row from the server right before the write and send
+                // ITS env and binding triple (plan §3.6): a row from this page's
+                // last load — or a detail's snapshot — may predate a binding the
+                // desktop just saved, and a codeg ≥ 0.50.1 server overwrites the
+                // binding from whatever this request carries. Only `enabled` flips.
+                let latest = try await self.latestRow(agent.agentType, backend)
+                previous = latest.enabled
+                if let now = self.agents.firstIndex(where: { $0.id == agent.id }) { self.agents[now].enabled = enabled }
+                let affected = try await backend.updateAgentEnv(Self.toggleBody(latest: latest, enabled: enabled))
                 self.surfaceAffected(affected)
                 if let now = self.agents.firstIndex(where: { $0.id == agent.id }) { self.agents[now].enabled = enabled }
                 return .applied

@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// Add / Edit a model provider. Mirrors the web add/edit dialogs:
+/// Add / Edit a model provider on a V1 server (codeg ≤ 0.50.0), where a
+/// provider belongs to one agent and holds that agent's model:
 /// - agent picker limited to `AgentType.modelProviderSupported`;
-/// - Claude Code shows the five per-model fields (serialized to the `model` JSON
-///   string); other agents show a single model field;
+/// - Claude Code shows the per-model slots, merged into the stored `model` JSON
+///   so its other keys (custom model option, picker models) survive; other
+///   agents show a single model field;
 /// - API key uses "blank = keep" on edit (only sent when re-entered);
-/// - on edit, name/apiUrl/agentType/model are sent only when changed.
+/// - on edit, name/apiUrl/model are sent only when changed.
 struct ModelProviderEditorSheet: View {
     let editing: ModelProviderInfo?
-    let onCreate: (_ name: String, _ apiUrl: String, _ apiKey: String, _ agentType: AgentType, _ model: String?) async throws -> Void
-    let onUpdate: (UpdateModelProviderBody) async throws -> Void
+    let onCreate: (ModelProviderDraft) async throws -> Void
+    let onUpdate: (ModelProviderChange) async throws -> Void
 
     @State private var name: String
     @State private var apiUrl: String
@@ -23,22 +25,22 @@ struct ModelProviderEditorSheet: View {
 
     init(
         editing: ModelProviderInfo?,
-        onCreate: @escaping (String, String, String, AgentType, String?) async throws -> Void,
-        onUpdate: @escaping (UpdateModelProviderBody) async throws -> Void
+        onCreate: @escaping (ModelProviderDraft) async throws -> Void,
+        onUpdate: @escaping (ModelProviderChange) async throws -> Void
     ) {
         self.editing = editing
         self.onCreate = onCreate
         self.onUpdate = onUpdate
         _name = State(initialValue: editing?.name ?? "")
         _apiUrl = State(initialValue: editing?.apiUrl ?? "")
-        let agent = editing?.agentType ?? AgentType.modelProviderSupported.first ?? .claudeCode
+        let agent = editing?.legacyAgentType ?? AgentType.modelProviderSupported.first ?? .claudeCode
         _agentType = State(initialValue: agent)
         if agent == .claudeCode {
-            _claude = State(initialValue: ClaudeProviderModel.parse(editing?.model))
+            _claude = State(initialValue: ClaudeProviderModel.parse(editing?.legacyModel))
             _singleModel = State(initialValue: "")
         } else {
             _claude = State(initialValue: ClaudeProviderModel())
-            _singleModel = State(initialValue: editing?.model ?? "")
+            _singleModel = State(initialValue: editing?.legacyModel ?? "")
         }
     }
 
@@ -47,9 +49,9 @@ struct ModelProviderEditorSheet: View {
     private var trimmedURL: String { apiUrl.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// `nil` when no model is set (create form); used directly for create.
+    /// `nil` when no model is set. Claude's slots merge onto the stored object.
     private var modelValue: String? {
-        if agentType == .claudeCode { return claude.serialized() }
+        if agentType == .claudeCode { return claude.merged(onto: editing?.legacyModel) }
         let t = singleModel.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
@@ -159,6 +161,8 @@ struct ModelProviderEditorSheet: View {
                 claudeField("Sonnet", text: $claude.sonnet, placeholder: "claude-sonnet-4-6")
                 Divider().overlay(Theme.hairline)
                 claudeField("Opus", text: $claude.opus, placeholder: "claude-opus-4-8")
+                Divider().overlay(Theme.hairline)
+                claudeField("Fable", text: $claude.fable, placeholder: "claude-fable")
             }
         } else {
             EditorSection(title: "Model", footer: "Optional. Leave blank to use the provider default.") {
@@ -197,9 +201,12 @@ struct ModelProviderEditorSheet: View {
         Task {
             do {
                 if let editing {
-                    try await onUpdate(buildUpdateBody(for: editing))
+                    try await onUpdate(buildChange(for: editing))
                 } else {
-                    try await onCreate(trimmedName, trimmedURL, trimmedKey, agentType, modelValue)
+                    try await onCreate(ModelProviderDraft(
+                        name: trimmedName, apiKey: trimmedKey,
+                        endpoints: ModelProviderInfo.legacyEndpoints(agent: agentType, apiUrl: trimmedURL),
+                        agentType: agentType, legacyModel: modelValue))
                 }
                 dismiss()
             } catch {
@@ -211,25 +218,25 @@ struct ModelProviderEditorSheet: View {
 
     /// Build the partial update: only fields that changed (nil = keep). The model
     /// field sends an empty string to clear when it changed-to-empty (matching the
-    /// web), nil to keep. `agentType` is never sent — it's immutable server-side.
-    private func buildUpdateBody(for existing: ModelProviderInfo) -> UpdateModelProviderBody {
-        var body = UpdateModelProviderBody(id: existing.id)
-        body.name = trimmedName != existing.name ? trimmedName : nil
-        body.apiUrl = trimmedURL != existing.apiUrl ? trimmedURL : nil
-        body.apiKey = trimmedKey.isEmpty ? nil : trimmedKey
+    /// web), nil to keep. The agent type is never sent — it's immutable server-side.
+    private func buildChange(for existing: ModelProviderInfo) -> ModelProviderChange {
+        var change = ModelProviderChange(id: existing.id)
+        change.name = trimmedName != existing.name ? trimmedName : nil
+        if trimmedURL != existing.apiUrl {
+            change.endpoints = ModelProviderInfo.legacyEndpoints(agent: agentType, apiUrl: trimmedURL)
+        }
+        change.apiKey = trimmedKey.isEmpty ? nil : trimmedKey
         // Detect model changes SEMANTICALLY so a JSON key-order difference (a
         // web-created Claude provider stores keys in a different order than our
         // serializer) can't trigger a spurious update + server config cascade.
-        // `agentType` here always equals `existing.agentType` (picker disabled on
-        // edit), so the Claude-vs-single branch matches the stored shape.
         let nextModel = modelValue ?? ""
         let prevModel: String
         if agentType == .claudeCode {
-            prevModel = ClaudeProviderModel.parse(existing.model).serialized() ?? ""
+            prevModel = ClaudeProviderModel.parse(existing.legacyModel).merged(onto: existing.legacyModel) ?? ""
         } else {
-            prevModel = (existing.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            prevModel = (existing.legacyModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        body.model = nextModel != prevModel ? nextModel : nil
-        return body
+        change.legacyModel = nextModel != prevModel ? nextModel : nil
+        return change
     }
 }

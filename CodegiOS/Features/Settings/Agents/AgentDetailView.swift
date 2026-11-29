@@ -16,6 +16,12 @@ struct AgentDetailView: View {
     @State private var enabled: Bool
     @State private var togglingEnabled = false
     @State private var providers: [ModelProviderInfo] = []
+    /// Why the providers list didn't load (shown with a retry — an empty
+    /// picker would otherwise read as "no providers").
+    @State private var providersError: String?
+    /// The binding was changed elsewhere while the user edited it: ask
+    /// whether to overwrite it.
+    @State private var bindingConflict = false
     @State private var preflight: PreflightResult?
     @State private var preflightLoading = true
     @State private var isSaving = false
@@ -42,7 +48,9 @@ struct AgentDetailView: View {
     }
 
     private var agent: AcpAgentInfo? { model.agent(agentType) }
-    private var agentProviders: [ModelProviderInfo] { providers.filter { $0.agentType == agentType } }
+    /// The providers this agent can bind — by the message formats they serve
+    /// (V2), or the agent type they belong to (V1).
+    private var agentProviders: [ModelProviderInfo] { ProviderBinding.compatibleProviders(agentType, providers) }
     private var isInstalling: Bool { model.installing.contains(agentType) }
 
     /// Kimi & Pi drive their own dedicated backends and carry their own save
@@ -86,7 +94,7 @@ struct AgentDetailView: View {
         }
         .task {
             await loadPreflight()
-            providers = (try? await client?.listModelProviders()) ?? []
+            await loadProviders()
         }
         // Re-run preflight when an install finishes so checks + version reconcile.
         .onChange(of: isInstalling) { wasInstalling, nowInstalling in
@@ -95,6 +103,12 @@ struct AgentDetailView: View {
         .alert("Couldn’t Save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK", role: .cancel) { saveError = nil }
         } message: { Text(saveError ?? "") }
+        .confirmationDialog("The binding was changed elsewhere", isPresented: $bindingConflict, titleVisibility: .visible) {
+            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This agent’s model provider binding was changed on another device after you opened this page. Overwrite it with your changes, or cancel and leave it as it is.")
+        }
         .alert("Install a specific version", isPresented: $showCustomVersion) {
             TextField("e.g. 1.2.3", text: $customVersionText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled(true)
@@ -214,6 +228,13 @@ struct AgentDetailView: View {
 
     @ViewBuilder
     private func typeConfigSection(_ agent: AcpAgentInfo) -> some View {
+        if let providersError, ProviderBinding.acceptsProvider(agentType) {
+            RefreshErrorBanner(
+                message: String(localized: "Couldn’t load model providers: \(providersError)"),
+                retry: { Task { await loadProviders() } },
+                dismiss: { self.providersError = nil }
+            )
+        }
         AgentConfigSection(agentType: agentType, draft: $draft, providers: agentProviders,
                            model: model, agent: agent, client: client)
     }
@@ -564,7 +585,17 @@ struct AgentDetailView: View {
         }
     }
 
-    private func save() {
+    private func loadProviders() async {
+        guard let client, ProviderBinding.acceptsProvider(agentType) else { return }
+        do {
+            providers = try await client.listModelProviders()
+            providersError = nil
+        } catch {
+            providersError = error.localizedDescription
+        }
+    }
+
+    private func save(overwriteBinding: Bool = false) {
         guard agent != nil else { return }
         // Block a model_provider-mode save with no provider chosen (web parity) —
         // otherwise we'd persist an unlinked, credential-less agent.
@@ -591,7 +622,18 @@ struct AgentDetailView: View {
                     try await model.saveHermesConfig(AgentConfig.hermesStructuredBody(draft))
                     if let fresh = model.agent(.hermes) { draft = AgentDraft(agent: fresh) }
                 } else {
-                    try await model.saveAgentConfig(agentType, draft: draft)
+                    switch await model.saveAgentConfig(agentType, draft: draft, overwriteBinding: overwriteBinding) {
+                    case .saved:
+                        break
+                    case .failed(let message):
+                        saveError = message
+                        isSaving = false
+                        return
+                    case .bindingChangedElsewhere:
+                        bindingConflict = true
+                        isSaving = false
+                        return
+                    }
                 }
                 isSaving = false
                 dismiss()

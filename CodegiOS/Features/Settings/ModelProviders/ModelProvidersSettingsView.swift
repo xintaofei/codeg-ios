@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// Custom OpenAI-compatible model-provider endpoints, grouped by agent. List +
-/// add / edit / delete; no reordering, so it uses the ScrollView + LazyVStack
-/// glass pattern. Tapping a row opens its editor; long-press offers edit / delete.
+/// Model providers, in whichever shape the server speaks: on codeg ≥ 0.50.1 a
+/// flat list of providers serving message formats; on older servers grouped by
+/// the agent each belongs to. List + add / edit / delete; no reordering, so it
+/// uses the ScrollView + LazyVStack glass pattern. Tapping a row opens its
+/// editor; long-press offers edit / delete.
 struct ModelProvidersSettingsView: View {
     @State private var model: ModelProvidersSettingsModel
     @State private var editorRoute: EditorRoute?
     @State private var pendingDelete: ModelProviderInfo?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     enum EditorRoute: Identifiable {
         case add
@@ -88,6 +91,9 @@ struct ModelProvidersSettingsView: View {
                             dismiss: { model.refreshError = nil }
                         )
                     }
+                    ForEach(model.flat) { provider in
+                        providerCard(ModelProviderV2Row(provider: provider), provider)
+                    }
                     ForEach(model.grouped, id: \.agent) { group in
                         Text("\(group.agent.label.uppercased()) · \(group.items.count)")
                             .font(.caption.weight(.semibold))
@@ -96,14 +102,7 @@ struct ModelProvidersSettingsView: View {
                             .padding(.top, 6)
                             .padding(.leading, 4)
                         ForEach(group.items) { provider in
-                            ModelProviderRow(provider: provider)
-                                .contentShape(.rect)
-                                .onTapGesture { editorRoute = .edit(provider) }
-                                .contextMenu {
-                                    Button { editorRoute = .edit(provider) } label: { Label("Edit", systemImage: "pencil") }
-                                    Divider()
-                                    Button(role: .destructive) { pendingDelete = provider } label: { Label("Delete", systemImage: "trash") }
-                                }
+                            providerCard(ModelProviderRow(provider: provider), provider)
                         }
                     }
                 }
@@ -114,6 +113,17 @@ struct ModelProvidersSettingsView: View {
             .scrollContentBackground(.hidden)
             .refreshable { await model.load() }
         }
+    }
+
+    private func providerCard(_ card: some View, _ provider: ModelProviderInfo) -> some View {
+        card
+            .contentShape(.rect)
+            .onTapGesture { editorRoute = .edit(provider) }
+            .contextMenu {
+                Button { editorRoute = .edit(provider) } label: { Label("Edit", systemImage: "pencil") }
+                Divider()
+                Button(role: .destructive) { pendingDelete = provider } label: { Label("Delete", systemImage: "trash") }
+            }
     }
 
     @ViewBuilder
@@ -139,15 +149,26 @@ struct ModelProvidersSettingsView: View {
 
     @ViewBuilder
     private func editorSheet(_ route: EditorRoute) -> some View {
+        let create: (ModelProviderDraft) async throws -> Void = { draft in
+            try await self.model.create(draft, capabilities: capabilities)
+        }
         switch route {
         case .add:
-            ModelProviderEditorSheet(editing: nil) { name, apiUrl, apiKey, agentType, model in
-                try await self.model.create(name: name, apiUrl: apiUrl, apiKey: apiKey, agentType: agentType, model: model)
-            } onUpdate: { _ in }
+            // The editor for the shape the server is believed to speak; a
+            // wrong guess is retried once in the other shape on save.
+            if model.writeSchema(capabilities) == .v2 {
+                ModelProviderEditorV2Sheet(editing: nil, onCreate: create, onUpdate: { _ in })
+            } else {
+                ModelProviderEditorSheet(editing: nil, onCreate: create, onUpdate: { _ in })
+            }
         case .edit(let provider):
-            ModelProviderEditorSheet(editing: provider) { _, _, _, _, _ in
-            } onUpdate: { body in
-                try await self.model.update(body)
+            let update: (ModelProviderChange) async throws -> Void = { change in
+                try await self.model.update(change, schema: provider.schema)
+            }
+            if provider.schema == .v2 {
+                ModelProviderEditorV2Sheet(editing: provider, onCreate: { _ in }, onUpdate: update)
+            } else {
+                ModelProviderEditorSheet(editing: provider, onCreate: { _ in }, onUpdate: update)
             }
         }
     }
@@ -167,7 +188,7 @@ private struct ModelProviderRow: View {
     var body: some View {
         GlassCard(cornerRadius: Theme.Radius.md, padding: 13) {
             HStack(spacing: 13) {
-                AgentAvatar(agent: provider.agentType, size: 40)
+                AgentAvatar(agent: provider.legacyAgentType ?? .claudeCode, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(provider.name)
                         .font(.headline)
@@ -212,17 +233,66 @@ private struct ModelProviderRow: View {
     /// lone override or an "N model overrides" count. Other agents store a plain
     /// model name. Reads only `model` — never any key material.
     private var modelSummary: Text? {
-        if provider.agentType == .claudeCode {
-            let m = ClaudeProviderModel.parse(provider.model)
-            let set = [m.main, m.reasoning, m.haiku, m.sonnet, m.opus].filter { !$0.isEmpty }
+        if provider.legacyAgentType == .claudeCode {
+            let m = ClaudeProviderModel.parse(provider.legacyModel)
+            let set = [m.main, m.reasoning, m.haiku, m.sonnet, m.opus, m.fable].filter { !$0.isEmpty }
             guard !set.isEmpty else { return nil }
             if !m.main.isEmpty {
                 return Text(verbatim: set.count == 1 ? m.main : "\(m.main) +\(set.count - 1)")
             }
             return set.count == 1 ? Text(verbatim: set[0]) : Text("\(set.count) model overrides")
         } else {
-            let trimmed = (provider.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = (provider.legacyModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : Text(verbatim: trimmed)
         }
+    }
+}
+
+/// One V2 provider card: the name, a badge per message format it serves with
+/// that endpoint's URL, and how many models it lists. The masked key never
+/// appears inline (it lives in the editor).
+private struct ModelProviderV2Row: View {
+    let provider: ModelProviderInfo
+
+    var body: some View {
+        GlassCard(cornerRadius: Theme.Radius.md, padding: 13) {
+            HStack(spacing: 13) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(provider.name)
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    ForEach(provider.endpoints, id: \.protocol) { endpoint in
+                        HStack(spacing: 6) {
+                            Text(verbatim: endpoint.protocol.displayName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.accent.opacity(0.12), in: Capsule())
+                            Text(verbatim: endpoint.baseUrl)
+                                .font(.mono(11))
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    if !provider.models.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "cpu")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                            Text("\(provider.models.count) models")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }

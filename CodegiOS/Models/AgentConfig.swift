@@ -65,6 +65,7 @@ enum AgentEnvKeys {
     static let claudeDefaultHaikuModel = "ANTHROPIC_DEFAULT_HAIKU_MODEL"
     static let claudeDefaultSonnetModel = "ANTHROPIC_DEFAULT_SONNET_MODEL"
     static let claudeDefaultOpusModel = "ANTHROPIC_DEFAULT_OPUS_MODEL"
+    static let claudeDefaultFableModel = "ANTHROPIC_DEFAULT_FABLE_MODEL"
     static let claudeEffortConfigKey = "effortLevel"
 
     enum Gemini {
@@ -293,6 +294,18 @@ struct AgentDraft: Equatable, Sendable {
     /// structured fields + the native-config editor.
     var configText: String = ""
     var modelProviderId: Int?
+    /// The bound format, as saved (`model_provider_protocol`); re-derived with
+    /// `ProviderBinding.effectiveProtocol` when the provider changes.
+    var modelProviderProtocol: String?
+    /// The binding's model value when the page opened (`model_provider_model`)
+    /// — what Claude's slot edits merge onto, so its other keys survive.
+    var bindingModelRaw: String?
+    /// The saved binding when the page opened, to tell at save time whether it
+    /// changed elsewhere since.
+    var bindingOrigin: ProviderBindingArgs?
+    /// `bindingFingerprint` when the page opened: whether the user touched any
+    /// binding field is whether it differs at save time.
+    var bindingFingerprintAtOpen = BindingFingerprint()
 
     // Shared important
     var apiBaseUrl = ""
@@ -306,6 +319,7 @@ struct AgentDraft: Equatable, Sendable {
     var claudeDefaultHaikuModel = ""
     var claudeDefaultSonnetModel = ""
     var claudeDefaultOpusModel = ""
+    var claudeDefaultFableModel = ""
     var claudeEffortLevel: ClaudeEffortLevel = .default
 
     // Codex
@@ -388,6 +402,9 @@ extension AgentDraft {
         self.configText = configText
         self.envText = EnvText.toText(env)
         self.modelProviderId = agent.modelProviderId
+        self.modelProviderProtocol = agent.modelProviderProtocol
+        self.bindingModelRaw = agent.modelProviderModel
+        self.bindingOrigin = agent.savedBinding
         self.openCodeAuthJsonText = agent.opencodeAuthJson ?? ""
         self.hermesConfigYaml = agent.hermesConfigYaml ?? ""
 
@@ -432,7 +449,14 @@ extension AgentDraft {
             self.claudeDefaultHaikuModel = important.claudeDefaultHaikuModel
             self.claudeDefaultSonnetModel = important.claudeDefaultSonnetModel
             self.claudeDefaultOpusModel = important.claudeDefaultOpusModel
+            self.claudeDefaultFableModel = important.claudeDefaultFableModel
             self.claudeEffortLevel = important.claudeEffortLevel
+            // A V2 binding carries the agent's models itself: its slots are
+            // what the bound panel edits (a V1 server has no such value, and
+            // keeps the provider's models in the env read above).
+            if agent.modelProviderId != nil, let raw = agent.modelProviderModel {
+                self.setClaudeSlots(ClaudeProviderModel.parse(raw))
+            }
         }
 
         // Codex
@@ -448,6 +472,9 @@ extension AgentDraft {
         // Gemini
         if agent.agentType == .gemini {
             self.geminiAuthMode = agent.modelProviderId != nil ? .modelProvider : gemini.authMode
+            if agent.modelProviderId != nil, let raw = agent.modelProviderModel {
+                self.model = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             self.geminiApiKey = gemini.geminiApiKey
             self.googleApiKey = gemini.googleApiKey
             self.googleCloudProject = gemini.googleCloudProject
@@ -512,7 +539,60 @@ extension AgentDraft {
             self.apiKey = h.apiKey
             self.model = h.model
         }
+
+        self.bindingFingerprintAtOpen = bindingFingerprint(agent.agentType)
     }
+
+    // MARK: Binding
+
+    var claudeSlots: ClaudeProviderModel {
+        ClaudeProviderModel(main: claudeMainModel, reasoning: claudeReasoningModel,
+                            haiku: claudeDefaultHaikuModel, sonnet: claudeDefaultSonnetModel,
+                            opus: claudeDefaultOpusModel, fable: claudeDefaultFableModel)
+    }
+
+    mutating func setClaudeSlots(_ slots: ClaudeProviderModel) {
+        claudeMainModel = slots.main
+        claudeReasoningModel = slots.reasoning
+        claudeDefaultHaikuModel = slots.haiku
+        claudeDefaultSonnetModel = slots.sonnet
+        claudeDefaultOpusModel = slots.opus
+        claudeDefaultFableModel = slots.fable
+    }
+
+    /// Every field that feeds the binding a save would send: the provider, its
+    /// format, and — while bound — the model fields the bound panel edits.
+    func bindingFingerprint(_ agent: AgentType) -> BindingFingerprint {
+        guard let id = modelProviderId else { return BindingFingerprint() }
+        var print = BindingFingerprint(providerId: id, protocol: modelProviderProtocol)
+        switch agent {
+        case .claudeCode: print.claudeSlots = claudeSlots
+        case .gemini, .codex: print.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        default: break
+        }
+        return print
+    }
+
+    /// The user changed a binding field since the page opened.
+    func bindingTouched(_ agent: AgentType) -> Bool {
+        bindingFingerprint(agent) != bindingFingerprintAtOpen
+    }
+
+    /// Pick `provider` (nil = none): the format follows it (the saved one while
+    /// the provider still serves it), and the model fields stay as they are —
+    /// they travel to the new provider, as on the desktop.
+    mutating func selectProvider(_ provider: ModelProviderInfo?, for agent: AgentType) {
+        modelProviderId = provider?.id
+        modelProviderProtocol = ProviderBinding.effectiveProtocol(agent, provider, stored: modelProviderProtocol)?.wire
+    }
+}
+
+/// See `AgentDraft.bindingFingerprint`.
+struct BindingFingerprint: Equatable, Sendable {
+    var providerId: Int?
+    var `protocol`: String?
+    var claudeSlots: ClaudeProviderModel?
+    var model: String?
 }
 
 // MARK: - Codec (extract = read; reapply = write)
@@ -558,12 +638,59 @@ enum AgentConfig {
         return JSONConfig.serialize(config)
     }
 
+    // ---- Binding (the model value a save binds) ----
+
+    /// The model value a detail save binds when the user edited the binding
+    /// (appendix A §4.3). A V1 server keeps the model on the provider and
+    /// ignores this, so it's nil there.
+    /// - Claude: the six slots merged onto the value the page opened with,
+    ///   every other key (custom model option, `pickerModels`) kept.
+    /// - Gemini: the model id.
+    /// - Codex: a structured model config goes back as it came (it is edited
+    ///   on the desktop); a plain slug or nothing → the draft's model.
+    /// - Anything else: the value as it came.
+    static func bindingModel(_ agent: AgentType, _ draft: AgentDraft, schema: ProviderSchema) -> String? {
+        guard schema == .v2 else { return nil }
+        func trimmedOrNil(_ text: String) -> String? {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        switch agent {
+        case .claudeCode:
+            return draft.claudeSlots.merged(onto: draft.bindingModelRaw)
+        case .gemini:
+            return trimmedOrNil(draft.model)
+        case .codex:
+            if let raw = draft.bindingModelRaw, ClaudeProviderModel.object(raw) != nil { return raw }
+            return trimmedOrNil(draft.model)
+        default:
+            return draft.bindingModelRaw
+        }
+    }
+
+    /// Write a binding's model keys into a native config's `env` object: a
+    /// value sets the key, nil marks it JSON-null so the server's merge
+    /// deletes it — whether or not the config the page opened with had it
+    /// (the server may have written it there since). See
+    /// `ProviderBinding.configModelEnv`.
+    static func applyBindingModelKeys(_ configText: String, _ keys: [String: String?]) -> String {
+        guard !keys.isEmpty else { return configText }
+        var config = JSONConfig.parse(configText).config
+        var env = (config["env"] as? [String: Any]) ?? [:]
+        for (key, value) in keys {
+            if let value { env[key] = value } else { env[key] = NSNull() }
+        }
+        config["env"] = env
+        return JSONConfig.serialize(config)
+    }
+
     // ---- Extract (read structured fields from stored config/env) ----
 
     struct ImportantValues {
         var apiBaseUrl = "", apiKey = "", model = ""
         var claudeMainModel = "", claudeReasoningModel = ""
         var claudeDefaultHaikuModel = "", claudeDefaultSonnetModel = "", claudeDefaultOpusModel = ""
+        var claudeDefaultFableModel = ""
         var claudeEffortLevel: ClaudeEffortLevel = .default
     }
 
@@ -582,6 +709,7 @@ enum AgentConfig {
             v.claudeDefaultHaikuModel = EnvText.find(merged, [AgentEnvKeys.claudeDefaultHaikuModel])
             v.claudeDefaultSonnetModel = EnvText.find(merged, [AgentEnvKeys.claudeDefaultSonnetModel])
             v.claudeDefaultOpusModel = EnvText.find(merged, [AgentEnvKeys.claudeDefaultOpusModel])
+            v.claudeDefaultFableModel = EnvText.find(merged, [AgentEnvKeys.claudeDefaultFableModel])
             v.claudeEffortLevel = normalizeClaudeEffort(config[AgentEnvKeys.claudeEffortConfigKey])
         }
         return v
@@ -707,6 +835,7 @@ enum AgentConfig {
                 d.apiBaseUrl = ""; d.apiKey = ""
                 d.claudeMainModel = ""; d.claudeReasoningModel = ""
                 d.claudeDefaultHaikuModel = ""; d.claudeDefaultSonnetModel = ""; d.claudeDefaultOpusModel = ""
+                d.claudeDefaultFableModel = ""
             }
             out.configText = applyClaudeConfig(draft.configText, d)
             out.envText = applyClaudeEnv(draft.envText, d)
@@ -775,6 +904,7 @@ enum AgentConfig {
         assignEnv("ANTHROPIC_DEFAULT_HAIKU_MODEL", d.claudeDefaultHaikuModel)
         assignEnv("ANTHROPIC_DEFAULT_SONNET_MODEL", d.claudeDefaultSonnetModel)
         assignEnv("ANTHROPIC_DEFAULT_OPUS_MODEL", d.claudeDefaultOpusModel)
+        assignEnv(AgentEnvKeys.claudeDefaultFableModel, d.claudeDefaultFableModel)
         if env.isEmpty { config.removeValue(forKey: "env") } else { config["env"] = env }
         return JSONConfig.serialize(config)
     }
@@ -786,6 +916,7 @@ enum AgentConfig {
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": d.claudeDefaultHaikuModel,
             "ANTHROPIC_DEFAULT_SONNET_MODEL": d.claudeDefaultSonnetModel,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": d.claudeDefaultOpusModel,
+            AgentEnvKeys.claudeDefaultFableModel: d.claudeDefaultFableModel,
         ])
     }
 

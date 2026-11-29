@@ -161,6 +161,18 @@ enum APIError: LocalizedError, Sendable {
 
     // MARK: - From a response
 
+    /// A 422 without codeg's envelope is axum refusing a body it couldn't
+    /// deserialize, in plain text (`… missing field `input` …`). Keep that
+    /// text as the detail — it is the whole reason, and what tells a provider
+    /// write sent in the other shape (`ProviderShapeMismatch`). Any other
+    /// envelope-less body (a proxy's HTML page) stays out of the message.
+    private static func plainTextDetail(status: Int, body: Data?) -> String? {
+        guard status == 422, let body, !body.isEmpty else { return nil }
+        let text = String(decoding: body.prefix(2000), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// The error for a non-2xx response: 401 → `.unauthorized`; the server's
     /// `turn_in_progress` (or a 409 that isn't `already_exists` — a tag or skill
     /// name taken in its scope keeps the server's own words) → `.turnInProgress`;
@@ -175,7 +187,7 @@ enum APIError: LocalizedError, Sendable {
             status: status,
             code: parsed?.code,
             message: parsed?.message ?? HTTPURLResponse.localizedString(forStatusCode: status),
-            detail: parsed?.detail,
+            detail: parsed?.detail ?? plainTextDetail(status: status, body: parsed == nil ? body : nil),
             reason: parsed?.reason,
             reasonDetail: parsed?.reasonDetail
         )

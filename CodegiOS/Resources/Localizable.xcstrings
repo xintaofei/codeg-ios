@@ -1,6 +1,306 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Format" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "格式"
+          }
+        }
+      }
+    },
+    "Fable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fable"
+          }
+        }
+      }
+    },
+    "Default Fable Model" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fable 默认模型"
+          }
+        }
+      }
+    },
+    "Message format" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息格式"
+          }
+        }
+      }
+    },
+    "API endpoints" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 端点"
+          }
+        }
+      }
+    },
+    "One base URL per message format the provider serves. Agents are matched to a provider by these formats." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供应商支持的每种消息格式各填一个 Base URL；智能体按这些格式匹配供应商。"
+          }
+        }
+      }
+    },
+    "Add endpoint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加端点"
+          }
+        }
+      }
+    },
+    "Remove endpoint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除端点"
+          }
+        }
+      }
+    },
+    "Usable by: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用于：%@"
+          }
+        }
+      }
+    },
+    "No agent uses this format yet." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无智能体使用此格式。"
+          }
+        }
+      }
+    },
+    "The models this provider serves, offered as suggestions on each agent's settings page." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该供应商提供的模型，会在各智能体的设置页中作为候选。"
+          }
+        }
+      }
+    },
+    "Add model ID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加模型 ID"
+          }
+        }
+      }
+    },
+    "At least one endpoint with a base URL is required." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "至少需要一个填写了 Base URL 的端点。"
+          }
+        }
+      }
+    },
+    "API Key is required." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 密钥不能为空。"
+          }
+        }
+      }
+    },
+    "%lld models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld model"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld models"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个模型"
+          }
+        }
+      }
+    },
+    "%lld running sessions need to reconnect to apply the change" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld running session needs to reconnect to apply the change"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld running sessions need to reconnect to apply the change"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个进行中的会话需重连以应用更改"
+          }
+        }
+      }
+    },
+    "No model provider serves a message format this agent speaks. Add one in Model Providers." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有供应商支持此智能体使用的消息格式，请先在「模型供应商」中添加。"
+          }
+        }
+      }
+    },
+    "Use the endpoint and API key of a configured model provider. The models are set here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已配置模型供应商的端点和 API Key，模型在此处设置。"
+          }
+        }
+      }
+    },
+    "The bound provider no longer serves a format this agent speaks. Pick another provider." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前绑定的供应商已不提供该智能体可用的格式，请改选其他供应商。"
+          }
+        }
+      }
+    },
+    "Couldn’t load model providers: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载模型供应商失败：%@"
+          }
+        }
+      }
+    },
+    "The binding was changed elsewhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "绑定已在别处修改"
+          }
+        }
+      }
+    },
+    "Overwrite with Mine" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用我的修改覆盖"
+          }
+        }
+      }
+    },
+    "This agent’s model provider binding was changed on another device after you opened this page. Overwrite it with your changes, or cancel and leave it as it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开此页面后，该智能体的模型供应商绑定已在其他设备上修改。可以用你的修改覆盖它，或取消并保留现状。"
+          }
+        }
+      }
+    },
+    "The selected model provider no longer exists. Pick another one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选的模型供应商已不存在，请改选其他供应商。"
+          }
+        }
+      }
+    },
     "This server runs version %@, below the minimum Codeg mobile requires (%@). Upgrade the server." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11047,7 +11347,7 @@
       }
     },
     "This agent is no longer registered on the server." : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

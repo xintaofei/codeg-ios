@@ -684,6 +684,14 @@ struct AcpAgentInfo: Decodable, Identifiable, Hashable, Sendable {
     let installedVersion: String?
     let env: [String: String]?
     let modelProviderId: Int?
+    /// The bound format (`model_provider_protocol`, codeg ≥ 0.50.1; absent on
+    /// older servers). Raw string, sent back verbatim.
+    let modelProviderProtocol: String?
+    /// The agent's own model value for the bound provider
+    /// (`model_provider_model`, codeg ≥ 0.50.1) — Claude's slot JSON, Codex's
+    /// model config, else a model id. Raw string, sent back verbatim: a V2
+    /// server treats a binding sent without it as "no model".
+    let modelProviderModel: String?
 
     // MARK: Identity (codeg ≥0.22.0 — custom ACP agents)
     /// Display icon for a user-registered agent, normally an inlined

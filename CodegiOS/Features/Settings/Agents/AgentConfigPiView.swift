@@ -447,7 +447,7 @@ struct PiConfigSection: View {
         savingRuntime = true
         Task {
             do {
-                try await model.update(agent, enabled: agent.enabled, env: env, modelProviderId: agent.modelProviderId)
+                try await model.updateEnv(agent.agentType, env: env)
                 banner = Banner(text: "Pi runtime saved", isError: false)
             } catch { banner = Banner(text: error.localizedDescription, isError: true) }
             savingRuntime = false

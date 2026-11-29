@@ -29,6 +29,24 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Fixed
 
+- **Model providers on codeg 0.50.1** — the Model Providers page reads the
+  new provider shape (one base URL per message format) as well as the old
+  one, and adds and edits providers in whichever shape the server speaks:
+  name, API key, endpoints and model IDs. An agent's provider picker lists
+  the providers that serve a format the agent speaks, and a list that fails
+  to load says so instead of showing no providers.
+- **Toggling an agent no longer clears its models** — the enable switch, the
+  Pi and Cursor saves and the detail page now send the agent's whole
+  provider binding (provider, format and models), read fresh from the
+  server just before the write, so a binding saved on the desktop meanwhile
+  is kept. On codeg 0.50.1 Claude Code's model slots (now with Fable) and
+  Gemini's model are edited on the binding; the native config's model keys
+  follow the saved binding, and if you edited a binding that changed
+  elsewhere you're asked before it's overwritten.
+- **Claude provider models keep their extra settings** — saving a Claude
+  Code provider no longer drops its Fable model, custom model option or
+  picker models.
+
 ## [1.1.0] - 2026-11-15
 
 ### Added

@@ -28,11 +28,61 @@ private struct ReadonlyRow: View {
     }
 }
 
+/// Bound-provider rows shared by the agent sections: the picker (filtered to
+/// the providers that serve a format the agent speaks), the endpoint the
+/// binding talks (with its format, on a V2 server) and the masked key.
+private struct BoundProviderRows: View {
+    let agent: AgentType
+    @Binding var draft: AgentDraft
+    let providers: [ModelProviderInfo]
+    var urlLabel: LocalizedStringKey = "Endpoint"
+    var keyLabel: LocalizedStringKey = "Key"
+    var pickerLabel: LocalizedStringKey = "Provider"
+
+    private var divider: some View { Divider().overlay(Theme.hairline) }
+    private var selected: ModelProviderInfo? { providers.first { $0.id == draft.modelProviderId } }
+
+    var body: some View {
+        FieldRow(label: pickerLabel) {
+            SelectField(selection: Binding(get: { draft.modelProviderId }, set: { id in
+                                               draft.selectProvider(providers.first { $0.id == id }, for: agent)
+                                               draft.reapply(agent)
+                                           }),
+                        options: [SelectOption(value: Int?.none, label: "Select…")]
+                            + providers.map { SelectOption(value: Optional($0.id), label: $0.name) })
+        }
+        if let p = selected {
+            let proto = p.schema == .v2
+                ? ProviderBinding.effectiveProtocol(agent, p, stored: draft.modelProviderProtocol) : nil
+            divider; ReadonlyRow(label: urlLabel, value: ProviderBinding.endpointUrl(p, proto) ?? p.apiUrl)
+            if let proto {
+                divider; ReadonlyRow(label: "Format", value: proto.displayName)
+            }
+            divider; ReadonlyRow(label: keyLabel, value: p.apiKeyMasked)
+        } else if draft.modelProviderId != nil, !providers.isEmpty {
+            divider
+            ProviderHint(text: "The bound provider no longer serves a format this agent speaks. Pick another provider.")
+        }
+    }
+}
+
+/// A tertiary explainer row inside a provider section.
+private struct ProviderHint: View {
+    let text: LocalizedStringKey
+    var body: some View {
+        Text(text)
+            .font(.caption).foregroundStyle(Theme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
 // MARK: - Claude
 
 struct ClaudeConfigSection: View {
     @Binding var draft: AgentDraft
-    /// Already filtered to the claude agent type by the host.
+    /// Already filtered by the host to the providers Claude Code can bind.
     let providers: [ModelProviderInfo]
     /// The three per-tier default models are advanced/rarely-set, so they live
     /// behind a collapsible row to keep the common case short. Auto-expands on
@@ -101,30 +151,35 @@ struct ClaudeConfigSection: View {
             divider; FieldRow(label: "Default Haiku Model") { TextField("claude-haiku-4-5-20251001", text: bind(\.claudeDefaultHaikuModel)).agentField() }
             divider; FieldRow(label: "Default Sonnet Model") { TextField("claude-sonnet-4-6", text: bind(\.claudeDefaultSonnetModel)).agentField() }
             divider; FieldRow(label: "Default Opus Model") { TextField("claude-opus-4-8", text: bind(\.claudeDefaultOpusModel)).agentField() }
+            divider; FieldRow(label: "Default Fable Model") { TextField("claude-fable", text: bind(\.claudeDefaultFableModel)).agentField() }
         }
         subCaption("Leave a field empty to use the system default model.")
     }
 
-    // Model-provider mode: picker (or empty hint), then read-only endpoint/key
-    // (key masked — iOS never holds the real one) and the provider's read-only
-    // model overrides. The draft itself stays scrubbed; the server resolves
-    // url/key/models from `modelProviderId`.
+    // Model-provider mode: picker (or empty hint), then the endpoint the binding
+    // talks and the masked key (iOS never holds the real one). On a codeg ≥
+    // 0.50.1 server the models live on the BINDING, so they're edited here; a
+    // V1 server keeps them on the provider, shown read-only.
     @ViewBuilder private var providerSection: some View {
         if providers.isEmpty {
-            hint("No model provider configured for this agent. Add one in Model Provider settings.")
+            hint("No model provider serves a message format this agent speaks. Add one in Model Providers.")
         } else {
-            FieldRow(label: "Model Provider") { providerPicker }
+            BoundProviderRows(agent: .claudeCode, draft: $draft, providers: providers,
+                              urlLabel: "API URL", keyLabel: "API Key", pickerLabel: "Model Provider")
             if let p = selectedProvider {
-                let pm = ClaudeProviderModel.parse(p.model)
-                divider; ReadonlyRow(label: "API URL", value: p.apiUrl)
-                divider; ReadonlyRow(label: "API Key", value: p.apiKeyMasked)
-                divider; ReadonlyRow(label: "Main Model", value: pm.main)
-                divider; ReadonlyRow(label: "Reasoning Model (thinking)", value: pm.reasoning)
-                divider; tierDisclosureRow
-                if showTierModels {
-                    divider; ReadonlyRow(label: "Default Haiku Model", value: pm.haiku)
-                    divider; ReadonlyRow(label: "Default Sonnet Model", value: pm.sonnet)
-                    divider; ReadonlyRow(label: "Default Opus Model", value: pm.opus)
+                if p.schema == .v2 {
+                    modelFields
+                } else {
+                    let pm = ClaudeProviderModel.parse(p.legacyModel)
+                    divider; ReadonlyRow(label: "Main Model", value: pm.main)
+                    divider; ReadonlyRow(label: "Reasoning Model (thinking)", value: pm.reasoning)
+                    divider; tierDisclosureRow
+                    if showTierModels {
+                        divider; ReadonlyRow(label: "Default Haiku Model", value: pm.haiku)
+                        divider; ReadonlyRow(label: "Default Sonnet Model", value: pm.sonnet)
+                        divider; ReadonlyRow(label: "Default Opus Model", value: pm.opus)
+                        divider; ReadonlyRow(label: "Default Fable Model", value: pm.fable)
+                    }
                 }
             }
         }
@@ -147,34 +202,30 @@ struct ClaudeConfigSection: View {
         .buttonStyle(.plain)
     }
 
-    private var providerPicker: some View {
-        SelectField(selection: Binding(get: { draft.modelProviderId },
-                                       set: { draft.modelProviderId = $0; draft.reapply(.claudeCode) }),
-                    options: [SelectOption(value: Int?.none, label: "Select…")]
-                        + providers.map { SelectOption(value: Optional($0.id), label: $0.name) })
-    }
-
     private var divider: some View { Divider().overlay(Theme.hairline) }
 
     private var authModeHint: LocalizedStringKey {
         switch draft.claudeAuthMode {
         case .officialSubscription: return "Use official Anthropic subscription, no API Key required."
         case .custom: return "Manually configure API URL and API Key for a custom endpoint."
-        case .modelProvider: return "Use API URL, API Key, and model from a configured model provider."
+        case .modelProvider:
+            return selectedProvider?.schema == .v2
+                ? "Use the endpoint and API key of a configured model provider. The models are set here."
+                : "Use API URL, API Key, and model from a configured model provider."
         }
     }
 
     /// True when any per-tier default model already holds a value (editable draft
     /// or the linked provider's parsed model JSON), so the disclosure opens to it.
     private var hasTierValues: Bool {
-        if draft.claudeAuthMode == .modelProvider {
-            guard let p = selectedProvider else { return false }
-            let pm = ClaudeProviderModel.parse(p.model)
-            return !(pm.haiku.isEmpty && pm.sonnet.isEmpty && pm.opus.isEmpty)
+        if draft.claudeAuthMode == .modelProvider, let p = selectedProvider, p.schema == .v1 {
+            let pm = ClaudeProviderModel.parse(p.legacyModel)
+            return !(pm.haiku.isEmpty && pm.sonnet.isEmpty && pm.opus.isEmpty && pm.fable.isEmpty)
         }
         return !(draft.claudeDefaultHaikuModel.isEmpty
                  && draft.claudeDefaultSonnetModel.isEmpty
-                 && draft.claudeDefaultOpusModel.isEmpty)
+                 && draft.claudeDefaultOpusModel.isEmpty
+                 && draft.claudeDefaultFableModel.isEmpty)
     }
 
     /// Tight tertiary caption that sits inside a row (less padding than `hint`).
@@ -201,7 +252,7 @@ struct ClaudeConfigSection: View {
         case .custom: draft.modelProviderId = nil
         // Auto-select the first available provider (web auto-selects via effect) so
         // the user isn't left on an empty picker with a blocked save.
-        case .modelProvider: if draft.modelProviderId == nil, let first = providers.first { draft.modelProviderId = first.id }
+        case .modelProvider: if draft.modelProviderId == nil, let first = providers.first { draft.selectProvider(first, for: .claudeCode) }
         }
         draft.reapply(.claudeCode)
         // Switching to the official subscription must clear EVERY url/key alias from
@@ -247,10 +298,11 @@ struct CodexConfigSection: View {
                     divider; FieldRow(label: "API Key") { SecretField(placeholder: "sk-…", text: bind(\.apiKey)) }
                     divider; FieldRow(label: "Model") { TextField("gpt-5 / gpt-5-mini", text: bind(\.model)).agentField() }
                 case .modelProvider:
-                    divider; FieldRow(label: "Provider") { providerPicker }
-                    if let p = selectedProvider {
-                        divider; ReadonlyRow(label: "Endpoint", value: p.apiUrl)
-                        divider; ReadonlyRow(label: "Key", value: p.apiKeyMasked)
+                    divider
+                    if providers.isEmpty {
+                        ProviderHint(text: "No model provider serves a message format this agent speaks. Add one in Model Providers.")
+                    } else {
+                        BoundProviderRows(agent: .codex, draft: $draft, providers: providers)
                     }
                 case .chatgptSubscription: EmptyView()
                 }
@@ -278,13 +330,6 @@ struct CodexConfigSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private var providerPicker: some View {
-        SelectField(selection: Binding(get: { draft.modelProviderId },
-                                       set: { draft.modelProviderId = $0; draft.reapply(.codex) }),
-                    options: [SelectOption(value: Int?.none, label: "Select…")]
-                        + providers.map { SelectOption(value: Optional($0.id), label: $0.name) })
     }
 
     private func setAuth(_ mode: CodexAuthMode) {
@@ -322,10 +367,11 @@ struct GeminiConfigSection: View {
                 ])
             }
             if mode == .modelProvider {
-                divider; FieldRow(label: "Provider") { providerPicker }
-                if let p = selectedProvider {
-                    divider; ReadonlyRow(label: "Endpoint", value: p.apiUrl)
-                    divider; ReadonlyRow(label: "Key", value: p.apiKeyMasked)
+                divider
+                if providers.isEmpty {
+                    ProviderHint(text: "No model provider serves a message format this agent speaks. Add one in Model Providers.")
+                } else {
+                    BoundProviderRows(agent: .gemini, draft: $draft, providers: providers)
                 }
             } else {
                 if mode == .loginGoogle {
@@ -353,20 +399,14 @@ struct GeminiConfigSection: View {
                     divider; FieldRow(label: "GOOGLE_APPLICATION_CREDENTIALS") { TextField("/path/to/key.json", text: bind(\.googleApplicationCredentials)).agentField() }
                 }
             }
-            divider
-            if mode == .modelProvider {
-                ReadonlyRow(label: "Model", value: draft.model)
-            } else {
+            // Bound on a codeg ≥ 0.50.1 server, the model is the binding's own
+            // and edited here. A V1 server takes it from the provider, so the
+            // field isn't shown — an edit here would not take effect.
+            if mode != .modelProvider || selectedProvider?.schema == .v2 {
+                divider
                 FieldRow(label: "Model") { TextField("gemini-3-pro-preview", text: bind(\.model)).agentField() }
             }
         }
-    }
-
-    private var providerPicker: some View {
-        SelectField(selection: Binding(get: { draft.modelProviderId },
-                                       set: { draft.modelProviderId = $0; draft.reapply(.gemini) }),
-                    options: [SelectOption(value: Int?.none, label: "Select…")]
-                        + providers.map { SelectOption(value: Optional($0.id), label: $0.name) })
     }
 
     private func setAuth(_ next: GeminiAuthMode) {

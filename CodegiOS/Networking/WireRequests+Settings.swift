@@ -33,7 +33,8 @@ struct QuickMessageUpdateBody: Encodable, Sendable {
 
 // MARK: - Model Providers
 
-struct CreateModelProviderBody: Encodable, Sendable {
+/// V1 create (codeg ≤ 0.50.0): flat, one agent type per provider.
+struct CreateModelProviderBody: Encodable, Sendable, Equatable {
     let name: String
     let apiUrl: String
     let apiKey: String
@@ -41,16 +42,101 @@ struct CreateModelProviderBody: Encodable, Sendable {
     var model: String?
 }
 
-/// Update — every field but `id` is optional; an omitted field means "keep" on
-/// the server. `apiKey` is sent only when the user re-enters one. `model` carries
-/// an empty string to explicitly clear, nil to keep.
-struct UpdateModelProviderBody: Encodable, Sendable {
+/// V1 update — every field but `id` is optional; an omitted field means "keep"
+/// on the server. `apiKey` is sent only when the user re-enters one. `model`
+/// carries an empty string to explicitly clear, nil to keep.
+struct UpdateModelProviderBody: Encodable, Sendable, Equatable {
     let id: Int
     var name: String?
     var apiUrl: String?
     var apiKey: String?
     var agentType: AgentType?
     var model: String?
+}
+
+/// V2 create (codeg ≥ 0.50.1): `{input: {name, apiKey, endpoints, models, presetId?}}`.
+struct CreateModelProviderV2Body: Encodable, Sendable, Equatable {
+    struct Input: Encodable, Sendable, Equatable {
+        let name: String
+        let apiKey: String
+        let endpoints: [ProviderEndpoint]
+        let models: [ProviderModelEntry]
+        var presetId: String?
+    }
+    let input: Input
+}
+
+/// V2 update: `{input: {id, …only what changed}}`. An omitted field is kept —
+/// in particular unchanged `endpoints` / `models` aren't sent, so an endpoint
+/// in a format this build doesn't know, or the model metadata the server
+/// holds, can't be lost. `presetId: ""` clears the preset.
+struct UpdateModelProviderV2Body: Encodable, Sendable, Equatable {
+    struct Input: Encodable, Sendable, Equatable {
+        let id: Int
+        var name: String?
+        var apiKey: String?
+        var endpoints: [ProviderEndpoint]?
+        var models: [ProviderModelEntry]?
+        var presetId: String?
+    }
+    let input: Input
+}
+
+/// A provider to create, in neither wire shape yet: `create_model_provider`
+/// goes out in the shape the server is believed to speak and, on a 422 that
+/// says it isn't, once in the other (`CodegClient.createModelProvider`).
+struct ModelProviderDraft: Sendable, Equatable {
+    var name: String
+    var apiKey: String
+    var endpoints: [ProviderEndpoint]
+    var models: [ProviderModelEntry] = []
+    var presetId: String?
+    /// V1: the agent the provider is for (else the first agent that talks the
+    /// first endpoint's format).
+    var agentType: AgentType?
+    /// V1: the agent's model value on the provider.
+    var legacyModel: String?
+
+    /// The V1 body, or nil when the draft has nothing a V1 server can hold
+    /// (no endpoint, or no Claude Code / Codex / Gemini to own it).
+    var v1Body: CreateModelProviderBody? {
+        guard let endpoint = endpoints.first else { return nil }
+        let agent = agentType ?? ProviderBinding.agentsTalking(endpoint.protocol)
+            .first { AgentType.modelProviderSupported.contains($0) }
+        guard let agent else { return nil }
+        return CreateModelProviderBody(name: name, apiUrl: endpoint.baseUrl, apiKey: apiKey,
+                                       agentType: agent, model: legacyModel)
+    }
+
+    var v2Body: CreateModelProviderV2Body {
+        CreateModelProviderV2Body(input: .init(name: name, apiKey: apiKey, endpoints: endpoints,
+                                               models: models, presetId: presetId))
+    }
+}
+
+/// An edit to a provider (only the changed fields set), in neither wire shape
+/// yet — see `ModelProviderDraft`.
+struct ModelProviderChange: Sendable, Equatable {
+    let id: Int
+    var name: String?
+    /// Nil keeps the stored key. Never the masked key, never "" (which a
+    /// server stores, and cascades into every bound agent's env).
+    var apiKey: String?
+    var endpoints: [ProviderEndpoint]?
+    var models: [ProviderModelEntry]?
+    var presetId: String?
+    /// V1: the agent's model value ("" clears).
+    var legacyModel: String?
+
+    var v1Body: UpdateModelProviderBody {
+        UpdateModelProviderBody(id: id, name: name, apiUrl: endpoints?.first?.baseUrl,
+                                apiKey: apiKey, agentType: nil, model: legacyModel)
+    }
+
+    var v2Body: UpdateModelProviderV2Body {
+        UpdateModelProviderV2Body(input: .init(id: id, name: name, apiKey: apiKey, endpoints: endpoints,
+                                               models: models, presetId: presetId))
+    }
 }
 
 // MARK: - Skills (per-agent agent skills)
@@ -127,11 +213,30 @@ struct AgentPreflightBody: Encodable, Sendable {
     var forceRefresh: Bool?
 }
 
-struct UpdateAgentEnvBody: Encodable, Sendable {
+/// `acp_update_agent_env`. The binding triple goes out whole whenever a
+/// provider is bound (`ProviderBindingArgs`) and not at all when unbound — a
+/// V2 server overwrites all three columns from it (an absent model clears the
+/// agent's model keys); a V1 server ignores the two newer fields.
+struct UpdateAgentEnvBody: Encodable, Sendable, Equatable {
     let agentType: AgentType
     let enabled: Bool
     let env: [String: String]
     var modelProviderId: Int?
+    var modelProviderProtocol: String?
+    var modelProviderModel: String?
+
+    init(agentType: AgentType, enabled: Bool, env: [String: String], binding: ProviderBindingArgs?) {
+        self.agentType = agentType
+        self.enabled = enabled
+        self.env = env
+        self.modelProviderId = binding?.providerId
+        self.modelProviderProtocol = binding?.protocol
+        self.modelProviderModel = binding?.model
+    }
+
+    var binding: ProviderBindingArgs? {
+        modelProviderId.map { ProviderBindingArgs(providerId: $0, protocol: modelProviderProtocol, model: modelProviderModel) }
+    }
 }
 
 struct ReorderAgentsBody: Encodable, Sendable {
