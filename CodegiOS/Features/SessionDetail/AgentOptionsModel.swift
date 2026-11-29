@@ -56,6 +56,32 @@ final class AgentOptionsModel {
     /// this conversation (nil when no live session exists).
     var loadSnapshot: (() async throws -> SessionSnapshot?)?
 
+    /// Injected by the owner: the conversation the options are for — nil while
+    /// it is a draft with no server row yet.
+    var conversationID: (() -> Int?)?
+
+    /// The selected server's capabilities (set by the options button), for
+    /// ``keepsOwnSelection``.
+    var capabilities: ServerCapabilities?
+
+    /// An existing conversation on a server that keeps each conversation's own
+    /// mode / model / options (codeg ≥ 0.48, `acp_connect.conversationId`).
+    /// Then a pick here is this conversation's alone: it is not written into
+    /// the agent's defaults for new sessions, and those defaults never stand
+    /// in for the conversation's own values (plan U9). An unknown version
+    /// reads the same way — guessing "old" would pollute the defaults.
+    var keepsOwnSelection: Bool {
+        guard conversationID?() != nil else { return false }
+        return capabilities?.state(.perConversationSelection) != .unsupported
+    }
+
+    /// The catalog on screen is not this conversation's own selection: there
+    /// is no live session to read it from, and the server reads it only when
+    /// the conversation connects (no pre-connect just to show it — plan U9).
+    /// The sheet says so and marks only what was picked here; the button shows
+    /// no values. Cleared by the first live snapshot.
+    private(set) var storedSelectionPending = false
+
     private(set) var phase: Phase = .idle
     private(set) var snapshot: AgentOptionsSnapshot?
 
@@ -110,6 +136,7 @@ final class AgentOptionsModel {
             snapshot = nil
             selectedModeId = nil
             selectedConfig = [:]
+            storedSelectionPending = false
             phase = .idle
         }
         self.agentType = agentType
@@ -178,6 +205,7 @@ final class AgentOptionsModel {
             snapshot = nil
             selectedModeId = nil
             selectedConfig = [:]
+            storedSelectionPending = false
             phase = .idle
         }
         self.agentType = agentType
@@ -234,7 +262,7 @@ final class AgentOptionsModel {
             if Task.isCancelled { return }
             self.phase = .loading   // no live selectors — a probe agent is now starting
             do {
-                let probe = try await self.client.describeAgentOptions(agentType: agentType, workingDir: workingDir)
+                let probe = try await self.describeOptions(agentType, workingDir)
                 if Task.isCancelled { return }
                 self.cache[agentType] = probe
                 self.applyCatalog(probe)
@@ -247,6 +275,14 @@ final class AgentOptionsModel {
         }
     }
 
+    /// The probe's catalog (`acp_describe_agent_options`); a stand-in in tests.
+    @ObservationIgnored var probeCatalog: ((AgentType, String?) async throws -> AgentOptionsSnapshot)?
+
+    private func describeOptions(_ agentType: AgentType, _ workingDir: String?) async throws -> AgentOptionsSnapshot {
+        if let probeCatalog { return try await probeCatalog(agentType, workingDir) }
+        return try await client.describeAgentOptions(agentType: agentType, workingDir: workingDir)
+    }
+
     private func fetchSnapshot() async throws -> SessionSnapshot? {
         guard let loadSnapshot else { return nil }
         return try await loadSnapshot()
@@ -257,6 +293,7 @@ final class AgentOptionsModel {
     private func applyAuthoritative(_ snap: SessionSnapshot) {
         let options = snap.asOptionsSnapshot
         snapshot = options
+        storedSelectionPending = false
         selectedModeId = snap.modes?.currentModeId ?? snap.currentMode ?? selectedModeId
         for option in snap.configOptions ?? [] {
             if let current = option.kind.currentValueString, !current.isEmpty {
@@ -272,8 +309,19 @@ final class AgentOptionsModel {
     /// LOCALLY CACHED last-used choice (validated against this catalog) and
     /// falling back to the catalog's fresh-session default. This is what makes a
     /// new session's options sheet open on the user's remembered mode/config.
+    ///
+    /// An existing conversation that keeps its own selection takes neither:
+    /// what it will run with is on the server, read when it connects, so the
+    /// catalog shows without a selection of its own (``storedSelectionPending``).
     private func applyCatalog(_ snap: AgentOptionsSnapshot) {
         snapshot = snap
+        if keepsOwnSelection {
+            storedSelectionPending = true
+            dropRejectedPreferences(in: snap.configOptions, modes: snap.modes)
+            phase = snap.isEmpty ? .empty : .loaded
+            return
+        }
+        storedSelectionPending = false
         let prefs = agentType.map { SelectorPrefsStore.prefs(for: $0) } ?? SelectorPrefs()
         if selectedModeId == nil {
             if let saved = prefs.modeId,
@@ -372,9 +420,12 @@ final class AgentOptionsModel {
         let previous = selectedModeId
         selectedModeId = modeId   // optimistic (only after the guards pass)
         // Remember the pick per agent so the next new session starts in this mode
-        // (re-applied via acp_connect's preferredModeId). Mirrors the web client.
-        remember(.mode, value: modeId, agent: agent)
-        run(selector: .mode, desired: modeId, previous: previous, agent: agent) { client, conn in
+        // (re-applied via acp_connect's preferredModeId). Mirrors the web client
+        // — except in a conversation that keeps its own selection, whose pick is
+        // its own (the desktop's `saveAsDefault` only for a draft).
+        let remembers = !keepsOwnSelection
+        if remembers { remember(.mode, value: modeId, agent: agent) }
+        run(selector: .mode, desired: modeId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setMode(connectionId: conn, modeId: modeId)
         }
     }
@@ -385,8 +436,9 @@ final class AgentOptionsModel {
               canApply(selector, agent: agent) else { return }
         let previous = selectedConfig[optionId]
         selectedConfig[optionId] = valueId   // optimistic (only after the guards pass)
-        remember(selector, value: valueId, agent: agent)
-        run(selector: selector, desired: valueId, previous: previous, agent: agent) { client, conn in
+        let remembers = !keepsOwnSelection
+        if remembers { remember(selector, value: valueId, agent: agent) }
+        run(selector: selector, desired: valueId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setConfigOption(connectionId: conn, configId: optionId, valueId: valueId)
         }
     }
@@ -427,10 +479,11 @@ final class AgentOptionsModel {
         desired: String,
         previous: String?,
         agent: AgentType,
+        remembers: Bool,
         action: @escaping (CodegClient, String) async throws -> Void
     ) {
         guard resolveConnection != nil else {
-            revert(selector, to: previous, agent: agent)
+            revert(selector, to: previous, agent: agent, remembers: remembers)
             return
         }
         let claim = SelectorApplyRegistry.Claim(agent: agent, selector: selector)
@@ -458,12 +511,16 @@ final class AgentOptionsModel {
                 // the authoritative snapshot of the EXACT connection we targeted
                 // (by id, so it works even before the connection binds to the
                 // conversation) before trusting the optimistic value.
-                await self.reconcile(selector: selector, desired: desired, connectionId: conn, agent: agent)
+                await self.reconcile(selector: selector, desired: desired, connectionId: conn,
+                                     agent: agent, remembers: remembers)
+                // The apply connected the conversation: its own selection is
+                // readable now — show it whole, not just the one value.
+                await self.adoptConnectedSelection(connectionId: conn, agent: agent, selector: selector)
             } catch is CancellationError {
-                self.revert(selector, to: previous, agent: agent)
+                self.revert(selector, to: previous, agent: agent, remembers: remembers)
                 self.retire(resolution)
             } catch {
-                self.revert(selector, to: previous, agent: agent)
+                self.revert(selector, to: previous, agent: agent, remembers: remembers)
                 self.retire(resolution)   // re-resolve on the next apply
                 if self.agentType == agent { self.errorNotice = Self.describe(error) }
             }
@@ -483,8 +540,9 @@ final class AgentOptionsModel {
     /// ``SelectorApplyRegistry``), so no check is needed. The visible selection is
     /// only restored while the sheet is still on that agent — otherwise it belongs
     /// to whatever is on screen now.
-    private func revert(_ selector: Selector, to previous: String?, agent: AgentType) {
-        remember(selector, value: previous, agent: agent)
+    private func revert(_ selector: Selector, to previous: String?, agent: AgentType, remembers: Bool) {
+        // A pick that wasn't remembered left the store alone; nothing to undo.
+        if remembers { remember(selector, value: previous, agent: agent) }
         guard agentType == agent else { return }
         switch selector {
         case .mode: selectedModeId = previous
@@ -528,7 +586,7 @@ final class AgentOptionsModel {
     /// keeps the optimistic pick. Queries by `connectionId` so it works even before
     /// the connection is bound to the conversation.
     private func reconcile(selector: Selector, desired: String, connectionId: String,
-                           agent: AgentType) async {
+                           agent: AgentType, remembers: Bool) async {
         var lastSeen: (value: String, accepted: Bool?)?
         for attempt in 0..<Self.reconcileAttempts {
             try? await Task.sleep(for: .milliseconds(attempt == 0 ? 350 : 400))
@@ -544,14 +602,41 @@ final class AgentOptionsModel {
             let seen = (value: current, accepted: accepts(selector, current, in: snap))
             lastSeen = seen
             if current == desired {
-                adopt(selector, seen, agent: agent)   // confirmed
+                adopt(selector, seen, agent: agent, remembers: remembers)   // confirmed
                 return
             }
         }
         // Settled without confirming the pick — adopt the last authoritative value
         // we saw (the agent may have normalized/rejected it); if we never saw one,
         // keep the optimistic pick as a best effort.
-        if let lastSeen { adopt(selector, lastSeen, agent: agent) }
+        if let lastSeen { adopt(selector, lastSeen, agent: agent, remembers: remembers) }
+    }
+
+    /// After an apply connected a conversation whose own selection the sheet
+    /// couldn't show (``storedSelectionPending``), read the connection's
+    /// snapshot and show all of it. Only while this apply is the agent's last
+    /// one in flight: another's optimistic value would flash back otherwise.
+    private func adoptConnectedSelection(connectionId: String, agent: AgentType, selector: Selector) async {
+        func stillAlone() -> Bool {
+            storedSelectionPending && agentType == agent
+                && SelectorApplyRegistry.shared.selectors(for: agent) == [selector]
+        }
+        guard stillAlone(),
+              let snap = try? await client.connectionSnapshot(connectionId: connectionId),
+              snap.hasSelectors, stillAlone() else { return }
+        cache[agent] = snap.asOptionsSnapshot
+        applyAuthoritative(snap)
+    }
+
+    /// Whether the sheet marks the current value of `target` as selected.
+    /// While the conversation's own selection is pending, only what was picked
+    /// here is — the catalog's own current values are a fresh session's.
+    func showsSelection(_ target: Selector) -> Bool {
+        guard storedSelectionPending else { return true }
+        switch target {
+        case .mode: return selectedModeId != nil
+        case .config(let id): return selectedConfig[id] != nil
+        }
     }
 
     private func currentValue(for selector: Selector, in snap: SessionSnapshot) -> String? {
@@ -577,8 +662,9 @@ final class AgentOptionsModel {
     /// The one exception is a value the connection's own catalog says it cannot
     /// take (`accepted == false`) — an agent that normalizes to `""`. That isn't a
     /// preference, it's noise, and connect would replay it verbatim.
-    private func adopt(_ selector: Selector, _ seen: (value: String, accepted: Bool?), agent: AgentType) {
-        if seen.accepted == false { remember(selector, value: nil, agent: agent) }
+    private func adopt(_ selector: Selector, _ seen: (value: String, accepted: Bool?), agent: AgentType, remembers: Bool) {
+        // Only a pick that was remembered can have left noise in the store.
+        if remembers, seen.accepted == false { remember(selector, value: nil, agent: agent) }
         guard agentType == agent else { return }
         switch selector {
         case .mode: selectedModeId = seen.value

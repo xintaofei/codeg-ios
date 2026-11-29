@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Uses this conversation’s last settings. The actual values show once it’s connected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沿用此会话上次的设置，连接后显示实际值。"
+          }
+        }
+      }
+    },
     "The server's model provider format changed while this editor was open, so nothing was saved. Close the editor and open it again." : {
       "extractionState" : "manual",
       "localizations" : {

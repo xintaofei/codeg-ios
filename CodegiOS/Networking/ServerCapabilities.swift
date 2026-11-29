@@ -117,6 +117,13 @@ enum ServerFeature: String, CaseIterable, Sendable {
     case workTaskExpectRunSeq
     /// Requeue choosing "continue the session" vs a new one.
     case workTaskContinueSession
+    /// Each conversation keeps its own mode / model / options on the server
+    /// and gets them back on connect (`acp_connect.conversationId`). Not a
+    /// write gate — `conversationId` always goes out — but what decides
+    /// whether a pick in an existing conversation also becomes the agent's
+    /// default for new ones (an older server has no per-conversation memory,
+    /// so the local default is the only one).
+    case perConversationSelection
 
     /// The first server version with the feature.
     var minimumVersion: SemVer {
@@ -134,6 +141,7 @@ enum ServerFeature: String, CaseIterable, Sendable {
         case .workTaskSelection: SemVer(0, 48, 0)
         case .workTaskExpectRunSeq: SemVer(0, 50, 0)
         case .workTaskContinueSession: SemVer(0, 50, 1)
+        case .perConversationSelection: SemVer(0, 48, 0)
         }
     }
 

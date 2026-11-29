@@ -248,16 +248,41 @@ struct CodegClient: Sendable {
         workingDir: String?,
         sessionId: String?,
         preferredModeId: String? = nil,
-        preferredConfigValues: [String: String]? = nil
+        preferredConfigValues: [String: String]? = nil,
+        conversationId: Int? = nil
     ) async throws -> String {
-        let data = try await send("acp_connect", body: ConnectBody(
+        let data = try await send("acp_connect", body: Self.connectBody(
             agentType: agentType,
             workingDir: workingDir,
             sessionId: sessionId,
             preferredModeId: preferredModeId,
-            preferredConfigValues: preferredConfigValues
+            preferredConfigValues: preferredConfigValues,
+            conversationId: conversationId
         ))
         return try Self.decodeConnectionID(data)
+    }
+
+    /// `acp_connect`'s body. `conversationId` goes out whenever the
+    /// conversation has a server row — unconditionally: a server before 0.48
+    /// ignores it, a newer one restores the conversation's own selection from
+    /// it (`resolve_connect_selection_tx`). The server reads 0 / negative as
+    /// none, so only a real id is sent.
+    static func connectBody(
+        agentType: AgentType,
+        workingDir: String?,
+        sessionId: String?,
+        preferredModeId: String?,
+        preferredConfigValues: [String: String]?,
+        conversationId: Int?
+    ) -> ConnectBody {
+        ConnectBody(
+            agentType: agentType,
+            workingDir: workingDir,
+            sessionId: sessionId,
+            preferredModeId: preferredModeId,
+            preferredConfigValues: preferredConfigValues,
+            conversationId: conversationId.flatMap { $0 > 0 ? $0 : nil }
+        )
     }
 
     /// Send a prompt to a live connection. The reply streams over the WebSocket.

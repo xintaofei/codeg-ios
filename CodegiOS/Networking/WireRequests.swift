@@ -111,6 +111,11 @@ struct ConnectBody: Encodable, Sendable {
     /// reporting state). Omitted when nil. See `SelectorPrefsStore`.
     var preferredModeId: String?
     var preferredConfigValues: [String: String]?
+    /// The conversation's server row, when it has one (codeg ≥ 0.48 keeps
+    /// each conversation's own mode / model / options on it and restores
+    /// them, ignoring the preferred* above; older servers ignore the key).
+    /// Nil for a draft — omitted.
+    var conversationId: Int?
 }
 
 struct PromptBody: Encodable, Sendable {

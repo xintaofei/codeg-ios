@@ -632,6 +632,10 @@ final class SessionDetailViewModel {
         // The authoritative current mode/config for this conversation's live
         // session (nil when none is live). Used to load the sheet and to reconcile
         // after an apply, since the set_* routes only enqueue the change.
+        // An existing conversation keeps its own selection on codeg ≥ 0.48:
+        // the sheet neither saves its picks as defaults nor shows defaults
+        // as its values.
+        agentOptions.conversationID = { [weak self] in self?.conversationID }
         agentOptions.loadSnapshot = { [weak self] in
             guard let self, let id = self.conversationID else { return nil }
             let snapshot = try await self.client.sessionSnapshot(conversationId: id)
@@ -1694,7 +1698,8 @@ final class SessionDetailViewModel {
                 workingDir: folder?.path,
                 sessionId: summary?.externalId,
                 preferredModeId: prefs.modeId,
-                preferredConfigValues: prefs.configValues
+                preferredConfigValues: prefs.configValues,
+                conversationId: conversationID
             )
             connectionID = conn
             try await openStream(connectionID: conn, live: live)
@@ -2159,7 +2164,8 @@ final class SessionDetailViewModel {
             workingDir: folder?.path,
             sessionId: summary?.externalId,
             preferredModeId: prefs.modeId,
-            preferredConfigValues: prefs.configValues
+            preferredConfigValues: prefs.configValues,
+            conversationId: conversationID
         )
     }
 
@@ -2260,7 +2266,8 @@ final class SessionDetailViewModel {
             workingDir: context.workingDir,
             sessionId: context.sessionID,
             preferredModeId: prefs.modeId,
-            preferredConfigValues: prefs.configValues
+            preferredConfigValues: prefs.configValues,
+            conversationId: context.conversationID
         )
         adoptResolvedConnection(conn, for: context)
         return conn
