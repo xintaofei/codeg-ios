@@ -325,3 +325,91 @@ enum ProviderShapeMismatch {
         return text.hasPrefix("missing field `\(telltaleField(sent: sent, isUpdate: isUpdate))`")
     }
 }
+
+// MARK: - Shape flip
+
+/// The edit was refused for being in the other shape, and has no equivalent
+/// in that shape that writes the same thing — so nothing was saved.
+struct ProviderShapeChangedError: LocalizedError, Equatable {
+    var errorDescription: String? {
+        String(localized: "The server's model provider format changed while this editor was open, so nothing was saved. Close the editor and open it again.")
+    }
+}
+
+/// One provider write and its one-time retry in the other shape
+/// (`ProviderShapeMismatch`). The retry only goes out when the other shape
+/// says exactly the same thing; otherwise it would replace what the server
+/// holds with less — a V1 URL edit sent as V2 `endpoints` is a one-element
+/// list that replaces every endpoint the provider has. Such an edit stops
+/// with `ProviderShapeChangedError` and writes nothing.
+enum ProviderShapeFlip {
+    /// The alternate-shape body for `change`, or nil when it has none: only a
+    /// rename and a new key mean the same in both shapes.
+    static func alternate(_ change: ModelProviderChange) -> ModelProviderChange? {
+        guard change.endpoints == nil, change.models == nil, change.presetId == nil, change.legacyModel == nil
+        else { return nil }
+        return change
+    }
+
+    /// The draft in the other shape, or nil when that loses something: a V1
+    /// draft's model has no place on a V2 provider; a V2 draft fits V1 only
+    /// with one endpoint, no models and no preset.
+    static func alternate(_ draft: ModelProviderDraft, from schema: ProviderSchema) -> ModelProviderDraft? {
+        switch schema {
+        case .v1:
+            let model = draft.legacyModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return model.isEmpty ? draft : nil
+        case .v2:
+            guard draft.endpoints.count == 1, draft.models.isEmpty, draft.presetId == nil, draft.v1Body != nil
+            else { return nil }
+            return draft
+        }
+    }
+
+    static func create(
+        _ draft: ModelProviderDraft, schema: ProviderSchema,
+        send: (any Encodable & Sendable) async throws -> Void
+    ) async throws -> ProviderSchema {
+        do {
+            try await send(try body(draft, schema))
+            return schema
+        } catch {
+            guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: false) else { throw error }
+            guard let other = alternate(draft, from: schema) else { throw ProviderShapeChangedError() }
+            let otherSchema: ProviderSchema = schema == .v1 ? .v2 : .v1
+            try await send(try body(other, otherSchema))
+            return otherSchema
+        }
+    }
+
+    static func update(
+        _ change: ModelProviderChange, schema: ProviderSchema,
+        send: (any Encodable & Sendable) async throws -> Int
+    ) async throws -> (affected: Int, schema: ProviderSchema) {
+        do {
+            return (try await send(body(change, schema)), schema)
+        } catch {
+            guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: true) else { throw error }
+            guard let other = alternate(change) else { throw ProviderShapeChangedError() }
+            let otherSchema: ProviderSchema = schema == .v1 ? .v2 : .v1
+            return (try await send(body(other, otherSchema)), otherSchema)
+        }
+    }
+
+    static func body(_ draft: ModelProviderDraft, _ schema: ProviderSchema) throws -> any Encodable & Sendable {
+        switch schema {
+        case .v1:
+            guard let body = draft.v1Body else { throw APIError.transport("This provider can't be saved on this server.") }
+            return body
+        case .v2:
+            return draft.v2Body
+        }
+    }
+
+    static func body(_ change: ModelProviderChange, _ schema: ProviderSchema) -> any Encodable & Sendable {
+        switch schema {
+        case .v1: change.v1Body
+        case .v2: change.v2Body
+        }
+    }
+}

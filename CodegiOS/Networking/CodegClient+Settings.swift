@@ -40,58 +40,27 @@ extension CodegClient {
         catch { throw APIError.decoding(String(describing: error)) }
     }
 
-    /// Create in `schema`'s shape. A server that speaks the other shape rejects
-    /// the body before its handler runs (axum's 422 `missing field`, no side
-    /// effect), so that one answer retries once in the other shape. Returns
-    /// the shape that was accepted.
+    /// Create in `schema`'s shape, retried once in the other shape on the 422
+    /// that says it's wrong — when the draft translates without loss (see
+    /// `ProviderShapeFlip`). Returns the shape that was accepted.
     @discardableResult
     func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema {
-        do {
-            try await sendCreate(draft, schema)
-            return schema
-        } catch {
-            let other: ProviderSchema = schema == .v1 ? .v2 : .v1
-            guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: false),
-                  other == .v2 || draft.v1Body != nil else { throw error }
-            try await sendCreate(draft, other)
-            return other
-        }
-    }
-
-    private func sendCreate(_ draft: ModelProviderDraft, _ schema: ProviderSchema) async throws {
-        switch schema {
-        case .v1:
-            guard let body = draft.v1Body else {
-                throw APIError.transport("This provider can't be saved on this server.")
-            }
-            _ = try await send("create_model_provider", body: body)
-        case .v2:
-            _ = try await send("create_model_provider", body: draft.v2Body)
+        try await ProviderShapeFlip.create(draft, schema: schema) { body in
+            _ = try await self.send("create_model_provider", body: body)
         }
     }
 
     /// Update in `schema`'s shape (the shape the provider was listed in), with
-    /// the same one-time flip as `createModelProvider`. Returns how many
-    /// running sessions still hold the old config, and the shape accepted.
+    /// the same one-time flip — only for an edit that means the same in both
+    /// shapes. Returns how many running sessions still hold the old config,
+    /// and the shape accepted.
     @discardableResult
     func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema) {
-        do {
-            return (try await sendUpdate(change, schema), schema)
-        } catch {
-            guard ProviderShapeMismatch.matches(error, sent: schema, isUpdate: true) else { throw error }
-            let other: ProviderSchema = schema == .v1 ? .v2 : .v1
-            return (try await sendUpdate(change, other), other)
+        try await ProviderShapeFlip.update(change, schema: schema) { body in
+            let data = try await self.send("update_model_provider", body: body)
+            do { return try CodegJSON.rawDecoder.decode(UpdateModelProviderResult.self, from: data).affectedRunningSessions }
+            catch { throw APIError.decoding(String(describing: error)) }
         }
-    }
-
-    private func sendUpdate(_ change: ModelProviderChange, _ schema: ProviderSchema) async throws -> Int {
-        let data: Data
-        switch schema {
-        case .v1: data = try await send("update_model_provider", body: change.v1Body)
-        case .v2: data = try await send("update_model_provider", body: change.v2Body)
-        }
-        do { return try CodegJSON.rawDecoder.decode(UpdateModelProviderResult.self, from: data).affectedRunningSessions }
-        catch { throw APIError.decoding(String(describing: error)) }
     }
 
     func deleteModelProvider(id: Int) async throws {

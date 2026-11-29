@@ -83,9 +83,11 @@ final class ModelProvidersSettingsModel {
         do {
             acceptedSchema = try await client.createModelProvider(draft, schema: schema)
         } catch {
-            // Even the retry in the other shape failed: read the shape afresh
-            // from the next list rather than trusting this guess.
+            // Even the retry in the other shape failed, or there was none to
+            // make: read the shape afresh from the list rather than trusting
+            // this guess.
             acceptedSchema = nil
+            if error is ProviderShapeChangedError { await load() }
             throw error
         }
         await load()
@@ -93,7 +95,15 @@ final class ModelProvidersSettingsModel {
 
     func update(_ change: ModelProviderChange, schema: ProviderSchema) async throws {
         guard let client else { return }
-        let result = try await client.updateModelProvider(change, schema: schema)
+        let result: (affected: Int, schema: ProviderSchema)
+        do {
+            result = try await client.updateModelProvider(change, schema: schema)
+        } catch let error as ProviderShapeChangedError {
+            // Nothing was written; the list now shows the provider as the
+            // server has it, for the user to reopen.
+            await load()
+            throw error
+        }
         surfaceAffected(result.affected)
         await load()
     }

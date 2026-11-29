@@ -201,7 +201,8 @@ struct ModelProviderEditorSheet: View {
         Task {
             do {
                 if let editing {
-                    try await onUpdate(buildChange(for: editing))
+                    try await onUpdate(Self.change(for: editing, name: trimmedName, apiUrl: trimmedURL, apiKey: trimmedKey,
+                                                   agentType: agentType, modelValue: modelValue))
                 } else {
                     try await onCreate(ModelProviderDraft(
                         name: trimmedName, apiKey: trimmedKey,
@@ -219,10 +220,13 @@ struct ModelProviderEditorSheet: View {
     /// Build the partial update: only fields that changed (nil = keep). The model
     /// field sends an empty string to clear when it changed-to-empty (matching the
     /// web), nil to keep. The agent type is never sent — it's immutable server-side.
-    private func buildChange(for existing: ModelProviderInfo) -> ModelProviderChange {
+    /// The URL is compared trimmed on both sides: a stored URL with stray
+    /// whitespace is not an edit, so a plain rename sends only the name.
+    static func change(for existing: ModelProviderInfo, name trimmedName: String, apiUrl trimmedURL: String,
+                       apiKey trimmedKey: String, agentType: AgentType, modelValue: String?) -> ModelProviderChange {
         var change = ModelProviderChange(id: existing.id)
         change.name = trimmedName != existing.name ? trimmedName : nil
-        if trimmedURL != existing.apiUrl {
+        if trimmedURL != existing.apiUrl.trimmingCharacters(in: .whitespacesAndNewlines) {
             change.endpoints = ModelProviderInfo.legacyEndpoints(agent: agentType, apiUrl: trimmedURL)
         }
         change.apiKey = trimmedKey.isEmpty ? nil : trimmedKey
