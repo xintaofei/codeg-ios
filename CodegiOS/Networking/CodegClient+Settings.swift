@@ -124,6 +124,24 @@ extension CodegClient {
         _ = try await send("mcp_remove_server", body: McpRemoveBody(serverId: serverId, apps: apps))
     }
 
+    // MARK: - MCP (the engine, codeg ≥ 0.46)
+
+    /// Every agent's MCP servers, one row per agent, never merged.
+    func mcpInventory() async throws -> McpInventory {
+        try await postJSON("mcp_inventory", EmptyBody())
+    }
+
+    /// Preflight or write `ops`. Business failures (changed elsewhere, busy,
+    /// invalid, a failed write) come back as a 200 with their `outcome`.
+    func mcpApply(_ body: McpApplyBody) async throws -> McpApplyResult {
+        try await postJSON("mcp_apply", body)
+    }
+
+    /// What a pasted configuration names. Writes nothing.
+    func mcpParseSnippet(_ text: String) async throws -> McpSnippet {
+        try await postJSON("mcp_parse_snippet", McpParseSnippetBody(text: text))
+    }
+
     // MARK: - General settings (feedback / ask-question)
 
     func feedbackEnabled() async throws -> Bool {

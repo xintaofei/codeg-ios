@@ -48,6 +48,42 @@ struct McpAppType: RawRepresentable, Codable, Hashable, Sendable, Identifiable {
     static let commandCode = McpAppType(rawValue: "command_code")
     static let pi = McpAppType(rawValue: "pi")
 
+    /// Every agent id this build knows (the server's `McpAppType`, codeg 0.50.1).
+    static let known: Set<String> = [
+        "claude_code", "codex", "gemini", "open_claw", "open_code", "cline", "hermes", "code_buddy",
+        "kimi_code", "grok", "cursor", "deepseek", "qoder", "antigravity", "kiro", "zcode", "trae",
+        "command_code", "minimax_code", "pi",
+    ]
+
+    var isKnown: Bool { Self.known.contains(rawValue) }
+
+    /// The app's own agent, for its avatar (nil when there is none to show).
+    var agentType: AgentType? {
+        switch rawValue {
+        case "claude_code": .claudeCode
+        case "codex": .codex
+        case "gemini": .gemini
+        case "open_claw": .openClaw
+        case "open_code": .openCode
+        case "cline": .cline
+        case "hermes": .hermes
+        case "code_buddy": .codeBuddy
+        case "kimi_code": .kimiCode
+        case "minimax_code": .miniMaxCode
+        case "grok": .grok
+        case "cursor": .cursor
+        case "deepseek": .deepSeek
+        case "qoder": .qoder
+        case "antigravity": .antigravity
+        case "kiro": .kiro
+        case "zcode": .zCode
+        case "trae": .trae
+        case "command_code": .commandCode
+        case "pi": .pi
+        default: nil
+        }
+    }
+
     /// The apps offered as toggles, in the web's order and with its labels
     /// (`mcp-settings.tsx` `APP_OPTIONS`). OpenClaw and pi are scanned but not
     /// offered: OpenClaw no longer takes MCP over the ACP wire, and pi's MCP

@@ -1,6 +1,1095 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Codeg found no MCP servers in this text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 在这段文本里没有找到 MCP 服务。"
+          }
+        }
+      }
+    },
+    "MCP list separator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
+          }
+        }
+      }
+    },
+    "%@ appears twice in %@, so Codeg cannot tell which one counts. Fix that file by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在 %@ 里出现了两次，Codeg 无法判断哪一个有效。请手动修正那个文件。"
+          }
+        }
+      }
+    },
+    "%@ appears twice in this file, so Codeg cannot tell which one the agent uses. Fix the file by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在这个文件里出现了两次，Codeg 无法判断智能体用的是哪一个。请手动修正这个文件。"
+          }
+        }
+      }
+    },
+    "This name appears twice in the file. Codeg does not change it until the file is fixed by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个名称在文件里出现了两次。在手动修正文件之前，Codeg 不会修改它。"
+          }
+        }
+      }
+    },
+    "%@ appears twice in this entry. Codeg does not change it until the file is fixed by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在这个条目里出现了两次。在手动修正文件之前，Codeg 不会修改它。"
+          }
+        }
+      }
+    },
+    "It was not in this file; there was nothing to remove." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它不在这个文件里；没有需要移除的内容。"
+          }
+        }
+      }
+    },
+    "The server is not in this file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件里没有这个服务。"
+          }
+        }
+      }
+    },
+    "The new name has characters a server's name cannot use." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新名称含有服务名称不能使用的字符。"
+          }
+        }
+      }
+    },
+    "This name has characters a new server's name cannot use." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个名称含有新服务名称不能使用的字符。"
+          }
+        }
+      }
+    },
+    "codeg-mcp is reserved for Codeg's built-in server." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "codeg-mcp 保留给 Codeg 的内置服务。"
+          }
+        }
+      }
+    },
+    "Its type, %@, is not one Codeg knows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的类型 %@ 不是 Codeg 认识的。"
+          }
+        }
+      }
+    },
+    "Its on/off setting, %@, is not true or false; the agent treats it as on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的启用设置 %@ 不是 true 或 false；智能体按启用处理。"
+          }
+        }
+      }
+    },
+    "This agent cannot run %@ servers, so it does not use this entry." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个智能体不能运行 %@ 服务，所以不使用这个条目。"
+          }
+        }
+      }
+    },
+    "This agent cannot hold %@ servers." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个智能体不能接受 %@ 服务。"
+          }
+        }
+      }
+    },
+    "%@ in this file is not a list of servers, so Codeg leaves the file alone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件里的 %@ 不是服务列表，所以 Codeg 不修改这个文件。"
+          }
+        }
+      }
+    },
+    "%@ has to change along with it, and it cannot be read or edited." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 需要一起修改，但它读不了或改不了。"
+          }
+        }
+      }
+    },
+    "There is already a server named %@ here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里已经有名为 %@ 的服务了。"
+          }
+        }
+      }
+    },
+    "A lock file from an unfinished save is in the way: %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一次未完成的保存留下的锁文件挡住了这次保存：%@。"
+          }
+        }
+      }
+    },
+    "Something else changed %@ after Codeg wrote it, so it was left as it is now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 写入之后，有别的程序修改了 %@，所以保留了它现在的样子。"
+          }
+        }
+      }
+    },
+    "Codeg could not put %@ back as it was." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 无法把 %@ 恢复原样。"
+          }
+        }
+      }
+    },
+    "Fields only the other kind of server uses were removed: %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有另一类服务才用的字段已被移除：%@。"
+          }
+        }
+      }
+    },
+    "Codeg is not allowed to read this file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 没有权限读取这个文件。"
+          }
+        }
+      }
+    },
+    "The file could not be read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取这个文件。"
+          }
+        }
+      }
+    },
+    "The file is not UTF-8 text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件不是 UTF-8 文本。"
+          }
+        }
+      }
+    },
+    "The file is not valid JSON." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件不是有效的 JSON。"
+          }
+        }
+      }
+    },
+    "The file is not valid TOML." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件不是有效的 TOML。"
+          }
+        }
+      }
+    },
+    "The file is not valid YAML." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件不是有效的 YAML。"
+          }
+        }
+      }
+    },
+    "The file does not hold an object at its top level." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件的顶层不是一个对象。"
+          }
+        }
+      }
+    },
+    "The agent manages this file itself; Codeg only lists its servers." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件由智能体自己管理；Codeg 只列出它的服务。"
+          }
+        }
+      }
+    },
+    "The file is read-only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件是只读的。"
+          }
+        }
+      }
+    },
+    "The entry is not an object." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个条目不是一个对象。"
+          }
+        }
+      }
+    },
+    "The entry has neither a command nor an address." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个条目既没有命令也没有地址。"
+          }
+        }
+      }
+    },
+    "The entry has both a command and an address." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个条目同时有命令和地址。"
+          }
+        }
+      }
+    },
+    "The command is missing, blank or not text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令缺失、为空或不是文本。"
+          }
+        }
+      }
+    },
+    "The address is missing or blank." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地址缺失或为空。"
+          }
+        }
+      }
+    },
+    "Some arguments are not text; they are shown as text here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些参数不是文本；这里按文本显示。"
+          }
+        }
+      }
+    },
+    "Some environment values are not text; they are shown as text here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些环境变量的值不是文本；这里按文本显示。"
+          }
+        }
+      }
+    },
+    "Some header values are not text; they are shown as text here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些请求头的值不是文本；这里按文本显示。"
+          }
+        }
+      }
+    },
+    "The agent refuses an entry of this shape." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体不接受这种形式的条目。"
+          }
+        }
+      }
+    },
+    "It sits where an older version of the agent kept servers; editing moves it to the current place." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它位于智能体旧版本存放服务的位置；编辑时会移到现在的位置。"
+          }
+        }
+      }
+    },
+    "codeg-mcp is the name of Codeg's built-in server. An entry with this name is listed but never sent to a session." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "codeg-mcp 是 Codeg 内置服务的名称。用这个名称的条目只会列出，不会发给任何会话。"
+          }
+        }
+      }
+    },
+    "Codeg only lists this agent's servers; it does not change its file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 只列出这个智能体的服务，不修改它的文件。"
+          }
+        }
+      }
+    },
+    "Codeg had not read this file before saving." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 保存之前没有读取过这个文件。"
+          }
+        }
+      }
+    },
+    "The file changed after Codeg read it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 读取之后，这个文件被改过了。"
+          }
+        }
+      }
+    },
+    "mcpServers cannot be a server's name in this file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这个文件里，mcpServers 不能用作服务名称。"
+          }
+        }
+      }
+    },
+    "The entry is not an object, so it cannot be switched on or off." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个条目不是一个对象，所以无法启用或停用。"
+          }
+        }
+      }
+    },
+    "The command is empty." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令是空的。"
+          }
+        }
+      }
+    },
+    "The address is empty." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地址是空的。"
+          }
+        }
+      }
+    },
+    "An environment variable has no name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个环境变量没有名称。"
+          }
+        }
+      }
+    },
+    "A header has no name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个请求头没有名称。"
+          }
+        }
+      }
+    },
+    "This agent has no setting to switch a server off." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个智能体没有停用服务的设置。"
+          }
+        }
+      }
+    },
+    "Codeg could not change the file in place." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 无法就地修改这个文件。"
+          }
+        }
+      }
+    },
+    "Another save held the lock on the agents' configuration for too long." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一次保存占用智能体配置的锁太久了。"
+          }
+        }
+      }
+    },
+    "Another change to Codex's configuration was in progress." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 的配置正在被另一次修改占用。"
+          }
+        }
+      }
+    },
+    "A lock file from an unfinished change to Codex's configuration is in the way." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次未完成的 Codex 配置修改留下的锁文件挡住了这次保存。"
+          }
+        }
+      }
+    },
+    "An interrupted change to Codex's configuration has to be repaired first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次中断的 Codex 配置修改需要先修复。"
+          }
+        }
+      }
+    },
+    "Codeg could not keep a copy of the file before writing it, so it did not write it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codeg 无法在写入前保留这个文件的副本，所以没有写入。"
+          }
+        }
+      }
+    },
+    "Writing the file failed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入文件失败。"
+          }
+        }
+      }
+    },
+    "The change would have reached outside Codex's MCP servers, so it was refused." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这次修改会涉及 Codex 的 MCP 服务以外的内容，所以被拒绝了。"
+          }
+        }
+      }
+    },
+    "Saving removes the comments in this file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存会去掉这个文件里的注释。"
+          }
+        }
+      }
+    },
+    "There is nothing to read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可以识别的内容。"
+          }
+        }
+      }
+    },
+    "A problem this Codeg does not know: %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个 Codeg 不认识的问题：%@。"
+          }
+        }
+      }
+    },
+    "This Codeg does not know this agent; update Codeg to manage it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个 Codeg 不认识这个智能体；更新 Codeg 后才能管理它。"
+          }
+        }
+      }
+    },
+    "Will be written" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将写入"
+          }
+        }
+      }
+    },
+    "No change" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无变化"
+          }
+        }
+      }
+    },
+    "Saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存"
+          }
+        }
+      }
+    },
+    "Cannot be written" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法写入"
+          }
+        }
+      }
+    },
+    "Changed elsewhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在别处修改"
+          }
+        }
+      }
+    },
+    "Cannot be read" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "读不了"
+          }
+        }
+      }
+    },
+    "Read-only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读"
+          }
+        }
+      }
+    },
+    "Not written" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未写入"
+          }
+        }
+      }
+    },
+    "Writing failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入失败"
+          }
+        }
+      }
+    },
+    "Put back as it was" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已恢复原样"
+          }
+        }
+      }
+    },
+    "Left as another program changed it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留了其他程序修改后的内容"
+          }
+        }
+      }
+    },
+    "Could not be put back" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能恢复"
+          }
+        }
+      }
+    },
+    "Unknown result (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知结果（%@）"
+          }
+        }
+      }
+    },
+    "Removed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        }
+      }
+    },
+    "Switched on" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用"
+          }
+        }
+      }
+    },
+    "Switched off" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停用"
+          }
+        }
+      }
+    },
+    "This is what will be written. Nothing is saved until you confirm." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下面是将要写入的内容。确认之前不会保存任何东西。"
+          }
+        }
+      }
+    },
+    "Some of this cannot be written, so none of it will be. Each agent says why." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中有些内容无法写入，所以全部都不会写入。每个智能体都写明了原因。"
+          }
+        }
+      }
+    },
+    "Saved." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存。"
+          }
+        }
+      }
+    },
+    "A file changed after it was read. Check again to see what would be written now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "读取之后有文件被改过。请重新检查，看看现在会写入什么。"
+          }
+        }
+      }
+    },
+    "Another save was in progress, so nothing was written. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一次保存正在进行，所以什么也没有写入。请重试。"
+          }
+        }
+      }
+    },
+    "Another save is in progress. Check again in a moment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一次保存正在进行。请稍后再检查。"
+          }
+        }
+      }
+    },
+    "Nothing was saved. Each agent says why." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "什么也没有保存。每个智能体都写明了原因。"
+          }
+        }
+      }
+    },
+    "The save failed part-way. Files already written were put back where they could be; each agent says what happened to it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存中途失败。已经写入的文件尽可能恢复了原样；每个智能体都写明了它的情况。"
+          }
+        }
+      }
+    },
+    "This Codeg cannot tell whether the save went through. Read the configuration again to see." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个 Codeg 无法判断是否保存成功。请重新读取配置确认。"
+          }
+        }
+      }
+    },
+    "the built-in server's name, listed only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置服务的名称，仅列出"
+          }
+        }
+      }
+    },
+    "read-only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读"
+          }
+        }
+      }
+    },
+    "Cannot use %@ servers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支持 %@ 服务"
+          }
+        }
+      }
+    },
+    "This name has characters a new entry cannot use, so it cannot be added here. Rename the server first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个名称含有新条目不能使用的字符，所以无法添加到这里。请先给服务改名。"
+          }
+        }
+      }
+    },
+    "No definition to copy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可以复制的定义"
+          }
+        }
+      }
+    },
+    "Does not have it, and this name cannot be used for a new entry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有这个服务，而这个名称不能用于新条目"
+          }
+        }
+      }
+    },
+    "Has an entry with this name that Codeg does not change" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有同名条目，Codeg 不修改它"
+          }
+        }
+      }
+    },
+    "Give the server a name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给服务起个名字。"
+          }
+        }
+      }
+    },
+    "codeg-mcp is the name of Codeg's built-in server. Choose another." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "codeg-mcp 是 Codeg 内置服务的名称，请换一个。"
+          }
+        }
+      }
+    },
+    "Use only letters, digits, - and _, up to 64 characters." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能使用字母、数字、- 和 _，最多 64 个字符。"
+          }
+        }
+      }
+    },
     "Suggested models" : {
       "extractionState" : "manual",
       "localizations" : {
