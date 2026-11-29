@@ -307,6 +307,7 @@ struct ClaudeConfigSection: View {
 struct CodexConfigSection: View {
     @Binding var draft: AgentDraft
     let providers: [ModelProviderInfo]
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     private func bind(_ kp: WritableKeyPath<AgentDraft, String>) -> Binding<String> {
         Binding(get: { draft[keyPath: kp] }, set: { draft[keyPath: kp] = $0; draft.reapply(.codex) })
@@ -352,7 +353,32 @@ struct CodexConfigSection: View {
             divider; Toggle("Enable Websocket", isOn: boolBind(\.codexSupportsWebsockets)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
             divider; Toggle("Enable Skills", isOn: boolBind(\.codexSkills)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
             divider; Toggle("Enable Fast", isOn: boolBind(\.codexServiceTierFast)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
+            if capabilities?.state(.codexSuppressWarningSwitch) == .supported {
+                divider; suppressWarningToggle
+            }
         }
+    }
+
+    /// Root `suppress_unstable_features_warning` (codeg ≥ 0.49, plan §B4).
+    /// Edits that one line of the raw config.toml — on writes `= true`, off
+    /// deletes the line — and stays out of the structured patch, which
+    /// rewrites the model line. Read from the text each render. Below 0.49
+    /// (or while the version is unknown) the switch isn't offered; a key
+    /// already in the file round-trips untouched.
+    private var suppressWarningToggle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Suppress under-development warning", isOn: Binding(
+                get: { AgentTOML.extractCodexToml(draft.codexConfigTomlText).suppressUnstableFeaturesWarning },
+                set: { on in
+                    draft.codexConfigTomlText = AgentTOML.setRootBoolOrRemove(
+                        draft.codexConfigTomlText, AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
+                }))
+                .tint(Theme.accent).foregroundStyle(Theme.textPrimary)
+            Text("Hides codex’s “Under-development features enabled” notice.")
+                .font(.caption).foregroundStyle(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
     }
 
     private var chatgptInfo: some View {

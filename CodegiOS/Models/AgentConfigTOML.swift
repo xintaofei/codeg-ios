@@ -126,17 +126,30 @@ enum AgentTOML {
         var featureResponsesWebsocketsV2 = false
         var featureSkills = false
         var serviceTierFast = false
+        /// Root `suppress_unstable_features_warning = true` (codex-cli
+        /// 0.170+): hides the "Under-development features enabled" notice.
+        var suppressUnstableFeaturesWarning = false
     }
+
+    static let codexSuppressUnstableFeaturesWarningKey = "suppress_unstable_features_warning"
 
     static func extractCodexToml(_ configTomlText: String) -> CodexTomlValues {
         var v = CodexTomlValues()
         var providerNames = Set<String>()
         var currentProviderSection: String? = nil
         var inFeaturesSection = false
+        var inRootTable = true
 
         for rawLine in lines(configTomlText) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("[") { inRootTable = false }
+            // Root table only: the same key under `[profiles.<name>]` is that
+            // profile's alone, and the writer edits the root spelling.
+            if inRootTable, let on = namedBoolean(rawLine, key: codexSuppressUnstableFeaturesWarningKey) {
+                v.suppressUnstableFeaturesWarning = on
+                continue
+            }
 
             if let section = capture("^\\[\\s*model_providers\\.([A-Za-z0-9_-]+)\\s*\\]$", line) {
                 currentProviderSection = section
@@ -328,6 +341,47 @@ enum AgentTOML {
         if idx >= 0 { ls[idx] = lineText }
         else { ls.insert(lineText, at: max(0, preferredRootInsertion(ls, key))) }
         return join(ls)
+    }
+
+    /// The value of a `key = true|false` line, the key bare or quoted (the
+    /// desktop's `parseTomlNamedBooleanAssignment`); nil for anything else.
+    static func namedBoolean(_ rawLine: String, key: String) -> Bool? {
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        guard let re = try? NSRegularExpression(
+            pattern: #"^("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*(true|false)\s*(?:#.*)?$"#,
+            options: [.dotMatchesLineSeparators]),
+              let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let nameRange = Range(m.range(at: 1), in: line),
+              let valueRange = Range(m.range(at: 2), in: line) else { return nil }
+        var name = String(line[nameRange])
+        if name.hasPrefix("\"") || name.hasPrefix("'") { name = String(name.dropFirst().dropLast()) }
+        return name == key ? line[valueRange] == "true" : nil
+    }
+
+    /// Set a root-table boolean, or — with nil — DELETE its line (plan §B4: an
+    /// opt-in flag whose upstream default is false is removed, not written
+    /// `= false`). Touches that one line only: every other line, the blank
+    /// ones and the line endings (CRLF stays CRLF) are kept as written, and
+    /// nothing is trimmed (the desktop's `updateTomlRootBooleanKey`). A new
+    /// line goes at the end of the root table, before the first `[section]`.
+    static func setRootBoolOrRemove(_ tomlText: String, _ key: String, _ value: Bool?) -> String {
+        let eol = tomlText.contains("\r\n") ? "\r\n" : "\n"
+        var ls = tomlText.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let end = rootEndIndex(ls)
+        let index = (0..<end).first { namedBoolean(ls[$0], key: key) != nil }
+        guard let value else {
+            if let index { ls.remove(at: index) }
+            return ls.joined(separator: eol)
+        }
+        let lineText = "\(key) = \(value ? "true" : "false")"
+        if let index {
+            ls[index] = lineText
+        } else if tomlText.isEmpty {
+            return lineText + "\n"
+        } else {
+            ls.insert(lineText, at: max(0, preferredRootInsertion(ls, key)))
+        }
+        return ls.joined(separator: eol)
     }
 
     static func setRootBool(_ tomlText: String, _ key: String, _ value: Bool) -> String {

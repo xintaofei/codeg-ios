@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Suppress under-development warning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏蔽开发中功能警告"
+          }
+        }
+      }
+    },
+    "Hides codex’s “Under-development features enabled” notice." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏 codex 连接时的「Under-development features enabled」提示。"
+          }
+        }
+      }
+    },
     "Cache mode" : {
       "extractionState" : "manual",
       "localizations" : {
