@@ -1,58 +1,407 @@
 import SwiftUI
 import Observation
 
-/// Loads + mutates locally-installed MCP servers (`mcp_scan_local`). Add/edit go
-/// through `mcp_upsert_local_server` (spec + apps together); delete is optimistic
-/// with rollback. Marketplace install is deferred to a later pass.
+/// The MCP engine calls the page makes. `CodegClient` in the app; a
+/// stand-in server in tests.
+protocol McpBackend: Sendable {
+    /// The server every request goes to (nil: a stand-in tied to none).
+    var serverEndpoint: ServerEndpoint? { get }
+    func mcpInventory() async throws -> McpInventory
+    func mcpApply(_ body: McpApplyBody) async throws -> McpApplyResult
+    func mcpParseSnippet(_ text: String) async throws -> McpSnippet
+}
+
+extension CodegClient: McpBackend {}
+
+/// One dialog's way to a save (the desktop's `McpFlow`): what the user put
+/// in, the preflight's account of what would be written, the save, and each
+/// agent's result. Bound to the capability reading it opened under: nothing
+/// it holds reaches another server, or this one once its identity changed.
 @MainActor
 @Observable
-final class McpSettingsModel {
-    enum Phase: Equatable { case loading, loaded, failed(String) }
+final class McpFlow {
+    enum Step: Equatable { case input, review, saving, result }
+    enum Notice: Equatable {
+        /// Shown again because a file changed after it was read.
+        case changedElsewhere
+        /// The definition being edited changed elsewhere since the editor
+        /// opened: back to editing, the user decides.
+        case drifted
+    }
 
-    private(set) var phase: Phase = .loading
-    private(set) var servers: [LocalMcpServer] = []
-    /// Agent configs the last scan couldn't read: their servers are hidden,
-    /// not gone, so the list says so beside them (web `sourceUnreadable`).
-    private(set) var sourceWarnings: [LocalMcpSourceWarning] = []
-    var refreshError: String?
+    let ticket: ServerCapabilities.ReadingTicket
+    var step: Step = .input
+    var plan: McpPlan?
+    var preflight: McpApplyResult?
+    var result: McpApplyResult?
+    /// The request never reached the engine (or was refused before it went).
+    var failure: String?
+    var notice: Notice?
+    var request = 0
 
-    private let client: CodegClient?
+    init(ticket: ServerCapabilities.ReadingTicket) { self.ticket = ticket }
 
-    init(client: CodegClient?) { self.client = client }
-
-    func load() async {
-        guard let client else { phase = .failed("No server selected."); return }
-        if servers.isEmpty { phase = .loading }
-        do {
-            let scan = try await client.mcpScanLocal()
-            servers = scan.servers.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
-            sourceWarnings = scan.warnings
-            phase = .loaded
-            refreshError = nil
-        } catch {
-            // Only a screen with nothing on it shows the full-page error; a
-            // list that still shows servers or warnings keeps them, with the
-            // banner above.
-            if servers.isEmpty, sourceWarnings.isEmpty { phase = .failed(error.localizedDescription) }
-            else { refreshError = error.localizedDescription }
+    /// The save can go: a preflight that says everything would be written,
+    /// or a save the lock turned away, to try again.
+    var canCommit: Bool {
+        guard plan != nil else { return false }
+        switch step {
+        case .review: return preflight?.ok == true
+        case .result: return result?.outcome == "busy"
+        default: return false
         }
     }
 
-    func upsert(serverId: String, spec: JSONValue, apps: [McpAppType]) async throws {
-        guard let client else { return }
-        _ = try await client.mcpUpsertLocalServer(serverId: serverId, spec: spec, apps: apps)
-        await load()
+    func backToInput() {
+        guard step != .saving else { return }
+        step = .input
+        plan = nil
+        preflight = nil
+        result = nil
+        failure = nil
+        request += 1
+    }
+}
+
+/// A switch's question before it saves: off means removing the entry (an
+/// agent without an off flag), which definition to add when several differ,
+/// or whether to save a YAML file whose comments the save drops. Holds the
+/// agent's basis from when it opened, so a file changed while it was open is
+/// reported rather than written over.
+struct McpSwitchQuestion: Identifiable {
+    enum Action: Hashable { case enable, disable, remove, add }
+    struct Choice: Hashable {
+        let fingerprint: String
+        let letter: String
+        let agents: [String]
+        let definition: McpDefinition
     }
 
-    func remove(_ server: LocalMcpServer) async {
-        guard let client else { return }
-        let previous = servers
-        servers.removeAll { $0.id == server.id }
+    let id = UUID()
+    let agent: McpAppType
+    let key: String
+    let action: Action
+    let choices: [Choice]
+    let commentsLost: Bool
+    let basis: String?
+    let ticket: ServerCapabilities.ReadingTicket
+}
+
+/// The MCP page on the engine (codeg ≥ 0.46): the inventory, one row per
+/// agent and never merged; switch writes; and the dialog flows — preflight,
+/// review, commit with the preflight's basis, re-review on
+/// `changed_elsewhere`. Replaces the retired `mcp_scan_local` /
+/// `mcp_upsert_local_server` / `mcp_remove_server` page.
+///
+/// Every write is version-gated (`ServerFeature.mcpEngine`) and verified
+/// against the reading its inventory — and so its basis — was listed under;
+/// an answer that lands under a reading that has moved on is dropped.
+@MainActor
+@Observable
+final class McpSettingsModel {
+    enum Phase: Equatable {
+        case loading
+        case loaded
+        case failed(String)
+        /// The server answered `mcp_inventory` with codeg's own 501.
+        case unsupported
+    }
+
+    /// The inventory shown and the reading it was listed under, as one value.
+    struct Listing {
+        var model: McpModel?
+        var ticket: ServerCapabilities.ReadingTicket?
+        var generation = 0
+    }
+
+    struct RowWrite: Equatable {
+        enum State: Equatable {
+            case saving
+            case failed(String)
+        }
+        var state: State
+    }
+
+    private(set) var phase: Phase = .loading
+    private(set) var listing = Listing()
+    var refreshError: String?
+    /// The selected server's capabilities (set by the view).
+    var capabilities: ServerCapabilities?
+    /// Per agent + key, a switch write in flight or its failure.
+    private(set) var rowWrites: [String: RowWrite] = [:]
+
+    private let backend: McpBackend?
+
+    init(client: CodegClient?) { backend = client }
+
+    init(backend: McpBackend, capabilities: ServerCapabilities?) {
+        self.backend = backend
+        self.capabilities = capabilities
+    }
+
+    var model: McpModel? { listing.model }
+
+    static func rowID(_ agent: String, _ key: String) -> String { "\(agent)\u{1F}\(key)" }
+
+    // MARK: Readings
+
+    private func serves(_ ticket: ServerCapabilities.ReadingTicket) -> Bool {
+        guard let endpoint = backend?.serverEndpoint else { return true }
+        return endpoint == ServerEndpoint(ticket.snapshot.identity)
+    }
+
+    /// The reading a request goes out under — nil when there is none, or this
+    /// page's client isn't the selected server's.
+    private func currentTicket() -> ServerCapabilities.ReadingTicket? {
+        guard let caps = capabilities, let ticket = caps.ticket(), serves(ticket) else { return nil }
+        return ticket
+    }
+
+    private func isCurrent(_ ticket: ServerCapabilities.ReadingTicket) -> Bool {
+        guard let caps = capabilities else { return false }
+        return caps.isCurrent(ticket.snapshot) && caps.version == ticket.version && serves(ticket)
+    }
+
+    /// The reading a write decided now is bound to: the inventory's own, if
+    /// it is still the current reading.
+    var writeTicket: ServerCapabilities.ReadingTicket? {
+        guard let ticket = listing.ticket, isCurrent(ticket) else { return nil }
+        return ticket
+    }
+
+    /// A write may go out under `ticket`: the selected server is still the
+    /// one it was decided against, its version is confirmed to have the
+    /// engine, and the inventory on show (whose basis the write carries) was
+    /// read under that same connection.
+    func ensureWritable(_ ticket: ServerCapabilities.ReadingTicket) throws {
+        guard let caps = capabilities else { throw CapabilityGateError.versionUnknown }
+        try caps.verify(ticket.snapshot)
+        guard serves(ticket), listing.ticket?.snapshot == ticket.snapshot else { throw CapabilityGateError.identityChanged }
+        _ = try caps.gate(.mcpEngine)
+    }
+
+    // MARK: Loading
+
+    func load() async {
+        guard let backend else { phase = .failed(String(localized: "No server selected.")); return }
+        let ticket = currentTicket()
+        if capabilities?.identity != nil, ticket == nil { return }
+        if listing.model == nil, phase != .unsupported { phase = .loading }
         do {
-            try await client.mcpRemoveServer(serverId: server.id)
+            let inventory = try await backend.mcpInventory()
+            if let ticket, !isCurrent(ticket) { return }
+            listing = Listing(model: McpModel(inventory), ticket: ticket, generation: listing.generation + 1)
+            phase = .loaded
+            refreshError = nil
         } catch {
-            servers = previous
-            refreshError = error.localizedDescription
+            if let ticket, !isCurrent(ticket) { return }
+            if capabilities?.markUnsupported(route: "mcp_inventory", after: error, sentUnder: ticket?.snapshot) == true {
+                listing = Listing(model: nil, ticket: ticket, generation: listing.generation + 1)
+                phase = .unsupported
+                return
+            }
+            if listing.model == nil { phase = .failed(McpText.failure(error)) }
+            else { refreshError = McpText.failure(error) }
+        }
+    }
+
+    // MARK: Switches
+
+    /// An agent's switch for a server was flipped. Most flips save at once;
+    /// the ones with a question return it for the page to ask.
+    func requestSwitch(key: String, agent id: String) async -> McpSwitchQuestion? {
+        guard let model, let ticket = writeTicket, let server = model.server(key), let info = model.agent(id),
+              info.known, rowWrites[Self.rowID(id, key)]?.state != .saving else { return nil }
+        guard let action = McpRules.switchOf(McpRules.state(server, info, model.rules)).action else { return nil }
+        let comments = info.inventory.config.commentsLostOnWrite
+        let basis = info.inventory.config.basis
+        func question(_ action: McpSwitchQuestion.Action, _ choices: [McpSwitchQuestion.Choice] = []) -> McpSwitchQuestion {
+            McpSwitchQuestion(agent: info.agent, key: key, action: action, choices: choices,
+                              commentsLost: comments, basis: basis, ticket: ticket)
+        }
+        switch action {
+        case .enable, .disable:
+            let on = action == .enable
+            if comments { return question(on ? .enable : .disable) }
+            await writeRow(agent: info.agent, key: key, op: McpOps.enable(key, info.agent, on), basis: basis, ticket: ticket)
+            return nil
+        case .removeToDisable:
+            return question(.remove)
+        case .add(let indexes):
+            let choices = indexes.map { index in
+                let group = server.groups[index]
+                var seen = Set<String>()
+                return McpSwitchQuestion.Choice(
+                    fingerprint: group.fingerprint, letter: group.letter,
+                    agents: group.holders.map(\.info.id).filter { seen.insert($0).inserted },
+                    definition: group.definition)
+            }
+            if choices.count > 1 || comments { return question(.add, choices) }
+            guard let only = choices.first else { return nil }
+            await writeRow(agent: info.agent, key: key, op: McpOp(agent: info.agent, key: key, action: .set(only.definition)),
+                           basis: basis, ticket: ticket)
+            return nil
+        }
+    }
+
+    /// Carry out a confirmed switch, held to the basis it opened with.
+    func confirm(_ question: McpSwitchQuestion, choice fingerprint: String?) async {
+        let op: McpOp
+        switch question.action {
+        case .enable: op = McpOps.enable(question.key, question.agent, true)
+        case .disable: op = McpOps.enable(question.key, question.agent, false)
+        case .remove: op = McpOp(agent: question.agent, key: question.key, action: .remove)
+        case .add:
+            guard let chosen = question.choices.first(where: { $0.fingerprint == fingerprint }) else { return }
+            op = McpOp(agent: question.agent, key: question.key, action: .set(chosen.definition))
+        }
+        await writeRow(agent: question.agent, key: question.key, op: op, basis: question.basis, ticket: question.ticket)
+    }
+
+    /// One op, to one agent, with that agent's basis; the row shows its
+    /// progress and its own answer. No optimistic flip: the row is marked
+    /// saving, and the inventory read again after is what it then shows.
+    func writeRow(agent: McpAppType, key: String, op: McpOp, basis: String?, ticket: ServerCapabilities.ReadingTicket) async {
+        guard let backend else { return }
+        let id = Self.rowID(agent.rawValue, key)
+        do { try ensureWritable(ticket) } catch {
+            rowWrites[id] = RowWrite(state: .failed(error.localizedDescription))
+            return
+        }
+        rowWrites[id] = RowWrite(state: .saving)
+        let body = McpApplyBody(basis: basis.map { [agent.rawValue: $0] } ?? [:], ops: [op], preflight: false)
+        var outcome: Result<McpApplyResult, Error>
+        do { outcome = .success(try await backend.mcpApply(body)) } catch { outcome = .failure(error) }
+        // A file changed elsewhere is shown as it is now; a busy lock may
+        // have been someone else's save.
+        await load()
+        guard isCurrent(ticket) else {
+            rowWrites[id] = nil
+            return
+        }
+        switch outcome {
+        case .success(let result) where result.isSaved:
+            rowWrites[id] = nil
+        case .success(let result):
+            rowWrites[id] = RowWrite(state: .failed(Self.rowFailure(result)))
+        case .failure(let error):
+            capabilities?.markUnsupported(route: "mcp_apply", after: error, sentUnder: ticket.snapshot)
+            rowWrites[id] = RowWrite(state: .failed(McpText.failure(error)))
+        }
+    }
+
+    func dismissRow(agent: String, key: String) {
+        let id = Self.rowID(agent, key)
+        if rowWrites[id]?.state != .saving { rowWrites[id] = nil }
+    }
+
+    static func rowFailure(_ result: McpApplyResult) -> String {
+        switch result.outcome {
+        case "changed_elsewhere":
+            return String(localized: "Not saved: the file changed after it was read. It is shown as it is now; switch again if you still want this.")
+        case "busy":
+            return String(localized: "Not saved: another save was in progress.")
+        default:
+            let reason = result.agents.lazy.flatMap(\.issues).first.map { McpText.issue($0, .op) }
+            return reason.map { String(localized: "Not saved: \($0)") } ?? String(localized: "Not saved.")
+        }
+    }
+
+    // MARK: Dialogs
+
+    /// Show what a dialog would write: a preflight, built against the
+    /// inventory on show. If a file changed since it was read, read them
+    /// again and ask once more, saying why — unless the definition being
+    /// edited is itself what changed (`drifted`): then back to editing.
+    func review(_ flow: McpFlow, notice: McpFlow.Notice? = nil, retry: Bool = true,
+                build: (McpModel) -> [McpOp]?, drifted: ((McpModel) -> Bool)? = nil) async {
+        guard let backend else { return }
+        do { try ensureWritable(flow.ticket) } catch {
+            flow.failure = error.localizedDescription
+            return
+        }
+        guard let model, let ops = build(model), !ops.isEmpty else { return }
+        let plan = McpPlan(ops: ops, inventory: model.inventory)
+        flow.request += 1
+        let request = flow.request
+        flow.step = .review
+        flow.plan = plan
+        flow.preflight = nil
+        flow.result = nil
+        flow.failure = nil
+        flow.notice = notice
+        do {
+            let preflight = try await backend.mcpApply(McpApplyBody(basis: plan.basis, ops: plan.ops, preflight: true))
+            guard flow.request == request, isCurrent(flow.ticket) else { return }
+            if preflight.outcome == "changed_elsewhere", retry {
+                await load()
+                guard flow.request == request else { return }
+                if let drifted, let now = self.model, drifted(now) {
+                    flow.step = .input
+                    flow.notice = .drifted
+                    return
+                }
+                await review(flow, notice: .changedElsewhere, retry: false, build: build, drifted: drifted)
+                return
+            }
+            flow.preflight = preflight
+        } catch {
+            guard flow.request == request else { return }
+            capabilities?.markUnsupported(route: "mcp_apply", after: error, sentUnder: flow.ticket.snapshot)
+            flow.failure = McpText.failure(error)
+        }
+    }
+
+    /// Save what the review showed, with the basis the preflight found. A
+    /// file changed in between is not written: read again and review again.
+    func commit(_ flow: McpFlow, build: @escaping (McpModel) -> [McpOp]?, drifted: ((McpModel) -> Bool)? = nil) async {
+        guard let backend, flow.canCommit, let plan = flow.plan else { return }
+        do { try ensureWritable(flow.ticket) } catch {
+            flow.failure = error.localizedDescription
+            return
+        }
+        var basis = plan.basis
+        if let preflight = flow.preflight {
+            basis.merge(McpOps.basis(from: preflight)) { _, found in found }
+        }
+        flow.request += 1
+        let request = flow.request
+        flow.step = .saving
+        flow.failure = nil
+        var outcome: Result<McpApplyResult, Error>
+        do { outcome = .success(try await backend.mcpApply(McpApplyBody(basis: basis, ops: plan.ops, preflight: false))) }
+        catch { outcome = .failure(error) }
+        await load()
+        guard flow.request == request else { return }
+        switch outcome {
+        case .success(let result) where result.outcome == "changed_elsewhere":
+            if let drifted, let now = model, drifted(now) {
+                flow.step = .input
+                flow.notice = .drifted
+                return
+            }
+            await review(flow, notice: .changedElsewhere, build: build, drifted: drifted)
+        case .success(let result):
+            flow.step = .result
+            flow.result = result
+        case .failure(let error):
+            capabilities?.markUnsupported(route: "mcp_apply", after: error, sentUnder: flow.ticket.snapshot)
+            flow.step = .result
+            flow.failure = McpText.failure(error)
+        }
+    }
+
+    /// What pasted text (or the editor's JSON) names. Writes nothing.
+    func parseSnippet(_ text: String, ticket: ServerCapabilities.ReadingTicket) async throws -> McpSnippet {
+        guard let backend else { throw APIError.transport("No server selected.") }
+        guard isCurrent(ticket) else { throw CapabilityGateError.identityChanged }
+        do {
+            let snippet = try await backend.mcpParseSnippet(text)
+            guard isCurrent(ticket) else { throw CapabilityGateError.identityChanged }
+            return snippet
+        } catch let error as APIError {
+            capabilities?.markUnsupported(route: "mcp_parse_snippet", after: error, sentUnder: ticket.snapshot)
+            throw error
         }
     }
 }

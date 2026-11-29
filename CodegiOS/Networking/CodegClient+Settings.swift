@@ -109,21 +109,6 @@ extension CodegClient {
         try await postJSON("experts_read_content", ExpertIdBody(expertId: expertId))
     }
 
-    // MARK: - MCP
-
-    func mcpScanLocal() async throws -> LocalMcpScan {
-        try await postJSON("mcp_scan_local", EmptyBody())
-    }
-
-    @discardableResult
-    func mcpUpsertLocalServer(serverId: String, spec: JSONValue, apps: [McpAppType]) async throws -> LocalMcpServer {
-        try await postJSON("mcp_upsert_local_server", McpUpsertBody(serverId: serverId, spec: spec, apps: apps))
-    }
-
-    func mcpRemoveServer(serverId: String, apps: [McpAppType]? = nil) async throws {
-        _ = try await send("mcp_remove_server", body: McpRemoveBody(serverId: serverId, apps: apps))
-    }
-
     // MARK: - MCP (the engine, codeg ≥ 0.46)
 
     /// Every agent's MCP servers, one row per agent, never merged.

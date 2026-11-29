@@ -190,18 +190,7 @@ struct ExpertApplyLinksBody: Encodable, Sendable {
     let ops: [ExpertLinkOp]
 }
 
-// MARK: - MCP
-
-struct McpUpsertBody: Encodable, Sendable {
-    let serverId: String
-    let spec: JSONValue
-    let apps: [McpAppType]
-}
-
-struct McpRemoveBody: Encodable, Sendable {
-    let serverId: String
-    var apps: [McpAppType]?
-}
+// MCP engine bodies live with their models (`McpEngineModels.swift`).
 
 // MARK: - General (feedback / ask-question)
 
