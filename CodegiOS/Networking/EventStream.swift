@@ -263,7 +263,10 @@ final class EventStream: @unchecked Sendable {
             .appendingPathComponent("ws")
             .appendingPathComponent("events")
         var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
-        components?.scheme = (baseURL.scheme == "https") ? "wss" : "ws"
+        // Schemes are case-insensitive and `ServerProfile.baseURL` keeps the
+        // typed case, so a pasted "HTTPS://…" must still upgrade to TLS rather
+        // than send the bearer token over plaintext ws://.
+        components?.scheme = (baseURL.scheme?.lowercased() == "https") ? "wss" : "ws"
         components?.query = nil
         return components?.url ?? endpointURL
     }
