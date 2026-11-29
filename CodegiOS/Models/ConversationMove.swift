@@ -111,7 +111,7 @@ enum ConversationMove {
     /// the server skips each one already there). Worktrees are ordinary
     /// destinations, as on the web.
     static func targets(open: [FolderDetail], currentFolderID: Int?) -> [FolderDetail] {
-        open.filter { $0.kind != .chat && $0.id != currentFolderID }
+        open.filter { $0.kind.isUserFolder && $0.id != currentFolderID }
     }
 
     /// The one folder every conversation is in, or nil when they differ (web

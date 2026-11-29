@@ -83,14 +83,17 @@ struct CodegClient: Sendable {
         try await postJSON("list_open_folder_details", EmptyBody(), session: Self.readSession)
     }
 
-    /// Conversations, optionally filtered by folder / status / search text.
+    /// Conversations, optionally filtered by folder / status / search text —
+    /// without the personal assistant's dispatched work (`isAssistantWork`).
+    /// This is the one entry point every list reads (Chats, Activity, project
+    /// counts and detail, search), so it is filtered here, once.
     func listConversations(
         folderIds: [Int]? = nil,
         status: String? = nil,
         search: String? = nil,
         sortBy: String? = nil
     ) async throws -> [ConversationSummary] {
-        try await postJSON("list_all_conversations", ListConversationsBody(
+        let data = try await send("list_all_conversations", body: ListConversationsBody(
             folderIds: folderIds,
             agentType: nil,
             search: search,
@@ -98,6 +101,16 @@ struct CodegClient: Sendable {
             status: status,
             includeChildren: nil
         ), session: Self.readSession)
+        return try Self.listedConversations(from: data)
+    }
+
+    /// `list_all_conversations`' answer as the lists show it: every row but
+    /// the personal assistant's work.
+    static func listedConversations(from data: Data) throws -> [ConversationSummary] {
+        let all: [ConversationSummary]
+        do { all = try CodegJSON.decoder.decode([ConversationSummary].self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
+        return all.filter { !$0.isAssistantWork }
     }
 
     /// Session detail incl. message history.

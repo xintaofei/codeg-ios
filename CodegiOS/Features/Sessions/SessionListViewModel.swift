@@ -93,7 +93,12 @@ final class SessionListViewModel {
     /// The folder set the groups derive from: the open set normally, the FULL set
     /// as a fallback when only the open-folders endpoint failed — so groups degrade
     /// to showing everything rather than dumping every chat into "Other".
-    private var displaySource: [FolderDetail] { openFoldersLoaded ? openFolders : folders }
+    /// The fallback leaves out the folders the open set never has (chat
+    /// scratch folders, the personal assistant's), so they can't flash in as
+    /// groups — empty ones, once the assistant's work is filtered out.
+    private var displaySource: [FolderDetail] {
+        openFoldersLoaded ? openFolders : folders.filter { $0.kind.isUserFolder }
+    }
 
     /// Worktree-child folder id → root id over `displaySource`. Computed so it
     /// always tracks the rendered set (never stale vs `conversations`).

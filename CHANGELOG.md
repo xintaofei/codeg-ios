@@ -53,6 +53,11 @@ the text as the git tag message and the GitHub Release notes.
   a skills folder, an expert whose name one of your own skills holds, and
   a change that would reach agents sharing a folder each say why instead of
   failing.
+- **No personal-assistant sessions in the lists** — conversations the
+  desktop's personal assistant dispatches (codeg 0.49+) no longer show up
+  in Chats, Activity, project counts or search, and its working folder
+  never appears as an empty group, as on the desktop. A link to one still
+  opens it.
 
 ## [1.1.0] - 2026-11-15
 

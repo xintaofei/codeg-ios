@@ -65,12 +65,17 @@ struct FolderDetail: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// Folder classification (Rust `FolderKind`). `chat` folders back chat-mode
-/// scratch dirs and are hidden from folder lists; `regular` is a user folder.
-/// `.other` is the escape hatch for an unknown wire value.
+/// scratch dirs and are hidden from folder lists; `personal` is the personal
+/// assistant's working folder (codeg ≥ 0.49), hidden too; `regular` is a user
+/// folder. `.other` is the escape hatch for an unknown wire value.
 enum FolderKind: String, Codable, Hashable, Sendable {
     case regular
     case chat
+    case personal
     case other = ""
+
+    /// A folder of the user's own, shown in folder lists and pickers.
+    var isUserFolder: Bool { self != .chat && self != .personal }
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -86,6 +91,9 @@ enum ConversationKind: String, Codable, Hashable, Sendable {
     case chat
     case loop
     case delegate
+    case ask
+    case check
+    case personal
     case other = ""
 
     init(from decoder: Decoder) throws {
@@ -191,13 +199,17 @@ struct ConversationSummary: Codable, Identifiable, Hashable, Sendable {
     /// The delegating conversation, on a delegation child (a sub-session);
     /// absent on a root row.
     var parentId: Int? = nil
+    /// Who started it (`source`): `personal_agent` for work the personal
+    /// assistant dispatched (codeg ≥ 0.49), `cli` for codeg-cli; absent for
+    /// an ordinary conversation.
+    var source: String? = nil
     /// `tag_ids` as it arrived: the server leaves the key out when there are
     /// none, so it decodes optional and ``tagIds`` reads it as an array.
     private var wireTagIds: [Int]? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, folderId, title, agentType, status, model, gitBranch, externalId
-        case messageCount, createdAt, updatedAt, pinnedAt, kind, parentId
+        case messageCount, createdAt, updatedAt, pinnedAt, kind, parentId, source
         // `.convertFromSnakeCase` has already turned `tag_ids` into this.
         case wireTagIds = "tagIds"
     }
@@ -222,6 +234,13 @@ struct ConversationSummary: Codable, Identifiable, Hashable, Sendable {
         default: return false
         }
     }
+
+    /// Work the personal assistant dispatched. The app has no assistant, so
+    /// these stay out of every list (the desktop hides them by default too);
+    /// a link to one still opens it.
+    var isAssistantWork: Bool { source == Self.personalAgentSource }
+
+    static let personalAgentSource = "personal_agent"
 
     /// Whether it carries tags of its own: root rows only. A sub-session is a
     /// sub-agent's run, not a conversation the user files away (web

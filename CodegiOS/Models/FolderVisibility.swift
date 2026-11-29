@@ -31,7 +31,7 @@ enum FolderVisibility {
     /// Input order is preserved — callers re-sort for display.
     static func visibleFolders(_ open: [FolderDetail]) -> [FolderDetail] {
         let hidden = childToParent(open)
-        return open.filter { hidden[$0.id] == nil && $0.kind != .chat }
+        return open.filter { hidden[$0.id] == nil && $0.kind.isUserFolder }
     }
 
     /// The folder id a conversation should be grouped under: its worktree's root
