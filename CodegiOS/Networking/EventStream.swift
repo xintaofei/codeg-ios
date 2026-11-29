@@ -267,7 +267,9 @@ final class EventStream: @unchecked Sendable {
         // typed case, so a pasted "HTTPS://…" must still upgrade to TLS rather
         // than send the bearer token over plaintext ws://.
         components?.scheme = (baseURL.scheme?.lowercased() == "https") ? "wss" : "ws"
+        // The endpoint takes no query, and RFC 6455 §3 forbids fragments in ws URIs.
         components?.query = nil
+        components?.fragment = nil
         return components?.url ?? endpointURL
     }
 }

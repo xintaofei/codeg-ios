@@ -22,8 +22,9 @@ struct EventStreamURLTests {
         #expect(ws("http://10.0.0.2:8080/a/b") == "ws://10.0.0.2:8080/a/b/ws/events")
     }
 
-    @Test func queryIsDropped() {
+    @Test func queryAndFragmentAreDropped() {
         #expect(ws("https://example.com/codeg?x=1") == "wss://example.com/codeg/ws/events")
+        #expect(ws("https://example.com/codeg#frag") == "wss://example.com/codeg/ws/events")
     }
 
     @Test func upperCaseHTTPSStillUpgradesToTLS() {
