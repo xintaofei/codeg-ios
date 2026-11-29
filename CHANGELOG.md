@@ -23,6 +23,10 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Changed
 
+- **Needs codeg 0.46 or later** — this release fixes compatibility with
+  codeg 0.46 and later, including 0.50.1. On a server older than 0.46 the
+  app shows a standing notice to upgrade it, and the features that depend
+  on a newer server stay off.
 - **Runs on iOS 18 and later** — the minimum system drops from iOS 26 to
   iOS 18. iOS 26 keeps Liquid Glass; earlier systems draw flat surfaces and
   the standard bordered buttons in its place.
