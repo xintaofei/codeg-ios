@@ -35,7 +35,7 @@ struct QuickMessage: Decodable, Hashable, Sendable, Identifiable {
 
 // MARK: - Expert Skills
 
-/// One expert/skill linked to an agent (`experts_list_for_agent` →
+/// One built-in expert/skill (`experts_list` →
 /// Rust `ExpertListItem`). We only need its metadata to render + insert.
 struct ExpertListItem: Decodable, Hashable, Sendable, Identifiable {
     let metadata: ExpertMetadata

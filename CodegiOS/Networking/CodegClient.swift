@@ -405,8 +405,23 @@ struct CodegClient: Sendable {
     }
 
     /// Experts/skills linked to an agent, for the "+" menu's Expert Skills list.
+    ///
+    /// codeg no longer has a "list for one agent" endpoint: `experts_list_for_agent`
+    /// was removed server-side when the web folded expert skills into its slash
+    /// menus, so posting to it fails (501 in web/server mode). Its result is
+    /// rebuilt from two calls that remain: the global catalog plus the bulk
+    /// per-(expert, agent) link-status snapshot, keeping only the entries
+    /// `linked_to_codeg` for THIS agent — the same check the removed command
+    /// made, and the web's own fallback in `use-enabled-skill-ids.ts`.
     func experts(agentType: AgentType) async throws -> [ExpertListItem] {
-        try await postJSON("experts_list_for_agent", AgentTypeBody(agentType: agentType))
+        async let catalog = builtInExperts()
+        async let statuses = expertsAllInstallStatuses()
+        let linkedIDs = Set(
+            try await statuses
+                .filter { $0.agentType == agentType && $0.state == .linkedToCodeg }
+                .map(\.expertId)
+        )
+        return try await catalog.filter { linkedIDs.contains($0.id) }
     }
 
     /// The global built-in expert catalog (`experts_list`). Agent-linked experts
@@ -414,6 +429,14 @@ struct CodegClient: Sendable {
     /// deciding whether to replace an existing expert mention in the draft.
     func builtInExperts() async throws -> [ExpertListItem] {
         try await postJSON("experts_list", EmptyBody())
+    }
+
+    /// Bulk (expert, agent) link-status snapshot for the built-in experts. The
+    /// web merges this with the office-tools/science snapshots (when the newer
+    /// `skills_inventory` is unavailable); this app only lists built-in experts,
+    /// so no merge is needed here.
+    func expertsAllInstallStatuses() async throws -> [ExpertInstallStatus] {
+        try await postJSON("experts_list_all_install_statuses", EmptyBody())
     }
 
     // MARK: - Core request plumbing
