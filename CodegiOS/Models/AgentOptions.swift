@@ -321,8 +321,20 @@ struct SessionConfigSelectOption: Hashable, Sendable, Decodable, Identifiable {
     let value: String
     let name: String
     let description: String?
+    /// On an entry of the model option: that model's reasoning-effort levels,
+    /// when the agent names them (`reasoning_efforts`, codeg ≥ 0.48 with
+    /// claude-agent-acp 0.110 / codex-acp 2.10). Absent otherwise.
+    var reasoningEfforts: ModelReasoningEfforts? = nil
 
     var id: String { value }
+}
+
+/// One model's reasoning efforts (Rust `ModelReasoningEffortsInfo`): its
+/// effort ids in the effort option's order (never empty), and the one the
+/// agent recommends, if any.
+struct ModelReasoningEfforts: Hashable, Sendable, Decodable {
+    let values: [String]
+    var recommended: String? = nil
 }
 
 /// A named grouping of select options (Rust `SessionConfigSelectGroupInfo`).

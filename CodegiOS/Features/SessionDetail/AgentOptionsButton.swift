@@ -702,6 +702,7 @@ private struct SettingValueRow: View {
             title: value.name,
             subtitle: value.description,
             isRecommended: value.value == choice.recommendedValue,
+            effortRange: choice.effortRanges?[value.value],
             isSelected: isSelected,
             isApplying: applying && isSelected,
             disabled: isBusy || applying,
@@ -813,6 +814,8 @@ private struct OptionRow: View {
     let title: String
     let subtitle: String?
     var isRecommended = false
+    /// The model's reasoning-effort range ("Low–Max"), on the model list.
+    var effortRange: String? = nil
     let isSelected: Bool
     let isApplying: Bool
     let disabled: Bool
@@ -844,6 +847,12 @@ private struct OptionRow: View {
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let effortRange {
+                        Text("Reasoning effort: \(effortRange)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)

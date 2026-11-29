@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Reasoning effort: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推理级别：%@"
+          }
+        }
+      }
+    },
     "Uses this conversation’s last settings. The actual values show once it’s connected." : {
       "extractionState" : "manual",
       "localizations" : {

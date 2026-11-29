@@ -82,7 +82,8 @@ enum ModelOptionGroups {
                 SessionConfigSelectOption(
                     value: $0.value,
                     name: splitNamePrefix($0.name)?.tail ?? $0.name,
-                    description: $0.description
+                    description: $0.description,
+                    reasoningEfforts: $0.reasoningEfforts
                 )
             }
         )
@@ -212,6 +213,10 @@ struct SessionChoice: Hashable, Sendable {
     let recommendedValue: String?
     /// A list past ``SessionSettings/searchThreshold`` values gets a search box.
     let searchable: Bool
+    /// The model picker only: each model's reasoning-effort range by value
+    /// ("Low–Max"), nil when there is nothing to tell the models apart by
+    /// (``ModelEffortRanges``).
+    var effortRanges: [String: String]? = nil
 
     var allOptions: [SessionConfigSelectOption] { groups.flatMap(\.options) }
 }
@@ -263,7 +268,7 @@ enum SessionSettings {
         return 3
     }
 
-    private static func setting(for option: SessionConfigOption) -> SessionSetting? {
+    private static func setting(for option: SessionConfigOption, effortOption: SessionConfigOption?) -> SessionSetting? {
         let key = "config:\(option.id)"
         let target = AgentOptionsModel.Selector.config(id: option.id)
         switch option.kind {
@@ -295,7 +300,9 @@ enum SessionSettings {
                 currentDescription: current?.description,
                 groups: groups,
                 recommendedValue: option.recommendedValue,
-                searchable: isList && options.count > searchThreshold
+                searchable: isList && options.count > searchThreshold,
+                effortRanges: ModelOptionGroups.isModelOption(option)
+                    ? ModelEffortRanges.ranges(model: option, effort: effortOption) : nil
             )
             let shows = ModelOptionGroups.isModelOption(option) || !isDefaultValue(currentValue)
             return SessionSetting(
@@ -339,8 +346,10 @@ enum SessionSettings {
         modeTitle: String
     ) -> [SessionSetting] {
         var ranked: [(setting: SessionSetting, rank: Int, index: Int)] = []
+        // Names the levels in the model list's effort ranges.
+        let effortOption = configOptions.first { $0.category == "thought_level" }
         for option in configOptions {
-            if let setting = setting(for: option) {
+            if let setting = setting(for: option, effortOption: effortOption) {
                 ranked.append((setting, rank(setting, option), ranked.count))
             }
         }
@@ -426,5 +435,48 @@ extension SessionConfigOption {
             id: id, name: name, description: description, category: category,
             kind: kind, recommendedValue: recommendedValue
         )
+    }
+}
+
+
+// MARK: - Model effort ranges
+
+/// Each model's reasoning-effort range for the model list (plan §D8, the
+/// desktop's `modelEffortRanges`): "Low–Ultra", by the model's value.
+///
+/// The effort option lists only the CURRENT model's levels; an agent that
+/// names every model's levels on its entry of the model option
+/// (`reasoning_efforts`) lets the list say what picking another model does to
+/// them. Nil — nothing to show — when no entry names its efforts, or when
+/// every entry would show the same range (then it tells the models apart no
+/// better than their names do). A model whose entry names nothing gets none.
+///
+/// A level is named as the effort option names it when that option lists it,
+/// else by its id with the first letter raised (`xhigh` → "Xhigh").
+enum ModelEffortRanges {
+    static func ranges(model: SessionConfigOption, effort: SessionConfigOption?) -> [String: String]? {
+        guard case .select(_, let options, let groups) = model.kind else { return nil }
+        var levelNames: [String: String] = [:]
+        if let effort, case .select(_, let levels, let levelGroups) = effort.kind {
+            for level in levels + levelGroups.flatMap(\.options) where levelNames[level.value] == nil {
+                levelNames[level.value] = level.name
+            }
+        }
+        func name(_ level: String) -> String {
+            levelNames[level] ?? (level.prefix(1).uppercased() + level.dropFirst())
+        }
+        var ranges: [String: String] = [:]
+        var unnamed = 0
+        var seen = Set<String>()
+        for entry in options + groups.flatMap(\.options) where seen.insert(entry.value).inserted {
+            guard let values = entry.reasoningEfforts?.values, let first = values.first, let last = values.last else {
+                unnamed += 1
+                continue
+            }
+            ranges[entry.value] = values.count == 1 ? name(first) : "\(name(first))–\(name(last))"
+        }
+        if ranges.isEmpty { return nil }
+        if unnamed == 0 && Set(ranges.values).count == 1 { return nil }
+        return ranges
     }
 }
