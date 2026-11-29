@@ -5,6 +5,9 @@ import Testing
 /// An empty codeg ≤ 0.50.0 (V1) server, behind capabilities that still say
 /// 0.50.1: it refuses any V2 body with axum's 422 (`missing field `name``).
 private actor EmptyV1Server: ModelProvidersBackend {
+    let serverEndpoint: ServerEndpoint?
+    init(at endpoint: ServerEndpoint? = nil) { serverEndpoint = endpoint }
+
     private(set) var accepted: [String] = []
     private(set) var refused = 0
 
@@ -92,6 +95,9 @@ private actor EmptyV1Server: ModelProvidersBackend {
 
 /// A provider list answered on demand.
 private actor HeldProviders: ModelProvidersBackend {
+    let serverEndpoint: ServerEndpoint?
+    init(at endpoint: ServerEndpoint? = nil) { serverEndpoint = endpoint }
+
     private var waiting: [CheckedContinuation<[ModelProviderInfo], Never>] = []
 
     func listModelProviders() async throws -> [ModelProviderInfo] {
@@ -166,6 +172,109 @@ private actor HeldProviders: ModelProvidersBackend {
         await caps.fetchTask?.value
         #expect(caps.version == SemVer(0, 50, 1))
         #expect(model.writeSchema(caps) == .v2)
+    }
+}
+
+/// A V1 server whose list answers at once and whose create waits for the
+/// test.
+private actor HeldWriteV1Server: ModelProvidersBackend {
+    let serverEndpoint: ServerEndpoint?
+    init(at endpoint: ServerEndpoint) { serverEndpoint = endpoint }
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var lists = 0
+
+    static let provider = ModelProviderInfo(
+        id: 1, name: "Old", schema: .v1,
+        endpoints: ModelProviderInfo.legacyEndpoints(agent: .claudeCode, apiUrl: "https://a"), legacyAgentType: .claudeCode)
+
+    func listModelProviders() async throws -> [ModelProviderInfo] {
+        lists += 1
+        return [Self.provider]
+    }
+    func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema {
+        await withCheckedContinuation { waiting.append($0) }
+        return .v1
+    }
+    func waitForWrite() async { while waiting.isEmpty { await Task.yield() } }
+    func release() { waiting.removeFirst().resume() }
+    func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema) {
+        (0, schema)
+    }
+    func deleteModelProvider(id: Int) async throws {}
+}
+
+/// An empty V2 server.
+private actor EmptyV2Server: ModelProvidersBackend {
+    let serverEndpoint: ServerEndpoint?
+    init(at endpoint: ServerEndpoint) { serverEndpoint = endpoint }
+    func listModelProviders() async throws -> [ModelProviderInfo] { [] }
+    func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema { schema }
+    func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema) {
+        (0, schema)
+    }
+    func deleteModelProvider(id: Int) async throws {}
+}
+
+/// A page's answers belong to the server its client talks to, and to the
+/// reading they were read under.
+@MainActor
+@Suite struct ProviderSchemaBackendScopeTests {
+    private static let a = ServerIdentity(profileID: UUID(), baseURL: URL(string: "http://10.0.0.2:3080")!, token: "ta")
+    private static let b = ServerIdentity(profileID: UUID(), baseURL: URL(string: "http://10.0.0.3:3080")!, token: "tb")
+
+    /// A save to V1 server A finishes after the app switched to empty V2
+    /// server B. Neither the save nor the old page's follow-up read (which
+    /// would go to A) teaches B anything: B's Add stays V2.
+    @Test func aSaveToTheOldServerFinishingAfterASwitchTeachesTheNewOneNothing() async throws {
+        let caps = ServerCapabilities(fetcher: { identity in identity.token == "ta" ? "0.50.0" : "0.50.1" })
+        caps.setIdentity(Self.a)
+        await caps.fetchTask?.value
+        let serverA = HeldWriteV1Server(at: ServerEndpoint(Self.a))
+        let pageA = ModelProvidersSettingsModel(backend: serverA, capabilities: caps)
+        await pageA.load()
+        let draft = ModelProviderDraft(
+            name: "GW", apiKey: "k", endpoints: ModelProviderInfo.legacyEndpoints(agent: .claudeCode, apiUrl: "https://gw"),
+            agentType: .claudeCode)
+        let save = Task { try await pageA.create(draft, schema: .v1, capabilities: caps) }
+        await serverA.waitForWrite()
+
+        caps.setIdentity(Self.b)
+        await caps.fetchTask?.value
+        #expect(caps.version == SemVer(0, 50, 1))
+        await serverA.release()
+        try await save.value
+        #expect(await serverA.lists == 1)          // no post-save re-read of A under B
+        #expect(caps.providerSchema == nil)
+
+        let pageB = ModelProvidersSettingsModel(backend: EmptyV2Server(at: ServerEndpoint(Self.b)), capabilities: caps)
+        await pageB.load()
+        #expect(pageB.writeSchema(caps) == .v2)
+        // The old page, still pointed at A, doesn't read for B either.
+        await pageA.load()
+        #expect(await serverA.lists == 1)
+    }
+
+    /// A V1 list read before a same-address upgrade answers after /health
+    /// confirmed 0.50.1: it isn't this server's list now, so it neither fills
+    /// the page nor decides the next Add.
+    @Test func aListReadBeforeAnUpgradeDoesNotDecideTheNextAdd() async throws {
+        let reported = ReportedVersion("0.50.0")
+        let caps = ServerCapabilities(fetcher: { _ in await reported.value })
+        caps.setIdentity(Self.a)
+        await caps.fetchTask?.value
+        let backend = HeldProviders(at: ServerEndpoint(Self.a))
+        let page = ModelProvidersSettingsModel(backend: backend, capabilities: caps)
+        let load = Task { await page.load() }
+        await backend.waitForRequest()
+
+        await reported.set("0.50.1")
+        caps.refresh()
+        await caps.fetchTask?.value
+        await backend.release([HeldWriteV1Server.provider])
+        await load.value
+        #expect(page.items.isEmpty)
+        #expect(caps.providerSchema == nil)
+        #expect(page.writeSchema(caps) == .v2)
     }
 }
 

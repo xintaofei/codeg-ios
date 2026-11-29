@@ -4,13 +4,31 @@ import Observation
 /// The provider calls the Model Providers page makes. `CodegClient` in the
 /// app; a stand-in server in tests.
 protocol ModelProvidersBackend: Sendable {
+    /// The server every request goes to (nil: a stand-in that isn't tied to
+    /// one).
+    var serverEndpoint: ServerEndpoint? { get }
     func listModelProviders() async throws -> [ModelProviderInfo]
     func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema
     func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema)
     func deleteModelProvider(id: Int) async throws
 }
 
-extension CodegClient: ModelProvidersBackend {}
+/// Where a client's requests go: address and token.
+struct ServerEndpoint: Equatable, Sendable {
+    let baseURL: URL
+    let token: String
+
+    init(baseURL: URL, token: String) {
+        self.baseURL = baseURL
+        self.token = token
+    }
+
+    init(_ identity: ServerIdentity) { self.init(baseURL: identity.baseURL, token: identity.token) }
+}
+
+extension CodegClient: ModelProvidersBackend {
+    var serverEndpoint: ServerEndpoint? { ServerEndpoint(baseURL: baseURL, token: token) }
+}
 
 /// Loads and mutates model providers in whichever shape the server speaks
 /// (`ProviderSchema`). Reads tell the shape per element; writes go out in the
@@ -29,6 +47,9 @@ final class ModelProvidersSettingsModel {
 
     private(set) var phase: Phase = .loading
     private(set) var items: [ModelProviderInfo] = []
+    /// The reading `items` was listed under. Its shape decides a write only
+    /// while that reading is still current.
+    private var itemsTicket: ServerCapabilities.ReadingTicket?
     var refreshError: String?
     /// Transient confirmation (e.g. affected-sessions notice), auto-dismissed.
     var toast: String?
@@ -53,11 +74,34 @@ final class ModelProvidersSettingsModel {
     /// last seen to speak, else what its version implies (V1 when it isn't
     /// known — a wrong guess costs one rejected request, never a write).
     func writeSchema(_ capabilities: ServerCapabilities?) -> ProviderSchema {
-        if let listed = items.first?.schema { return listed }
-        guard let caps = capabilities ?? self.capabilities else { return learnedSchema ?? .v1 }
+        guard let caps = capabilities ?? self.capabilities else { return items.first?.schema ?? learnedSchema ?? .v1 }
+        if let listed = items.first?.schema, let itemsTicket, isCurrent(itemsTicket, caps) { return listed }
         if let learned = caps.providerSchema { return learned }
         return caps.state(.modelProvidersV2) == .supported ? .v2 : .v1
     }
+
+    /// The reading a request goes out under — nil when this page's client
+    /// isn't the selected server's (the app moved on): such a page neither
+    /// reads nor teaches anything for the current server.
+    private func currentTicket() -> ServerCapabilities.ReadingTicket? {
+        guard let caps = capabilities, let ticket = caps.ticket(), serves(ticket) else { return nil }
+        return ticket
+    }
+
+    private func serves(_ ticket: ServerCapabilities.ReadingTicket) -> Bool {
+        guard let endpoint = backend?.serverEndpoint else { return true }
+        return endpoint == ServerEndpoint(ticket.snapshot.identity)
+    }
+
+    /// `ticket` is still the selected server, at the same version, and this
+    /// page's client talks to it.
+    private func isCurrent(_ ticket: ServerCapabilities.ReadingTicket, _ caps: ServerCapabilities) -> Bool {
+        caps.isCurrent(ticket.snapshot) && caps.version == ticket.version && serves(ticket)
+    }
+
+    /// Whether this page's answers can be scoped at all (a capability reading
+    /// with a server selected).
+    private var isScoped: Bool { capabilities?.identity != nil }
 
     /// The server showed it speaks `schema`, in answer to a request sent
     /// under `ticket`. An empty list shows nothing and isn't recorded.
@@ -98,11 +142,20 @@ final class ModelProvidersSettingsModel {
 
     func load() async {
         guard let backend else { phase = .failed("No server selected."); return }
+        let ticket = currentTicket()
+        // This page's client is another server's than the one now selected:
+        // its list would describe that one.
+        if isScoped, ticket == nil { return }
         if items.isEmpty { phase = .loading }
-        let ticket = capabilities?.ticket()
         do {
-            items = try await backend.listModelProviders()
-            if let listed = items.first?.schema { learn(listed, under: ticket) }
+            let listed = try await backend.listModelProviders()
+            // A list read under a reading that has moved on since (another
+            // server, or this one at another version) is not this server's
+            // now; the re-read the change starts brings the current one.
+            if let ticket, let caps = capabilities, !isCurrent(ticket, caps) { return }
+            items = listed
+            itemsTicket = ticket
+            if let shape = listed.first?.schema { learn(shape, under: ticket) }
             phase = .loaded
             refreshError = nil
         } catch {
@@ -117,7 +170,7 @@ final class ModelProvidersSettingsModel {
     func create(_ draft: ModelProviderDraft, schema: ProviderSchema, capabilities: ServerCapabilities?) async throws {
         guard let backend else { return }
         if let capabilities { self.capabilities = capabilities }
-        let ticket = self.capabilities?.ticket()
+        let ticket = currentTicket()
         do {
             learn(try await backend.createModelProvider(draft, schema: schema), under: ticket)
         } catch let error as ProviderShapeChangedError {
@@ -125,15 +178,25 @@ final class ModelProvidersSettingsModel {
             // no lossless form in it: nothing was written. Keep that shape, so
             // the editor reopens in it — even over an empty list.
             learn(error.serverSchema, under: ticket)
-            await load()
+            await reloadIfStillCurrent(ticket)
             throw error
+        }
+        await reloadIfStillCurrent(ticket)
+    }
+
+    /// The re-read after a write — only while the server the write went to is
+    /// still the selected one; otherwise this page's list belongs to a server
+    /// the app has left.
+    private func reloadIfStillCurrent(_ ticket: ServerCapabilities.ReadingTicket?) async {
+        if isScoped {
+            guard let ticket, let caps = capabilities, caps.isCurrent(ticket.snapshot), serves(ticket) else { return }
         }
         await load()
     }
 
     func update(_ change: ModelProviderChange, schema: ProviderSchema) async throws {
         guard let backend else { return }
-        let ticket = capabilities?.ticket()
+        let ticket = currentTicket()
         let result: (affected: Int, schema: ProviderSchema)
         do {
             result = try await backend.updateModelProvider(change, schema: schema)
@@ -141,12 +204,12 @@ final class ModelProvidersSettingsModel {
             // Nothing was written; the list now shows the provider as the
             // server has it, for the user to reopen.
             learn(error.serverSchema, under: ticket)
-            await load()
+            await reloadIfStillCurrent(ticket)
             throw error
         }
         learn(result.schema, under: ticket)
         surfaceAffected(result.affected)
-        await load()
+        await reloadIfStillCurrent(ticket)
     }
 
     private func surfaceAffected(_ n: Int) {

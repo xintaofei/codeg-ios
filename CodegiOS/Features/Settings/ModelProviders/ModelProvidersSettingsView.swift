@@ -68,6 +68,11 @@ struct ModelProvidersSettingsView: View {
             model.capabilities = capabilities
             await model.load()
         }
+        // Another server, or this one at another version: the list read
+        // before belongs to what was there then — read it again.
+        .onChange(of: capabilities?.ticket()) { _, _ in
+            Task { await model.load() }
+        }
     }
 
     @ViewBuilder
