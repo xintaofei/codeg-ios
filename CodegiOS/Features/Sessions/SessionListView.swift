@@ -49,6 +49,7 @@ struct SessionListView: View {
     /// fullscreen's `.navigationTransition(.zoom)`.
     @Namespace private var cardNS
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
     /// The conversation whose tags are being edited, or whose move is open,
     /// from a row's menu.
     @State private var tagging: ConversationSummary?
@@ -396,6 +397,12 @@ struct SessionListView: View {
 
         return ScrollView {
             LazyVStack(spacing: 12) {
+                // A server older than the app supports: a standing upgrade notice.
+                if let capabilities {
+                    ServerVersionNotice(capabilities: capabilities)
+                        .padding(.horizontal, Theme.Layout.screenHMargin)
+                }
+
                 // A failed refresh over a list that still has rows: surface the
                 // error inline above the cards rather than swallowing it.
                 if let error = viewModel.error, !viewModel.conversations.isEmpty {

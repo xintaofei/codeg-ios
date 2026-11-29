@@ -21,6 +21,9 @@ struct RootView: View {
     @AppStorage(ChatHtmlPreference.key) private var chatHtmlRendering = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    /// Set on entering the background, so the return to the foreground (and
+    /// not every inactive → active flicker) re-reads the server version.
+    @State private var wasInBackground = false
 
     var body: some View {
         Group {
@@ -52,6 +55,8 @@ struct RootView: View {
         // Lets a screen open another conversation the same way every entry
         // point does (a fork's "open the original").
         .environment(\.openCodegConversation, OpenConversationAction { model.open(.conversation($0)) })
+        // The selected server's capabilities, for every screen and sheet.
+        .environment(model.capabilities)
         .preferredColorScheme(appearance.mode.colorScheme)
         .onOpenURL { model.handle(url: $0) }
         .onChange(of: horizontalSizeClass, initial: true) { _, size in
@@ -62,6 +67,23 @@ struct RootView: View {
         // (Switching servers is handled by AppModel.selectedServerID.didSet.)
         .onChange(of: model.selectedServer?.urlString) { _, _ in
             model.selectedServerEndpointChanged()
+        }
+        // Capabilities follow the selected server's identity (profile + URL +
+        // token): a change turns every answer "unknown" at once and re-reads
+        // `/health`. Coming back to the foreground re-reads it too.
+        .onChange(of: model.serverIdentity, initial: true) { _, identity in
+            model.capabilities.setIdentity(identity)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                wasInBackground = true
+            case .active where wasInBackground:
+                wasInBackground = false
+                model.capabilities.refresh()
+            default:
+                break
+            }
         }
         // App-wide activity pulse: feeds the Activity tab, its sidebar badge,
         // and the bottom running bar. Restarts when the scene activates or the

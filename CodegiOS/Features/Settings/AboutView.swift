@@ -1,12 +1,12 @@
 import SwiftUI
 import Observation
 
-/// Fetches the connected server's reported version via the `health` endpoint so
-/// Settings/About can show a live number rather than a hardcoded one. Mirrors
-/// `ServerStatusModel`'s probe style but for a single, on-demand lookup.
+/// The connected server's reported version, for Settings/About. A view of
+/// `ServerCapabilities`, which owns the `/health` reading for the selected
+/// server's identity (re-read on server change, socket reconnect and
+/// foreground), so this page and every version gate agree.
 @MainActor
-@Observable
-final class ServerVersionModel {
+struct ServerVersionModel {
     enum State: Equatable {
         case idle
         case loading
@@ -14,30 +14,14 @@ final class ServerVersionModel {
         case unavailable
     }
 
-    private(set) var state: State = .idle
-    /// The server the loaded version is from.
-    @ObservationIgnored private var loadedFrom: String?
+    let capabilities: ServerCapabilities?
 
-    /// Probe `health()` on the given client. A nil client (no server selected or
-    /// unresolved token) resolves straight to `.unavailable`. The version once
-    /// read stays: Settings asks again each time its tab comes back, and a
-    /// server's version doesn't change under a running app often enough to
-    /// redraw the page for it.
-    func load(_ client: CodegClient?) async {
-        guard let client else {
-            loadedFrom = nil
-            state = .unavailable
-            return
-        }
-        let source = "\(client.baseURL.absoluteString)|\(client.token)"
-        if case .loaded = state, loadedFrom == source { return }
-        state = .loading
-        do {
-            let health = try await client.health()
-            state = .loaded(health.version)
-            loadedFrom = source
-        } catch {
-            state = .unavailable
+    var state: State {
+        guard let capabilities else { return .unavailable }
+        switch capabilities.status {
+        case .noServer, .failed: return .unavailable
+        case .checking: return .loading
+        case .known(_, let reported): return .loaded(reported)
         }
     }
 }
@@ -64,6 +48,9 @@ struct AboutView: View {
                     headerCard
                     descriptionCard
                     versionCard
+                    if let capabilities = versionModel.capabilities {
+                        ServerVersionNotice(capabilities: capabilities, scope: .upgradeAndFailure)
+                    }
                 }
                 .padding(.horizontal, Theme.Layout.screenHMargin)
                 .padding(.top, 2)

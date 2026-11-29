@@ -1,6 +1,83 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This server runs version %@, below the minimum Codeg mobile requires (%@). Upgrade the server." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该服务器版本 %1$@ 低于 Codeg 移动端的最低要求 %2$@，请升级服务器。"
+          }
+        }
+      }
+    },
+    "Can't confirm the server version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认服务器版本"
+          }
+        }
+      }
+    },
+    "Features that depend on the server version stay off until /api/health answers. If the server is behind a reverse proxy, make sure it passes /api/health through." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 /api/health 恢复响应之前，依赖服务器版本的功能暂不可用。如果服务器在反向代理后面，请检查代理是否放行了 /api/health。"
+          }
+        }
+      }
+    },
+    "Checking the server version…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在确认服务器版本…"
+          }
+        }
+      }
+    },
+    "This needs a newer server. Upgrade the server to use it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要更新版本的服务器，请升级服务器后再使用。"
+          }
+        }
+      }
+    },
+    "The server connection changed. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器连接已变化，请重试。"
+          }
+        }
+      }
+    },
+    "The server reported a version Codeg can't read: “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器报告的版本号无法识别：“%@”。"
+          }
+        }
+      }
+    },
     "The server doesn't provide this endpoint. Upgrade the server to use it." : {
       "extractionState" : "manual",
       "localizations" : {

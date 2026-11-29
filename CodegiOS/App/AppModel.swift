@@ -14,6 +14,10 @@ final class AppModel {
     /// folders) — the poll-based stand-in for the future persistent event hub.
     let activity = ActivityModel()
 
+    /// What the selected server can do, by its reported version (plan §3.1).
+    /// Follows `serverIdentity` (RootView feeds it).
+    let capabilities = ServerCapabilities()
+
     // MARK: - Server selection
 
     private static let lastServerKey = "codeg.lastSelectedServerID"
@@ -78,6 +82,16 @@ final class AppModel {
     var selectedServer: ServerProfile? {
         guard let id = selectedServerID else { return nil }
         return serverStore.servers.first { $0.id == id }
+    }
+
+    /// The selected server as a capability reading is keyed: profile + URL +
+    /// token. Observes the token revision so a token-only edit is a change.
+    var serverIdentity: ServerIdentity? {
+        _ = serverStore.tokenRevision
+        guard let server = selectedServer,
+              let baseURL = server.baseURL,
+              let token = serverStore.token(for: server) else { return nil }
+        return ServerIdentity(profileID: server.id, baseURL: baseURL, token: token)
     }
 
     /// HTTP client for the selected server, if its token resolves.

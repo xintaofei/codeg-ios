@@ -67,6 +67,8 @@ struct SkillsSettingsView: View {
         } message: { pending in
             Text("Remove the skill file “\(pending.skill.id)”. This can't be undone.")
         }
+        // Decided against the server shown when it opened.
+        .closesOnServerIdentityChange($pendingDelete)
         .task { await model.load() }
     }
 

@@ -16,9 +16,8 @@ struct SettingsView: View {
     @Environment(AppearanceStore.self) private var appearance
     @Environment(LanguageStore.self) private var language
 
-    /// Live server version, fetched from `health`, pre-loaded here so the pushed
-    /// About screen has it ready.
-    @State private var versionModel = ServerVersionModel()
+    /// The selected server's version reading (absent only outside the app shell).
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     private var selectedServer: ServerProfile? {
         store.servers.first { $0.id == selectedServerID }
@@ -29,6 +28,9 @@ struct SettingsView: View {
             CodegBackground()
             ScrollView {
                 VStack(spacing: 22) {
+                    if let capabilities {
+                        ServerVersionNotice(capabilities: capabilities, scope: .upgradeAndFailure)
+                    }
                     personalizationSection
                     aiSection
                     integrationsSection
@@ -43,9 +45,6 @@ struct SettingsView: View {
         .screenTitle("Settings", compact: horizontalSizeClass == .compact)
         .navigationDestination(for: SettingsLeaf.self) { leaf in
             leaf.destination(store: store, selectedServerID: selectedServerID)
-        }
-        .task(id: selectedServerID) {
-            await versionModel.load(selectedServer.flatMap { store.client(for: $0) })
         }
     }
 
@@ -141,11 +140,11 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    /// About (last): pushes the detail screen carrying the app + server version.
-    /// `versionModel` is pre-loaded by the `.task` above so it's ready on arrival.
+    /// About (last): pushes the detail screen carrying the app + server version
+    /// (already read by `ServerCapabilities` when the server was selected).
     private var aboutRow: some View {
         NavigationLink {
-            AboutView(versionModel: versionModel, serverName: selectedServer?.name)
+            AboutView(versionModel: ServerVersionModel(capabilities: capabilities), serverName: selectedServer?.name)
         } label: {
             SettingsGroupedRowLabel(icon: "info.circle.fill", title: "About")
         }

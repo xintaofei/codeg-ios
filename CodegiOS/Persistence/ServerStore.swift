@@ -15,6 +15,10 @@ final class ServerStore {
     /// a client on every render, and a Keychain read each time (several per
     /// render) is main-thread IPC. Only this store writes the tokens.
     @ObservationIgnored private var tokenCache: [UUID: String] = [:]
+    /// Bumps whenever a token is written or removed. The tokens themselves stay
+    /// out of observation (Keychain-backed); this is what lets a token-only edit
+    /// of the selected server reach `AppModel.serverIdentity` observers.
+    private(set) var tokenRevision = 0
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -31,6 +35,7 @@ final class ServerStore {
         let profile = ServerProfile(name: name, urlString: urlString)
         guard Keychain.setToken(token, for: profile.id) else { return nil }
         tokenCache[profile.id] = token
+        tokenRevision += 1
         servers.append(profile)
         persist()
         return profile
@@ -50,6 +55,7 @@ final class ServerStore {
             // Store the new secret first; abort the whole update if it fails.
             guard Keychain.setToken(token, for: profile.id) else { return false }
             tokenCache[profile.id] = token
+            tokenRevision += 1
         }
         servers[index] = profile
         persist()
@@ -60,6 +66,7 @@ final class ServerStore {
         servers.removeAll { $0.id == profile.id }
         Keychain.deleteToken(for: profile.id)
         tokenCache[profile.id] = nil
+        tokenRevision += 1
         persist()
     }
 
@@ -68,6 +75,7 @@ final class ServerStore {
             Keychain.deleteToken(for: servers[index].id)
             tokenCache[servers[index].id] = nil
         }
+        tokenRevision += 1
         servers.remove(atOffsets: offsets)
         persist()
     }

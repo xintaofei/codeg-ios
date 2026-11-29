@@ -12,6 +12,12 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Added
 
+- **Server version check** — the app reads each server's version and, on a
+  server older than codeg 0.46, shows a standing notice to upgrade it;
+  features that depend on a newer server stay off until the version is
+  confirmed. Settings and About say when the version can't be read, with
+  the reason and a retry.
+
 ### Changed
 
 - **Runs on iOS 18 and later** — the minimum system drops from iOS 26 to

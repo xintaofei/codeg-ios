@@ -51,6 +51,8 @@ struct McpSettingsView: View {
         } message: { server in
             Text("Remove the MCP server “\(server.id)” from all apps it's assigned to.")
         }
+        // Decided against the server shown when it opened.
+        .closesOnServerIdentityChange($pendingDelete)
         .task { await model.load() }
     }
 
