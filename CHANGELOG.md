@@ -14,6 +14,10 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Changed
 
+- **Runs on iOS 18 and later** — the minimum system drops from iOS 26 to
+  iOS 18. iOS 26 keeps Liquid Glass; earlier systems draw flat surfaces and
+  the standard bordered buttons in its place.
+
 ### Fixed
 
 ## [1.1.0] - 2026-11-15
