@@ -63,6 +63,9 @@ the text as the git tag message and the GitHub Release notes.
   as reply text too, the live reply now shows it only as the failure line,
   keeping whatever else the reply said; reopening a session mid-failure
   shows the same line.
+- **A turn a Codex hook blocked shows as failed** — when a Codex hook blocks
+  or stops a turn (codeg 0.46+), the reply ends with a failure line giving
+  the hook's reason, instead of looking as if the agent said nothing.
 
 ## [1.1.0] - 2026-11-15
 

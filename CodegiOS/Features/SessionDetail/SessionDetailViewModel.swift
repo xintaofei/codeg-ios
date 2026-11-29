@@ -3222,14 +3222,14 @@ final class SessionDetailViewModel {
             // every one closed the stream on turns that were still running — a
             // dropped image or a failed compaction lost the rest of the reply.
             switch AcpErrorRoute.route(code: code, message: message) {
-            case .failsTurn(let text):
+            case .failsTurn(let text, let fromAgent):
                 // Recorded on the turn, NOT ended here — the web does the same.
                 // The backend always follows a turn verdict with
                 // `turn_complete` (or, if the agent died, `status_changed:
                 // error`), and letting that end the turn is what reconciles it
                 // against the transcript, whose `turn_error` line then takes
                 // over from this one.
-                markTurnFailed(live, message: text, details: details, fromAgent: code == nil)
+                markTurnFailed(live, message: text, details: details, fromAgent: fromAgent)
             case .notice(let text):
                 live.lastNonFatalError = (text, details)
                 notice = text
@@ -3654,8 +3654,8 @@ final class SessionDetailViewModel {
     /// the reconcile accept the transcript's own `turn_error` line.
     private func recordSnapshotFailure(_ snap: LiveSessionSnapshot, on live: LiveTurn) {
         guard let lastError = snap.lastError else { return }
-        if case .failsTurn(let text) = AcpErrorRoute.route(code: lastError.code, message: lastError.message) {
-            markTurnFailed(live, message: text, details: lastError.details, fromAgent: lastError.code == nil)
+        if case .failsTurn(let text, let fromAgent) = AcpErrorRoute.route(code: lastError.code, message: lastError.message) {
+            markTurnFailed(live, message: text, details: lastError.details, fromAgent: fromAgent)
         }
     }
 

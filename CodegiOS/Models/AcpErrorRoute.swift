@@ -12,8 +12,10 @@ import Foundation
 /// the rest of the reply never arrives until the session is reopened.
 enum AcpErrorRoute: Equatable {
     /// The turn failed: nothing came back, or the agent would not run it.
-    /// Closes the live turn with the failure line.
-    case failsTurn(message: String)
+    /// Closes the live turn with the failure line. `fromAgent`: the message is
+    /// the agent's own account (a rejected prompt, a hook's reason), which
+    /// wins over a later codeg verdict on the same turn.
+    case failsTurn(message: String, fromAgent: Bool = false)
     /// Worth telling the user, but the turn (and connection) go on. Shown as a
     /// transient notice; the turn still ends through `turn_complete`, or — if
     /// the agent really died — the `status_changed: error` the backend always
@@ -33,7 +35,14 @@ enum AcpErrorRoute: Equatable {
         "turn_failed_empty_protocol",
         "turn_failed_empty_metadata",
         "turn_failed_unknown",
+        "turn_failed_empty_hook",
     ]
+
+    /// Verdicts whose message is the agent's own words rather than codeg's:
+    /// a Codex hook that blocked or stopped the turn (codeg ≥ 0.46) — codex
+    /// warns, the turn ends empty, and the message carries the reason the
+    /// hook gave. Like the desktop, the failure line says it as the agent's.
+    static let agentWordsVerdicts: Set<String> = ["turn_failed_empty_hook"]
 
     /// Codes whose condition is already rendered in the transcript.
     static let transcriptCodes: Set<String> = ["compaction_failed"]
@@ -43,8 +52,9 @@ enum AcpErrorRoute: Equatable {
             // No code: a prompt the agent rejected, and the message is the
             // agent's own words — wrapped by the backend's `AcpError::protocol`
             // Display, whose prefix says nothing to the user.
-            return .failsTurn(message: rejectedPromptText(message))
+            return .failsTurn(message: rejectedPromptText(message), fromAgent: true)
         }
+        if agentWordsVerdicts.contains(code) { return .failsTurn(message: message, fromAgent: true) }
         if failedTurnVerdicts.contains(code) { return .failsTurn(message: message) }
         if transcriptCodes.contains(code) { return .silent }
         return .notice(message: message)
