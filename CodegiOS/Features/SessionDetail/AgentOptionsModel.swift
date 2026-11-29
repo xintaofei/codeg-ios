@@ -300,8 +300,38 @@ final class AgentOptionsModel {
                 selectedConfig[option.id] = current
             }
         }
+        // A mode switched through a mode option shows on the mode too (§B8).
+        if let followed = ModeOptionSync.modeFollowingOptions(effectiveOptions, modes: options.modes?.availableModes ?? []) {
+            selectedModeId = followed
+        }
         dropRejectedPreferences(in: snap.configOptions ?? [], modes: snap.modes)
         phase = options.isEmpty ? .empty : .loaded
+    }
+
+    /// The catalog's options with this client's selection laid over them.
+    private var effectiveOptions: [SessionConfigOption] {
+        (snapshot?.configOptions ?? []).map { option in
+            selectedConfig[option.id].map { option.overridingCurrentValue($0) } ?? option
+        }
+    }
+
+    /// Show a change to one mode selector on the other as well, on screen
+    /// only (plan §B8): a mode picked through `set_mode` points every mode
+    /// option that lists it at it; a mode option set to an available mode
+    /// moves the mode. The stored defaults are left to each selector's own
+    /// apply.
+    private func syncModeSelectors(after selector: Selector) {
+        guard let snapshot else { return }
+        switch selector {
+        case .mode:
+            guard let mode = selectedModeId else { return }
+            for id in ModeOptionSync.optionsListing(mode, in: effectiveOptions) { selectedConfig[id] = mode }
+        case .config(let id):
+            guard let option = effectiveOptions.first(where: { $0.id == id }),
+                  let mode = ModeOptionSync.modeFollowingOptions([option], modes: snapshot.modes?.availableModes ?? [])
+            else { return }
+            selectedModeId = mode
+        }
     }
 
     /// Adopt a probe catalog (no live session — drafts / fresh agents). Seed
@@ -419,6 +449,7 @@ final class AgentOptionsModel {
         guard modeId != selectedModeId, let agent = agentType, canApply(.mode, agent: agent) else { return }
         let previous = selectedModeId
         selectedModeId = modeId   // optimistic (only after the guards pass)
+        syncModeSelectors(after: .mode)
         // Remember the pick per agent so the next new session starts in this mode
         // (re-applied via acp_connect's preferredModeId). Mirrors the web client
         // — except in a conversation that keeps its own selection, whose pick is
@@ -436,6 +467,7 @@ final class AgentOptionsModel {
               canApply(selector, agent: agent) else { return }
         let previous = selectedConfig[optionId]
         selectedConfig[optionId] = valueId   // optimistic (only after the guards pass)
+        syncModeSelectors(after: selector)
         let remembers = !keepsOwnSelection
         if remembers { remember(selector, value: valueId, agent: agent) }
         run(selector: selector, desired: valueId, previous: previous, agent: agent, remembers: remembers) { client, conn in
@@ -544,9 +576,27 @@ final class AgentOptionsModel {
         // A pick that wasn't remembered left the store alone; nothing to undo.
         if remembers { remember(selector, value: previous, agent: agent) }
         guard agentType == agent else { return }
+        let reverted: String?
         switch selector {
-        case .mode: selectedModeId = previous
-        case .config(let id): selectedConfig[id] = previous
+        case .mode:
+            reverted = selectedModeId
+            selectedModeId = previous
+        case .config(let id):
+            reverted = selectedConfig[id]
+            selectedConfig[id] = previous
+        }
+        if previous != nil {
+            syncModeSelectors(after: selector)
+        } else if let reverted {
+            // Nothing to point the other selector back at: take back what the
+            // pick mirrored onto it.
+            switch selector {
+            case .mode:
+                for id in ModeOptionSync.optionsListing(reverted, in: effectiveOptions)
+                where selectedConfig[id] == reverted { selectedConfig[id] = nil }
+            case .config:
+                if selectedModeId == reverted { selectedModeId = nil }
+            }
         }
     }
 
@@ -670,6 +720,7 @@ final class AgentOptionsModel {
         case .mode: selectedModeId = seen.value
         case .config(let id): selectedConfig[id] = seen.value
         }
+        syncModeSelectors(after: selector)
     }
 
     /// Whether the TARGETED CONNECTION says `value` is a choice `selector` can
