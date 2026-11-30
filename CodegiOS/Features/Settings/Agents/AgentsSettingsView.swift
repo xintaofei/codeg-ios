@@ -9,6 +9,8 @@ struct AgentsSettingsView: View {
     @State private var model: AgentsSettingsModel
     @State private var pushedAgentType: AgentType?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
+    @Environment(ServerEventHub.self) private var events: ServerEventHub?
 
     init(client: CodegClient?) {
         self.client = client
@@ -31,7 +33,11 @@ struct AgentsSettingsView: View {
         }
         .overlay(alignment: .bottom) { toastView }
         .animation(.snappy(duration: 0.25), value: model.toast)
-        .task { await model.load() }
+        .task {
+            model.capabilities = capabilities
+            model.events = events
+            await model.load()
+        }
     }
 
     @ViewBuilder
@@ -183,3 +189,4 @@ struct AgentStatusPill: View {
             .fixedSize(horizontal: true, vertical: false)
     }
 }
+

@@ -40,6 +40,7 @@ struct AgentDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     init(model: AgentsSettingsModel, agentType: AgentType, client: CodegClient?) {
         self.model = model
@@ -57,10 +58,12 @@ struct AgentDetailView: View {
     private var agentProviders: [ModelProviderInfo] { ProviderBinding.compatibleProviders(agentType, providers) }
     private var isInstalling: Bool { model.installing.contains(agentType) }
 
-    /// Kimi & Pi drive their own dedicated backends and carry their own save
-    /// button(s), so — like Hermes' raw editor — they hide the host "Save" and the
+    /// Kimi & Pi (and the Antigravity / DeepSeek panels) drive their own
+    /// saves, so — like Hermes' raw editor — they hide the host "Save" and the
     /// generic native-config escape hatch.
-    private var isSelfContainedAgent: Bool { agentType == .kimiCode || agentType == .pi }
+    private var isSelfContainedAgent: Bool {
+        agentType == .kimiCode || agentType == .pi || agentType == .antigravity || agentType == .deepSeek
+    }
     private var hostSaveShown: Bool { !isSelfContainedAgent && !agentType.isManagedOnDesktop }
 
     /// uv runtime readiness for the version row (uvx agents only). Derived from the
@@ -247,7 +250,10 @@ struct AgentDetailView: View {
 
     @ViewBuilder
     private func installSection(_ agent: AcpAgentInfo) -> some View {
-        if let check = AgentVersion.check(agent, uvReady: uvReady) {
+        if let status = AgentVersion.systemStatus(
+            agent, systemCliFound: preflightLoading ? nil : AgentVersion.systemCliFound(preflight)) {
+            SystemAgentVersionSection(model: model, agent: agent, status: status, isInstalling: isInstalling)
+        } else if let check = AgentVersion.check(agent, uvReady: uvReady) {
             // Primary = the constructive action (Install/Upgrade); the rest
             // (Uninstall, Custom install) go in an overflow menu so the row never
             // wraps to a ragged second line.
@@ -638,6 +644,11 @@ struct AgentDetailView: View {
                         bindingConflict = true
                         isSaving = false
                         return
+                    case .fieldsChangedElsewhere:
+                        // Only the self-contained panels' saves report this.
+                        saveError = String(localized: "These settings were changed elsewhere. Reopen this page and try again.")
+                        isSaving = false
+                        return
                     }
                 }
                 isSaving = false
@@ -655,6 +666,7 @@ struct AgentDetailView: View {
 /// Routes to the per-agent structured form. Any field a form doesn't surface is
 /// still reachable via the host's native-config editor (nothing is unreachable).
 struct AgentConfigSection: View {
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
     let agentType: AgentType
     @Binding var draft: AgentDraft
     let providers: [ModelProviderInfo]
@@ -679,14 +691,43 @@ struct AgentConfigSection: View {
         case .cursor:     CursorConfigSection(draft: $draft, client: client)
         case .kimiCode:   KimiConfigSection(model: model, agent: agent, client: client)
         case .pi:         PiConfigSection(model: model, agent: agent, client: client)
+        // codeg ≥ 0.50.0 launches the user's own `agy acp`; an older server's
+        // Antigravity is another agent entirely, managed on the desktop.
+        // Rebuilt for another server reading (identity or version), so its
+        // state and pending sign-in never carry over.
+        case .antigravity:
+            if capabilities?.shows(.antigravityPanel) == true {
+                AntigravityConfigSection(model: model, agent: agent, client: client, providers: providers)
+                    .id(PanelReading(capabilities))
+            } else {
+                if let capabilities, capabilities.version == nil {
+                    ServerVersionNotice(capabilities: capabilities, scope: .all)
+                }
+                DesktopManagedAgentNote()
+            }
+        case .deepSeek:
+            DeepSeekConfigSection(model: model, agent: agent, client: client, providers: providers)
+                .id(PanelReading(capabilities))
         // Built in since codeg 0.4x, with no panel here: configured in the
         // desktop app. The enable switch above still works.
-        case .deepSeek, .qoder, .antigravity, .kiro, .zCode, .trae, .commandCode, .miniMaxCode:
+        case .qoder, .kiro, .zCode, .trae, .commandCode, .miniMaxCode:
             DesktopManagedAgentNote()
         // A user-registered ACP agent has no structured form to route to — see
         // `CustomAgentConfigSection`.
         case .other:      CustomAgentConfigSection(agentType: agentType, agent: agent, draft: $draft, client: client)
         }
+    }
+}
+
+/// The server reading a panel was built under: the selected identity (by
+/// its epoch) and the version known for it. A re-check in flight keeps it.
+private struct PanelReading: Hashable {
+    let epoch: Int
+    let version: SemVer?
+
+    @MainActor init(_ capabilities: ServerCapabilities?) {
+        epoch = capabilities?.identityEpoch ?? 0
+        version = capabilities?.version
     }
 }
 

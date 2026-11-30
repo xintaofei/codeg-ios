@@ -1,6 +1,1337 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "These settings were changed elsewhere. Reopen this page and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些设置已在别处修改。请重新打开此页面后再试。"
+          }
+        }
+      }
+    },
+    "Load Theirs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "载入对方的版本"
+          }
+        }
+      }
+    },
+    "The Google sign-in settings were changed on another device after you opened this page. Overwrite them with yours, or load the ones saved now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开此页面后，Google 登录设置已在另一台设备上被修改。用你的修改覆盖，或载入当前已保存的设置。"
+          }
+        }
+      }
+    },
+    "The endpoint or API key was changed on another device after you opened this page. Overwrite both with yours, or load the ones saved now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开此页面后，端点或 API 密钥已在另一台设备上被修改。用你的两项修改覆盖，或载入当前已保存的设置。"
+          }
+        }
+      }
+    },
+    "This deepseek-acp release speaks OpenAI Chat Completions, not a provider's Anthropic Messages endpoint. Upgrade it to 0.10.0 or later to bind a model provider." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个版本的 deepseek-acp 使用 OpenAI Chat Completions，无法对接供应商的 Anthropic Messages 接口。请升级到 0.10.0 或更高版本后再绑定模型供应商。"
+          }
+        }
+      }
+    },
+    "The provider routes were changed elsewhere since they were loaded. Load them, or overwrite them with yours." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提供方路由在加载后已在别处被修改。载入最新的路由，或用你的修改覆盖。"
+          }
+        }
+      }
+    },
+    "Enter a Gemini API key, or pick a different authentication method — sessions will fail to start without it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请填写 Gemini API Key，或改用其他认证方式 —— 否则会话无法启动。"
+          }
+        }
+      }
+    },
+    "Enter an API key, or both a project and a location — sessions will fail to start without one of the two." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请填写 API Key，或同时填写项目与区域 —— 二者缺一不可，否则会话无法启动。"
+          }
+        }
+      }
+    },
+    "Gemini Enterprise needs both a project and a location." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini Enterprise 需要同时填写项目与区域。"
+          }
+        }
+      }
+    },
+    "Extra" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超高"
+          }
+        }
+      }
+    },
+    "Every provider route needs a provider." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每条提供方路由都需要选择一个提供方。"
+          }
+        }
+      }
+    },
+    "Two routes share the id “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两条路由使用了同一个 id “%@”。"
+          }
+        }
+      }
+    },
+    "The API key reference of “%@” must be an environment-variable name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” 的 API 密钥引用必须是环境变量名。"
+          }
+        }
+      }
+    },
+    "The protocol of “%@” is not one the agent serves." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” 的协议不在智能体支持的范围内。"
+          }
+        }
+      }
+    },
+    "The endpoint of “%@” must be an http(s) URL with no credentials, query or fragment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” 的端点必须是不含凭据、查询或片段的 http(s) URL。"
+          }
+        }
+      }
+    },
+    "Enter a full http(s) URL with no query string, for example https://api.deepseek.com/anthropic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请填写完整的 http(s) 地址且不带查询参数，例如 https://api.deepseek.com/anthropic"
+          }
+        }
+      }
+    },
+    "The sign-in link expired. Get a new link." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录链接已失效，请重新获取链接。"
+          }
+        }
+      }
+    },
+    "Nothing to save." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可保存的更改。"
+          }
+        }
+      }
+    },
+    "Sign out of Antigravity?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 Antigravity 登录？"
+          }
+        }
+      }
+    },
+    "Sign Out" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出登录"
+          }
+        }
+      }
+    },
+    "This ends running Antigravity sessions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会结束正在运行的 Antigravity 会话。"
+          }
+        }
+      }
+    },
+    "Model source" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型来源"
+          }
+        }
+      }
+    },
+    "Google sign-in or Google API key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google 登录或 Google API key"
+          }
+        }
+      }
+    },
+    "Models come from a model provider; the Google settings are kept but not used. Change the binding in the desktop app." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型来自模型供应商；Google 设置会保留但不生效。请在桌面端修改绑定。"
+          }
+        }
+      }
+    },
+    "Sessions send the model list and every turn to this provider's endpoint, with its key as a Bearer token. The Google authentication settings are kept and apply again when you switch back." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话的模型列表和每个回合都发到这个供应商的接口，key 以 Bearer 令牌发送。Google 认证设置会保留，切回来时重新生效。"
+          }
+        }
+      }
+    },
+    "In the Gemini format Antigravity sends a Vertex-style \"labels\" object and its key as a Bearer token; most Gemini-compatible gateways reject that. Use OpenAI Chat Completions unless the gateway is built for Antigravity." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini 格式下 Antigravity 会在请求里带 Vertex 风格的 labels 字段、key 以 Bearer 令牌发送，多数 Gemini 兼容网关会拒绝。除非网关是为 Antigravity 做的，否则请用 OpenAI Chat Completions。"
+          }
+        }
+      }
+    },
+    "The provider no longer serves the format this binding stores. Save to switch it to %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供应商已不再提供此绑定保存的格式。保存后将改用 %@。"
+          }
+        }
+      }
+    },
+    "Sign in with Google" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Google 账号登录"
+          }
+        }
+      }
+    },
+    "Gemini API key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini API Key"
+          }
+        }
+      }
+    },
+    "Your Google account, on any Antigravity plan including the free tier. The Antigravity CLI caches the sign-in and reuses it for agy acp. Use the sign-in with a code below — it needs no browser on the server." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Google 账号，任意 Antigravity 套餐（含免费版）均可。登录由 Antigravity CLI 缓存并复用；用下面的授权码登录即可，服务器上不需要浏览器。"
+          }
+        }
+      }
+    },
+    "Your Gemini Enterprise account. Needs a GCP project and location. The Antigravity CLI signs in when a session starts, in a browser on the machine codeg runs on — its browser-free sign-in covers personal Google accounts only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Gemini Enterprise 账号。需要填 GCP 项目与区域。Antigravity CLI 会在会话启动时、在运行 codeg 的机器上用浏览器完成登录；免浏览器登录只支持个人 Google 账号。"
+          }
+        }
+      }
+    },
+    "A key for the Gemini Developer API, passed to the agent as GEMINI_API_KEY." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini Developer API 的密钥，以 GEMINI_API_KEY 传给智能体。"
+          }
+        }
+      }
+    },
+    "Use an API key, or a project and location with Application Default Credentials. Run gcloud auth application-default login if needed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 API Key，或项目和区域配合应用默认凭据。如有需要，运行 gcloud auth application-default login。"
+          }
+        }
+      }
+    },
+    "Google API key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google API Key"
+          }
+        }
+      }
+    },
+    "Optional. If set, project and location below are ignored; empty uses Application Default Credentials." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选。填写后忽略下面的项目与区域；留空则用应用默认凭据。"
+          }
+        }
+      }
+    },
+    "Gemini Enterprise signs in when a session starts, in a browser on the server's machine." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini Enterprise 会在会话启动时，在服务器那台机器的浏览器里登录。"
+          }
+        }
+      }
+    },
+    "Antigravity CLI's own settings file (read-only reference — codeg does not overwrite it)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity CLI 自己的配置文件（仅供参考，codeg 不会改写该文件）。"
+          }
+        }
+      }
+    },
+    "GCP project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GCP 项目"
+          }
+        }
+      }
+    },
+    "GCP location" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GCP 区域"
+          }
+        }
+      }
+    },
+    "Sign in with a code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用授权码登录"
+          }
+        }
+      }
+    },
+    "Antigravity CLI prints a Google sign-in link on the server and waits for the authorization code. Open the link on this phone or any device, approve access, then paste the authorization code (or the full address you land on) back here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity CLI 会在服务器上打印一个 Google 登录链接，然后等待授权码。在这台手机或任意设备上打开链接并授权，再把授权码（或跳转后的完整地址）粘贴回这里。"
+          }
+        }
+      }
+    },
+    "Save first — the sign-in uses the stored settings, not what is typed above." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先保存——登录用的是已保存的设置，而不是上面刚填的内容。"
+          }
+        }
+      }
+    },
+    "Get sign-in link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取登录链接"
+          }
+        }
+      }
+    },
+    "1. Open this link and sign in to Google." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. 打开这个链接并登录 Google 账号。"
+          }
+        }
+      }
+    },
+    "Open Link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开链接"
+          }
+        }
+      }
+    },
+    "Copy Link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制链接"
+          }
+        }
+      }
+    },
+    "Link copied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制链接"
+          }
+        }
+      }
+    },
+    "2. Approve access. You'll land on %@; paste the authorization code (or that full address) here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. 授权后页面会跳到 %@，把授权码（或该完整地址）粘贴到这里。"
+          }
+        }
+      }
+    },
+    "Authorization code or URL" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权码或地址"
+          }
+        }
+      }
+    },
+    "Paste" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴"
+          }
+        }
+      }
+    },
+    "Link expires in %lld s" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接 %lld 秒后失效"
+          }
+        }
+      }
+    },
+    "Complete sign-in" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成登录"
+          }
+        }
+      }
+    },
+    "Signed in. New sessions will use this account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已登录，新会话将使用该账号。"
+          }
+        }
+      }
+    },
+    "Sign-in did not complete." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录未完成。"
+          }
+        }
+      }
+    },
+    "Get a new link to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新获取链接后再试。"
+          }
+        }
+      }
+    },
+    "Signed in as the wrong account?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录了错误的账号？"
+          }
+        }
+      }
+    },
+    "Antigravity silently reuses the cached account, so signing in again can't switch accounts. Signing out deletes the credential and ends running Antigravity sessions first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity 会静默复用缓存的账号，重新登录换不了账号。退出登录会清除凭据，并先结束正在运行的 Antigravity 会话。"
+          }
+        }
+      }
+    },
+    "Signed out. Sign in again to pick a different account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已退出登录。重新登录即可选择其他账号。"
+          }
+        }
+      }
+    },
+    "Could not sign out: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出登录失败：%@"
+          }
+        }
+      }
+    },
+    "Reasoning levels" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推理级别"
+          }
+        }
+      }
+    },
+    "Antigravity offers a reasoning level only for models listed as level variants, and gateways list bare model ids. Tick the levels each model takes: once any model has one, sessions use this list in place of the gateway's." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity 只对以级别变体列出的模型提供推理级别，而网关列出的都是不带级别的模型 id。为每个模型勾选它支持的级别：只要有一个模型勾了级别，会话就用这里的列表替换网关返回的列表。"
+          }
+        }
+      }
+    },
+    "No models yet. Fetch the provider's models or add one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有模型。获取供应商的模型，或手动添加。"
+          }
+        }
+      }
+    },
+    "Default: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认：%@"
+          }
+        }
+      }
+    },
+    "Default reasoning level for %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的默认推理级别"
+          }
+        }
+      }
+    },
+    "Antigravity may send this model as “%@-high” rather than as %@ with the level, which the gateway may reject." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity 可能把这个模型发成「%@-high」这样带级别的 id，而不是 %@ 加级别，网关可能不认。"
+          }
+        }
+      }
+    },
+    "Add model IDs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加模型 ID"
+          }
+        }
+      }
+    },
+    "Add All" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部添加"
+          }
+        }
+      }
+    },
+    "Provider's models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供应商的模型"
+          }
+        }
+      }
+    },
+    "Permission mode" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限模式"
+          }
+        }
+      }
+    },
+    "Follow session mode (default)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遵循会话模式（默认）"
+          }
+        }
+      }
+    },
+    "Turbo (--dangerously-skip-permissions)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turbo（--dangerously-skip-permissions）"
+          }
+        }
+      }
+    },
+    "Launches `agy acp --dangerously-skip-permissions`: auto-approves all tool permission requests without prompting (explicit deny rules and system denylist still apply). Takes effect for new sessions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以 `agy acp --dangerously-skip-permissions` 启动会话：自动批准所有工具权限请求、不再弹确认（显式 deny 规则与系统黑名单仍然生效）。对新会话生效。"
+          }
+        }
+      }
+    },
+    "Launches `agy acp` normally so the composer mode selector (default, accept-edits, auto, plan) and your permission rules govern tool approvals." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以默认参数启动 `agy acp`，由输入框的会话模式（default / accept-edits / auto / plan）与权限规则控制工具审批。"
+          }
+        }
+      }
+    },
+    "Terminal sandbox" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端沙箱"
+          }
+        }
+      }
+    },
+    "Launches `agy acp --sandbox`: the agent's terminal commands run under the CLI's sandbox restrictions. Takes effect for new sessions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以 `agy acp --sandbox` 启动：智能体执行的终端命令受 CLI 沙箱限制。对新会话生效。"
+          }
+        }
+      }
+    },
+    "Telemetry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遥测"
+          }
+        }
+      }
+    },
+    "Disable telemetry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "禁用遥测"
+          }
+        }
+      }
+    },
+    "Launches `agy acp --disable-telemetry`, so the CLI sends no usage telemetry. Takes effect for new sessions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以 `agy acp --disable-telemetry` 启动，CLI 不再上报使用遥测。对新会话生效。"
+          }
+        }
+      }
+    },
+    "Antigravity config saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存 Antigravity 配置"
+          }
+        }
+      }
+    },
+    "Failed to save Antigravity config: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存 Antigravity 配置失败：%@"
+          }
+        }
+      }
+    },
+    "DeepSeek Harness Configuration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek Harness 配置"
+          }
+        }
+      }
+    },
+    "Endpoint and key are env vars read at launch. Pick model and reasoning effort in the composer." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端点与密钥是启动时读取的环境变量。模型和推理档位在输入框选择。"
+          }
+        }
+      }
+    },
+    "Leave empty for the official endpoint. A custom one must serve DeepSeek's Anthropic-compatible Messages API." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空使用官方端点。自定义端点须提供 DeepSeek 兼容 Anthropic 的 Messages API。"
+          }
+        }
+      }
+    },
+    "API endpoint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 端点"
+          }
+        }
+      }
+    },
+    "This agent uses a model provider. Change the binding in the desktop app." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此智能体使用模型供应商。请在桌面端修改绑定。"
+          }
+        }
+      }
+    },
+    "Passed as DEEPSEEK_API_KEY. A key saved by deepseek-acp --setup takes precedence; to change it, sign in again there." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以 DEEPSEEK_API_KEY 传入。deepseek-acp --setup 存下的密钥优先；要更换请重新用它登录。"
+          }
+        }
+      }
+    },
+    "DeepSeek config saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 配置已保存"
+          }
+        }
+      }
+    },
+    "Failed to save DeepSeek config: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存 DeepSeek 配置失败：%@"
+          }
+        }
+      }
+    },
+    "Model providers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型提供方"
+          }
+        }
+      }
+    },
+    "Other providers a DeepSeek session can switch models from. Each route adds that provider's pi-ai model catalog to the composer's model picker. Sessions started after saving pick it up." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek 会话可以从中切换模型的其它提供方。每条路由都会把该提供方的 pi-ai 模型目录加入输入框的模型选择器。保存后新建的会话即可看到新模型。"
+          }
+        }
+      }
+    },
+    "Remove all routes?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除全部路由？"
+          }
+        }
+      }
+    },
+    "Remove all routes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除全部路由"
+          }
+        }
+      }
+    },
+    "Reading the provider settings document…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取提供方设置文档…"
+          }
+        }
+      }
+    },
+    "Could not read the provider settings document." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取提供方设置文档。"
+          }
+        }
+      }
+    },
+    "This settings document cannot be edited from here without risking what it already holds. Edit it by hand instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在这里编辑该设置文档而不危及它已有的内容，请手动编辑。"
+          }
+        }
+      }
+    },
+    "The agent refuses these stored routes, so sessions keep the routes they had until they are fixed:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体拒绝了这些已存路由；修复前，会话仍使用原有的路由："
+          }
+        }
+      }
+    },
+    "No provider routes. Add one, or leave this empty to serve only the official DeepSeek models." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有提供方路由。添加一条，或保持为空以仅提供 DeepSeek 官方模型。"
+          }
+        }
+      }
+    },
+    "Add provider" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加提供方"
+          }
+        }
+      }
+    },
+    "The key reference is resolved from the harness credential store (~/.dsh/.credentials.yaml). Leave it empty to use the provider's own environment variable — for example OPENCODE_API_KEY — from the agent's environment. A route whose key cannot be resolved contributes no models." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密钥引用通过 harness 凭据库（~/.dsh/.credentials.yaml）解析。留空则使用智能体环境里该提供方自带的环境变量，例如 OPENCODE_API_KEY。密钥无法解析的路由不会提供任何模型。"
+          }
+        }
+      }
+    },
+    "Imported from a legacy document the agent imports until this panel writes its own: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由旧版文档导入；在下方文件存在之前，智能体会读取它：%@"
+          }
+        }
+      }
+    },
+    "Stored in the bridge's own settings document. Fields this panel does not model are kept as they are. File: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存在桥接器自己的设置文档中。本面板未建模的字段会原样保留。文件：%@"
+          }
+        }
+      }
+    },
+    "Save providers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存提供方"
+          }
+        }
+      }
+    },
+    "Choose a provider" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择提供方"
+          }
+        }
+      }
+    },
+    "Remove provider" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除提供方"
+          }
+        }
+      }
+    },
+    "Provider's own environment variable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提供方自带的环境变量"
+          }
+        }
+      }
+    },
+    "API key reference" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 密钥引用"
+          }
+        }
+      }
+    },
+    "More" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多"
+          }
+        }
+      }
+    },
+    "Shown in the picker" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在选择器中显示"
+          }
+        }
+      }
+    },
+    "Catalog default" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目录默认值"
+          }
+        }
+      }
+    },
+    "Installed on the server (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装在服务器上（%@）"
+          }
+        }
+      }
+    },
+    "Installed on the server (version not detected)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装在服务器上（未检测到版本）"
+          }
+        }
+      }
+    },
+    "Official install; Upgrade runs its own updater." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "官方安装；「升级」会运行其自带更新程序。"
+          }
+        }
+      }
+    },
+    "Managed by its own installer; Codeg launches it as-is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由官方安装程序管理，Codeg 直接启动。"
+          }
+        }
+      }
+    },
+    "Not found on the server. Install it there with the official installer, then refresh." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器上未找到。请在服务器上用官方安装程序安装后再刷新。"
+          }
+        }
+      }
+    },
+    "It has to be installed on the machine codeg runs on, not on this phone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要安装在运行 codeg 的机器上，而不是这台手机上。"
+          }
+        }
+      }
+    },
+    "Install guide" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装指南"
+          }
+        }
+      }
+    },
+    "Upgrading on the server…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在服务器上升级…"
+          }
+        }
+      }
+    },
+    "Upgrade failed: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升级失败：%@"
+          }
+        }
+      }
+    },
+    "%@ is already up to date (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 已是最新版本（%2$@）"
+          }
+        }
+      }
+    },
+    "%@ upgraded to %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 已升级到 %2$@。"
+          }
+        }
+      }
+    },
+    "%@ upgraded. The new version will show once it's detected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已升级，检测到后会显示新版本。"
+          }
+        }
+      }
+    },
     "Fix the TOML in the raw editor first: a value in it never closes." : {
       "extractionState" : "manual",
       "localizations" : {

@@ -6,10 +6,16 @@ import Observation
 /// codeg ≥ 0.50.1 server overwrites wholesale, so each write re-reads the row
 /// first. `CodegClient` in the app; a recorder in tests.
 protocol AgentSettingsBackend: Sendable {
+    /// The server this backend talks to (nil = unknown, e.g. a test double).
+    var serverEndpoint: ServerEndpoint? { get }
     func listAgents() async throws -> [AcpAgentInfo]
     func listModelProviders() async throws -> [ModelProviderInfo]
     func updateAgentEnv(_ body: UpdateAgentEnvBody) async throws -> Int
     func updateAgentConfig(_ body: UpdateAgentConfigBody) async throws -> Int
+}
+
+extension AgentSettingsBackend {
+    var serverEndpoint: ServerEndpoint? { nil }
 }
 
 extension CodegClient: AgentSettingsBackend {}
@@ -34,8 +40,22 @@ final class AgentsSettingsModel {
     /// progress state + a per-agent reentrancy guard).
     private(set) var installing: Set<AgentType> = []
 
+    /// System-agent upgrades through the vendor's own updater, by agent: the
+    /// streamed log and, once answered, how it ended. Kept here, not in the
+    /// detail view, so leaving and reopening the detail keeps showing it.
+    private(set) var systemUpdates: [AgentType: SystemUpdateProgress] = [:]
+    /// The selected server's capabilities and event socket (set by the view):
+    /// gated panel writes are verified against the former, and a system
+    /// update's progress streams from the latter.
+    var capabilities: ServerCapabilities?
+    var events: ServerEventHub?
+
     private let client: CodegClient?
     private let backend: AgentSettingsBackend?
+
+    /// Runs `acp_update_system_agent` (agent type, task id) → the new version.
+    typealias SystemUpdater = @Sendable (AgentType, String) async throws -> String?
+    private let systemUpdater: SystemUpdater?
 
     /// Tail of a serial chain that ALL agent round-trips (load + enable/env writes)
     /// append to, so they run in call order and never interleave: a refresh can't
@@ -51,12 +71,16 @@ final class AgentsSettingsModel {
     init(client: CodegClient?) {
         self.client = client
         self.backend = client
+        self.systemUpdater = client.map { client in
+            { @Sendable agentType, taskId in try await client.updateSystemAgent(agentType: agentType, taskId: taskId) }
+        }
     }
 
-    /// For tests: the binding writes go to `backend`.
-    init(backend: AgentSettingsBackend) {
+    /// For tests: the binding writes go to `backend`, a system update to `systemUpdater`.
+    init(backend: AgentSettingsBackend, systemUpdater: SystemUpdater? = nil) {
         self.client = nil
         self.backend = backend
+        self.systemUpdater = systemUpdater
     }
 
     /// The outcome of a detail save.
@@ -67,6 +91,11 @@ final class AgentsSettingsModel {
         /// changed elsewhere: nothing was written. Saving again with
         /// `overwriteBinding` replaces it with the user's.
         case bindingChangedElsewhere
+        /// The user edited settings that were changed elsewhere since the
+        /// panel opened, and that go out as one unit (Antigravity's Google
+        /// sign-in block; DeepSeek's key and endpoint): nothing was written.
+        /// Saving again with `overwriteFields` writes the user's unit.
+        case fieldsChangedElsewhere
     }
 
     func load() async {
@@ -500,6 +529,299 @@ final class AgentsSettingsModel {
         return ok
     }
 
+    // MARK: - System agents (the vendor's own updater)
+
+    /// Upgrade a `system` agent through its own updater
+    /// (`acp_update_system_agent`), streaming its log from the event socket
+    /// into `systemUpdates[agentType]` — subscribed before the request goes
+    /// out, filtered by this run's task id. The outcome stays until dismissed.
+    /// Serialized with the other agent writes; one run per agent at a time.
+    @discardableResult
+    func runSystemUpdate(_ agentType: AgentType) async -> Bool {
+        guard let updater = systemUpdater, !installing.contains(agentType) else { return false }
+        let snapshot = capabilities?.snapshot()
+        let taskId = UUID().uuidString.lowercased()
+        let previous = agent(agentType)?.installedVersion
+        installing.insert(agentType)
+        systemUpdates[agentType] = SystemUpdateProgress(taskId: taskId, snapshot: snapshot)
+
+        let stream = events?.events([ServerChannel.agentInstall], buffer: 256)
+        let listener = Task { @MainActor [weak self] in
+            guard let stream else { return }
+            for await event in stream {
+                guard case .message(_, let payload) = event, let frame = AgentInstallEvent(payload),
+                      self?.systemUpdates[agentType]?.taskId == frame.taskId else { continue }
+                self?.systemUpdates[agentType]?.apply(frame)
+            }
+        }
+
+        let prior = opTail
+        let task = Task { @MainActor () -> Result<String?, OpError> in
+            await prior.value
+            do {
+                // Decided against the server shown when the button was tapped.
+                if let snapshot, let caps = self.capabilities { try caps.verify(snapshot) }
+                return .success(try await updater(agentType, taskId))
+            } catch {
+                return .failure(OpError(message: error.localizedDescription))
+            }
+        }
+        opTail = Task { @MainActor in _ = await task.value }
+        let result = await task.value
+        // Let frames already delivered land before the listener stops.
+        await Task.yield()
+        listener.cancel()
+
+        let ok: Bool
+        if systemUpdates[agentType]?.taskId == taskId {
+            switch result {
+            case .success(let version):
+                systemUpdates[agentType]?.state = .succeeded(version: version, previous: previous)
+                ok = true
+            case .failure(let error):
+                systemUpdates[agentType]?.state = .failed(error.message)
+                ok = false
+            }
+        } else {
+            ok = false
+        }
+        await load()
+        installing.remove(agentType)
+        return ok
+    }
+
+    /// Put away a finished system update's outcome.
+    func dismissSystemUpdate(_ agentType: AgentType) {
+        guard systemUpdates[agentType]?.isRunning == false else { return }
+        systemUpdates[agentType] = nil
+    }
+
+    // MARK: - Antigravity and DeepSeek panels
+
+    /// Throws unless a write decided on a panel loaded under `ticket` may go
+    /// out now (see `ServerCapabilities.verify(_:for:endpoint:)`). No ticket
+    /// = no capabilities to check against (tests).
+    private func checkTicket(_ ticket: ServerCapabilities.ReadingTicket?, _ features: [ServerFeature]) throws {
+        guard let ticket else { return }
+        guard let caps = capabilities else { throw CapabilityGateError.versionUnknown }
+        try caps.verify(ticket, for: features, endpoint: backend?.serverEndpoint)
+    }
+
+    /// Save the Antigravity panel (codeg ≥ 0.50.0): one `acp_update_agent_env`
+    /// over the row as re-read now — the fields the user changed, the rest
+    /// as the server has them (`AntigravityFormValues.merged`) — with the
+    /// binding `planAntigravity` decides. Verified against the panel's
+    /// reading before the first request and again right before the write.
+    func saveAntigravity(_ save: AntigravitySave, ticket: ServerCapabilities.ReadingTicket?,
+                         overwriteBinding: Bool = false, overwriteFields: Bool = false) async -> SaveOutcome {
+        var features: [ServerFeature] = [.antigravityPanel]
+        if case .provider = save.binding { features.append(.antigravityProviderBinding) }
+        return await serializedSave(.antigravity, ticket: ticket, features: features) { latest, backend in
+            try await Self.planAntigravity(save, latest: latest, overwriteBinding: overwriteBinding,
+                                           overwriteFields: overwriteFields, backend: backend)
+        }
+    }
+
+    /// Save the DeepSeek panel's key / endpoint / binding: one
+    /// `acp_update_agent_env` over the row as re-read now (see `planDeepSeek`).
+    func saveDeepSeek(_ save: DeepSeekSave, ticket: ServerCapabilities.ReadingTicket?,
+                      overwriteBinding: Bool = false, overwriteFields: Bool = false) async -> SaveOutcome {
+        await serializedSave(.deepSeek, ticket: ticket, features: []) { latest, backend in
+            try await Self.planDeepSeek(save, latest: latest, overwriteBinding: overwriteBinding,
+                                        overwriteFields: overwriteFields, backend: backend)
+        }
+    }
+
+    /// An env write a panel planned against the latest row, serialized with
+    /// every other agent write (the enable switches included) on `opTail`, so
+    /// no re-read + write can interleave with another's.
+    private func serializedSave(
+        _ agentType: AgentType, ticket: ServerCapabilities.ReadingTicket?, features: [ServerFeature],
+        plan: @escaping @MainActor (AcpAgentInfo, AgentSettingsBackend) async throws -> PanelPlan
+    ) async -> SaveOutcome {
+        let prior = opTail
+        let task = Task { @MainActor () -> SaveOutcome in
+            await prior.value
+            guard let backend = self.backend else { return .failed(String(localized: "No server selected.")) }
+            do {
+                try self.checkTicket(ticket, features)
+                let latest = try await self.latestRow(agentType, backend)
+                let write: PanelWrite
+                switch try await plan(latest, backend) {
+                case .write(let planned): write = planned
+                case .bindingConflict: return .bindingChangedElsewhere
+                case .fieldsConflict: return .fieldsChangedElsewhere
+                }
+                try self.checkTicket(ticket, features)
+                let affected = try await backend.updateAgentEnv(UpdateAgentEnvBody(
+                    agentType: agentType, enabled: latest.enabled, env: write.env, binding: write.binding))
+                self.surfaceAffected(affected)
+                await self.loadBody()
+                return .saved
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }
+        opTail = Task { @MainActor in _ = await task.value }
+        return await task.value
+    }
+
+    /// What a panel save writes: the env and the binding triple.
+    struct PanelWrite: Equatable, Sendable {
+        let env: [String: String]
+        let binding: ProviderBindingArgs?
+    }
+
+    /// A panel save decided against the latest row.
+    enum PanelPlan: Equatable, Sendable {
+        case write(PanelWrite)
+        /// The user's binding edit collides with a binding change made elsewhere.
+        case bindingConflict
+        /// The user's edit to a unit of settings collides with a change made
+        /// elsewhere to that unit.
+        case fieldsConflict
+    }
+
+    /// Decide an Antigravity save against `latest` (the row re-read for it).
+    /// - The switches: each one the user flipped, the rest as the server has
+    ///   them now.
+    /// - The Google sign-in block (method and credentials) is one unit: left
+    ///   alone → the server's now; edited → the user's whole block — unless
+    ///   the server's changed since the panel opened, which stops for review
+    ///   (`overwriteFields` writes the user's). A save that leaves it active
+    ///   (nothing bound) must be complete for its method.
+    /// - Binding untouched: the row's binding as it is now; bound → the
+    ///   Google block and the gateway keys stay as stored.
+    /// - Back to Google (or Google fields edited) / a provider picked: a
+    ///   binding conflict when it changed elsewhere since the panel opened
+    ///   (unless `overwriteBinding`). Unbinding drops the gateway keys;
+    ///   binding reads the providers NOW — the format is the one picked while
+    ///   the provider still serves it, else its first one Antigravity talks —
+    ///   and a new provider or format writes its endpoint and drops the
+    ///   stored key.
+    /// - The levels: the user's edited rows, else the rows `latest` stores
+    ///   for that provider, else its models.
+    static func planAntigravity(_ save: AntigravitySave, latest: AcpAgentInfo, overwriteBinding: Bool,
+                                overwriteFields: Bool, backend: AgentSettingsBackend) async throws -> PanelPlan {
+        let latestEnv = latest.env ?? [:]
+        let latestValues = AntigravityFormValues(env: latestEnv)
+        var values = AntigravityFormValues.merged(opened: save.opened, draft: save.draft, latest: latestValues)
+        let googleEdited = save.draft.googleDiffers(from: save.opened)
+        if googleEdited { values.takeGoogle(from: save.draft) }
+        let saved = latest.savedBinding
+
+        /// The Google block this save makes active: checked for a conflict
+        /// with a change made elsewhere, and for completeness.
+        func activeGoogle() throws -> PanelPlan? {
+            if googleEdited, latestValues.googleDiffers(from: save.opened), !overwriteFields { return .fieldsConflict }
+            if let reason = AntigravityConfig.incompleteReason(values) { throw OpError(message: reason.message) }
+            return nil
+        }
+        switch save.binding {
+        case .untouched:
+            if saved != nil {
+                return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: .bound(rewriteUrl: nil)),
+                                         binding: saved))
+            }
+            if let stop = try activeGoogle() { return stop }
+            return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: .keep), binding: nil))
+        case .google:
+            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
+            if let stop = try activeGoogle() { return stop }
+            return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: saved != nil ? .clear : .keep),
+                                     binding: nil))
+        case .provider(let id, let choice, let levels):
+            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
+            let providers = try await backend.listModelProviders()
+            guard let provider = providers.first(where: { $0.id == id }), provider.schema == .v2 else {
+                throw OpError(message: String(localized: "The selected model provider no longer exists. Pick another one."))
+            }
+            guard let proto = ProviderBinding.effectiveProtocol(.antigravity, provider, stored: choice),
+                  let url = ProviderBinding.endpointUrl(provider, proto) else {
+                throw OpError(message: String(localized: "The bound provider no longer serves a format this agent speaks. Pick another provider."))
+            }
+            let sameBinding = saved?.providerId == id && saved?.protocol == proto.wire
+            var env = AntigravityConfig.buildEnv(latestEnv, values, gateway: .bound(rewriteUrl: sameBinding ? nil : url))
+            let shown = levels.map { (rows: $0, owned: true) }
+                ?? AntigravityLevels.rowsFor(boundProviderId: latest.modelProviderId,
+                                             bindingModel: latest.modelProviderModel, provider: provider)
+            let value = AntigravityLevels.bindingModel(env: env, rows: shown.rows, owned: shown.owned,
+                                                       movingProvider: id != latest.modelProviderId)
+            if value.dropDefault { env.removeValue(forKey: AntigravityEnvKeys.defaultModel) }
+            return .write(PanelWrite(env: env, binding: ProviderBindingArgs(providerId: id, protocol: proto.wire, model: value.model)))
+        }
+    }
+
+    /// Decide a DeepSeek save against `latest`.
+    /// - Binding untouched and bound: the row's binding and env as they are
+    ///   now (the fields aren't shown), minus a URL left in
+    ///   `DEEPSEEK_ACP_PROVIDER`.
+    /// - Custom (or nothing bound): the key and endpoint are one unit —
+    ///   left alone → the server's now; edited → the user's pair, unless the
+    ///   server's pair changed since the panel opened, which stops for review
+    ///   (never a key rotated elsewhere beside an endpoint typed here;
+    ///   `overwriteFields` writes the user's). Unbinding writes only what was
+    ///   typed: the stored pair is the provider's copy.
+    /// - A provider: its Anthropic Messages endpoint (checked as a typed one
+    ///   is); a new provider writes that endpoint and drops the stored key
+    ///   (the launch resolves the provider's own); the model is the raw
+    ///   env's `DEEPSEEK_ACP_MODEL`.
+    /// Custom or provider: a binding conflict when the binding changed
+    /// elsewhere since the panel opened (unless `overwriteBinding`).
+    static func planDeepSeek(_ save: DeepSeekSave, latest: AcpAgentInfo, overwriteBinding: Bool,
+                             overwriteFields: Bool, backend: AgentSettingsBackend) async throws -> PanelPlan {
+        let latestEnv = latest.env ?? [:]
+        let saved = latest.savedBinding
+        func custom() throws -> PanelPlan {
+            let unbinding = saved != nil || save.bindingOrigin != nil
+            let edited = !save.draftApiKey.sameBytes(save.openedApiKey) || !save.draftBaseUrl.sameBytes(save.openedBaseUrl)
+            let latestKey = latestEnv[DeepSeekEnvKeys.apiKey] ?? ""
+            let latestUrl = latestEnv[DeepSeekEnvKeys.baseUrl] ?? ""
+            let key: String, url: String
+            if unbinding || edited {
+                if !unbinding, !overwriteFields,
+                   !latestKey.sameBytes(save.openedApiKey) || !latestUrl.sameBytes(save.openedBaseUrl) {
+                    return .fieldsConflict
+                }
+                (key, url) = (save.draftApiKey, save.draftBaseUrl)
+            } else {
+                (key, url) = (latestKey, latestUrl)
+            }
+            guard DeepSeekConfig.isValidBaseUrl(url) else { throw OpError(message: DeepSeekSave.invalidUrlMessage) }
+            return .write(PanelWrite(env: DeepSeekConfig.buildEnv(latestEnv, apiKey: key, baseUrl: url), binding: nil))
+        }
+        switch save.binding {
+        case .untouched:
+            if let saved { return .write(PanelWrite(env: DeepSeekConfig.dropLegacyProvider(latestEnv), binding: saved)) }
+            return try custom()
+        case .custom:
+            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
+            return try custom()
+        case .provider(let id):
+            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
+            guard DeepSeekConfig.speaksAnthropicMessages(save.agentVersion) else {
+                throw OpError(message: DeepSeekSave.oldAdapterMessage)
+            }
+            let providers = try await backend.listModelProviders()
+            guard let provider = providers.first(where: { $0.id == id }), provider.schema == .v2 else {
+                throw OpError(message: String(localized: "The selected model provider no longer exists. Pick another one."))
+            }
+            guard let url = ProviderBinding.endpointUrl(provider, DeepSeekConfig.providerProtocol) else {
+                throw OpError(message: String(localized: "The bound provider no longer serves a format this agent speaks. Pick another provider."))
+            }
+            guard DeepSeekConfig.isValidBaseUrl(url) else { throw OpError(message: DeepSeekSave.invalidUrlMessage) }
+            let wire = DeepSeekConfig.providerProtocol.wire
+            var env = DeepSeekConfig.dropLegacyProvider(latestEnv)
+            if !(saved?.providerId == id && saved?.protocol == wire) {
+                env[DeepSeekEnvKeys.baseUrl] = DeepSeekConfig.stripTrailingSlashes(url.trimmingCharacters(in: .whitespacesAndNewlines))
+                env.removeValue(forKey: DeepSeekEnvKeys.apiKey)
+            }
+            let model = latestEnv[DeepSeekEnvKeys.model]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .write(PanelWrite(env: env, binding: ProviderBindingArgs(
+                providerId: id, protocol: wire, model: (model?.isEmpty ?? true) ? nil : model)))
+        }
+    }
+
     /// Install the `uv` runtime (the `install_uv` preflight fix for uvx agents).
     @discardableResult
     func runUvInstall(_ agentType: AgentType) async -> Bool {
@@ -642,3 +964,88 @@ final class AgentsSettingsModel {
         }
     }
 }
+
+// MARK: - Panel saves
+
+/// What an Antigravity panel save asks for: the form as the panel opened
+/// (from the row then) and as it is now — only the fields that differ are
+/// the user's — and the binding.
+struct AntigravitySave: Sendable, Equatable {
+    var opened: AntigravityFormValues
+    var draft: AntigravityFormValues
+    /// The binding the panel opened with (to tell a change made elsewhere).
+    var bindingOrigin: ProviderBindingArgs?
+    var binding: Binding
+
+    enum Binding: Sendable, Equatable {
+        /// Nothing about the source edited: the row's binding as it is now.
+        case untouched
+        /// Google: unbind, or stay unbound with the Google fields edited.
+        case google
+        /// Bind this provider in the picked format (nil = the stored one /
+        /// the first served). `levels` = the user's edited rows; nil = not
+        /// edited (the stored rows, else the provider's models).
+        case provider(id: Int, protocolChoice: String?, levels: [AntigravityModelLevels]?)
+    }
+
+    /// The binding edit a panel's state makes:
+    /// - Google: untouched while nothing was bound and no Google field
+    ///   changed; else `.google` (unbinding, or Google edits that a binding
+    ///   made elsewhere meanwhile must not silently swallow).
+    /// - A provider: untouched while it is the one opened with, in the same
+    ///   stored format, with the levels left alone — and that format still
+    ///   served (`staleFormat`); else bind it in the format it would talk now.
+    static func bindingEdit(toProvider: Bool, openedBinding: ProviderBindingArgs?, provider: ModelProviderInfo?,
+                            protocolChoice: String?, levels: [AntigravityModelLevels]?,
+                            googleChanged: Bool) -> Binding {
+        guard toProvider else {
+            return openedBinding == nil && !googleChanged ? .untouched : .google
+        }
+        guard let provider else { return .untouched }
+        let effective = ProviderBinding.effectiveProtocol(.antigravity, provider, stored: protocolChoice)
+        if openedBinding?.providerId == provider.id, protocolChoice == openedBinding?.protocol, levels == nil,
+           !staleFormat(openedBinding: openedBinding, provider: provider) {
+            return .untouched
+        }
+        return .provider(id: provider.id, protocolChoice: effective?.wire ?? protocolChoice, levels: levels)
+    }
+
+    /// The binding opened with stores a format its provider no longer serves
+    /// (while it serves another Antigravity talks).
+    static func staleFormat(openedBinding: ProviderBindingArgs?, provider: ModelProviderInfo?) -> Bool {
+        guard let openedBinding, let provider, provider.id == openedBinding.providerId,
+              let effective = ProviderBinding.effectiveProtocol(.antigravity, provider, stored: openedBinding.protocol)
+        else { return false }
+        return effective.wire != openedBinding.protocol
+    }
+}
+
+/// What a DeepSeek panel save asks for.
+struct DeepSeekSave: Sendable, Equatable {
+    /// The deepseek-acp release the panel judged (installed, else pinned):
+    /// only 0.10.0 on talks a provider's Anthropic Messages endpoint.
+    var agentVersion: String? = nil
+    var openedApiKey: String
+    var openedBaseUrl: String
+    var draftApiKey: String
+    var draftBaseUrl: String
+    var bindingOrigin: ProviderBindingArgs?
+    var binding: Binding
+
+    enum Binding: Sendable, Equatable {
+        case untouched
+        /// The typed key and endpoint (unbinds a provider).
+        case custom
+        /// This provider's Anthropic Messages endpoint.
+        case provider(id: Int)
+    }
+
+    static var oldAdapterMessage: String {
+        String(localized: "This deepseek-acp release speaks OpenAI Chat Completions, not a provider's Anthropic Messages endpoint. Upgrade it to 0.10.0 or later to bind a model provider.")
+    }
+
+    static var invalidUrlMessage: String {
+        String(localized: "Enter a full http(s) URL with no query string, for example https://api.deepseek.com/anthropic")
+    }
+}
+
