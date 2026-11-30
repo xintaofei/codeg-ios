@@ -34,6 +34,9 @@ final class AntigravityLoginModel {
     private(set) var outcome: AntigravityLoginOutcome?
     /// A start / finish is in flight.
     private(set) var busy = false
+    /// A code is with the server: the link's deadline no longer applies —
+    /// the server took the attempt and exchanges the code to its verdict.
+    private(set) var finishing = false
     /// Why the last start didn't produce a link.
     private(set) var startError: String?
 
@@ -135,7 +138,13 @@ final class AntigravityLoginModel {
         }
         let mine = attempt
         busy = true
-        defer { if attempt == mine { busy = false } }
+        finishing = true
+        defer {
+            if attempt == mine {
+                busy = false
+                finishing = false
+            }
+        }
         do {
             let result = try await backend.antigravityLoginFinish(handle: pending.start.handle, redirect: code)
             guard attempt == mine, stillCurrent(pending.snapshot) else { return }
@@ -154,6 +163,7 @@ final class AntigravityLoginModel {
     func cancel() async {
         guard let handle = pending?.start.handle else { return }
         attempt += 1
+        finishing = false
         pending = nil
         redirect = ""
         outcome = nil
@@ -168,6 +178,7 @@ final class AntigravityLoginModel {
     func abandon() {
         attempt += 1
         busy = false
+        finishing = false
         redirect = ""
         outcome = nil
         guard let handle = pending?.start.handle else { return }
@@ -177,10 +188,12 @@ final class AntigravityLoginModel {
         }
     }
 
-    /// The link ran out: back to the start (the server has ended it).
+    /// The link ran out while waiting for a code: back to the start (the
+    /// server has ended it). Not while a code is being exchanged — one sent
+    /// in time gets its verdict, however long the exchange takes.
     @discardableResult
     func expireIfNeeded() -> Bool {
-        guard let pending, now() >= pending.expiresAt else { return false }
+        guard let pending, !finishing, now() >= pending.expiresAt else { return false }
         abandon()
         startError = String(localized: "The sign-in link expired. Get a new link.")
         return true

@@ -13,7 +13,12 @@ actor FakeAntigravityLogin: AntigravityLoginBackend {
     var startResult: Result<AntigravityLoginStart, APIError>
     var finishResult: Result<AntigravityLoginOutcome, APIError> = .success(.init(signedIn: true, message: nil, retryable: false))
     var holdStart = false
+    var holdFinish = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var finishWaiting: [CheckedContinuation<Void, Never>] = []
+
+    func set(holdFinish: Bool) { self.holdFinish = holdFinish }
+    func releaseFinish() { finishWaiting.forEach { $0.resume() }; finishWaiting = [] }
 
     init(endpoint: ServerEndpoint? = nil, handle: String = "h1") {
         serverEndpoint = endpoint
@@ -34,6 +39,7 @@ actor FakeAntigravityLogin: AntigravityLoginBackend {
 
     func antigravityLoginFinish(handle: String, redirect: String) async throws -> AntigravityLoginOutcome {
         finishes.append(AntigravityLoginFinishBody(handle: handle, redirect: redirect))
+        if holdFinish { await withCheckedContinuation { finishWaiting.append($0) } }
         return try finishResult.get()
     }
 
@@ -124,6 +130,29 @@ private struct HealthDown: Error {}
         #expect(login.startError != nil)
         await eventually { await fake.cancels == ["h1"] }
         #expect(await fake.cancels == ["h1"])
+    }
+
+    /// A code sent just before the deadline: the server took it and keeps
+    /// exchanging past the five minutes — its verdict is shown, not "expired".
+    @Test func aCodeSentInTimeGetsItsVerdictPastTheDeadline() async {
+        let caps = await capabilities("0.50.1")
+        let fake = FakeAntigravityLogin()
+        await fake.set(holdFinish: true)
+        let clock = Clock()
+        let login = AntigravityLoginModel(backend: fake, capabilities: caps, now: { clock.now })
+        await login.start(method: .oauthPersonal)
+        clock.now += 299
+        login.redirect = "code"
+        let finishing = Task { await login.finish() }
+        await eventually { await fake.finishes.count == 1 }
+        clock.now += 60
+        #expect(!login.expireIfNeeded())
+        #expect(login.pending != nil)
+        await fake.releaseFinish()
+        await finishing.value
+        #expect(login.outcome?.signedIn == true)
+        #expect(login.startError == nil)
+        #expect(await fake.cancels.isEmpty)
     }
 
     @Test func handsThePastedAddressBackWithTheHandleItWasIssuedFor() async {
