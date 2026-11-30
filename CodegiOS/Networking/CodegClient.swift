@@ -528,6 +528,12 @@ struct CodegClient: Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            // The caller's task was cancelled (a screen left): that is not a
+            // network failure, and must not be handled as one — a send rolls
+            // back on a failure, but not on its own cancellation.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                throw CancellationError()
+            }
             throw APIError.transport((error as? URLError)?.localizedDescription ?? error.localizedDescription)
         }
 
