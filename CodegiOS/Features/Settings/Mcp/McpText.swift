@@ -260,7 +260,7 @@ enum McpText {
     static let enabledFlags: Set<String> = ["enabled", "disabled", "enable", "disable", "isActive", "active"]
 
     /// The codes whose `detail` is technical text worth showing (an OS or
-    /// parser error, a lock path) — scrubbed by `safeDetail`. Every other
+    /// parser error, a lock path) — of which only the position is shown. Every other
     /// code's detail is either already in its message or a value echoed from
     /// the file (a type, a name), and is never shown on its own.
     static let codesWithTechnicalDetail: Set<String> = [
@@ -270,29 +270,18 @@ enum McpText {
     ]
 
     /// The detail to show under an issue — only for
-    /// `codesWithTechnicalDetail`, and only its structure: the line and
-    /// column it points at and the paths it names. Never the parser's or the
-    /// OS's own text, which can quote the file (a duplicate key's message
-    /// repeats the key, a URL with credentials included).
+    /// `codesWithTechnicalDetail`, and only the line and column it points at.
+    /// Nothing else is taken from the parser's or the OS's text: it can quote
+    /// the file (a repeated key, an unterminated `"Bearer /token…` that looks
+    /// like a path). Paths come only from the issue's own fields, in its
+    /// message.
     static func shownDetail(code: String, _ detail: String?) -> String? {
-        guard codesWithTechnicalDetail.contains(code), let detail else { return nil }
-        var parts: [String] = []
-        if let line = firstNumber(after: "line", in: detail) {
-            if let column = firstNumber(after: "column", in: detail) {
-                parts.append(String(localized: "line \(line), column \(column)"))
-            } else {
-                parts.append(String(localized: "line \(line)"))
-            }
+        guard codesWithTechnicalDetail.contains(code), let detail,
+              let line = firstNumber(after: "line", in: detail) else { return nil }
+        if let column = firstNumber(after: "column", in: detail) {
+            return String(localized: "line \(line), column \(column)")
         }
-        if let re = try? NSRegularExpression(pattern: #"(?:(?<=\s)|(?<=^)|(?<=[`'"(]))(~?/[^\s`'"(),;:]+)"#) {
-            let range = NSRange(detail.startIndex..., in: detail)
-            for match in re.matches(in: detail, range: range) {
-                guard let r = Range(match.range(at: 1), in: detail) else { continue }
-                let path = String(detail[r])
-                if !parts.contains(path) { parts.append(path) }
-            }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return String(localized: "line \(line)")
     }
 
     private static func firstNumber(after word: String, in text: String) -> Int? {
@@ -300,37 +289,6 @@ enum McpText {
               let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let r = Range(m.range(at: 1), in: text) else { return nil }
         return Int(text[r])
-    }
-
-    /// An issue's technical `detail`, fit to show: a parser's source
-    /// excerpt (`3 | token = "…"` and the `^^^` under it) is dropped — it can
-    /// quote a secret straight from the file — and what still looks like a
-    /// credential is masked (a bearer / basic / token value, a known key
-    /// prefix, a `secret_name = value` pair). Codes, messages, line and
-    /// column, and paths stay. Nil when nothing is left.
-    static func safeDetail(_ detail: String?) -> String? {
-        guard let detail else { return nil }
-        let kept = detail.components(separatedBy: .newlines).filter { line in
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty { return false }
-            // A gutter (`|`, `3 |`) or caret line from a TOML / JSON / YAML parser.
-            if t.range(of: #"^\d*\s*\|"#, options: .regularExpression) != nil { return false }
-            if t.range(of: #"^[\^~\s]+$"#, options: .regularExpression) != nil { return false }
-            return true
-        }
-        var text = kept.joined(separator: "\n")
-        let rules: [(String, String)] = [
-            (#"(?i)\b(bearer|basic|token)\s+[^\s"',;]+"#, "$1 \(McpSecrets.mask)"),
-            (#"(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_\-]+"#, McpSecrets.mask),
-            (#"(?i)\b([\w.-]*(?:key|token|secret|passw(?:or)?d|credential|auth|cookie)[\w.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|(?:(?i:bearer|basic|token)\s+)?[^\s,;]+)"#,
-             "$1$2\(McpSecrets.mask)"),
-        ]
-        for (pattern, template) in rules {
-            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            text = re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
     }
 
     /// A request that never reached the engine (a non-2xx answer).

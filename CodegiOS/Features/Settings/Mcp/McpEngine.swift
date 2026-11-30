@@ -722,8 +722,10 @@ enum McpDrift {
     /// op (a remove, a set over an entry that's there). A file can change in
     /// a way the inventory doesn't show — Codex's `[mcp.servers.fs]` added
     /// beside a listed `[mcp_servers.fs]` — and a remove over the new basis
-    /// deletes both. Such a change (basis moved, no listed entry of the agent
-    /// did) needs the user's say before the newer basis is used.
+    /// deletes both. ANY move of that basis since the dialog opened needs the
+    /// user's say for that agent and key before the newer basis is used:
+    /// another entry visibly edited in the same file doesn't explain away a
+    /// shadowed one.
     enum Depth: Hashable, Sendable { case definition, entry, file }
 
     struct Target: Hashable, Sendable {
@@ -748,10 +750,7 @@ enum McpDrift {
         })
     }
 
-    /// Every entry the inventory lists for `agent`, whole.
-    private static func listed(_ inventory: McpInventory, _ agent: McpAppType) -> [String]? {
-        inventory.agents.first(where: { $0.agent == agent }).map { $0.entries.map(whole) }
-    }
+
 
     /// The whole entry, every field the inventory reports.
     private static func whole(_ entry: McpEntry) -> String {
@@ -784,11 +783,9 @@ enum McpDrift {
     }
 
     /// The targets whose state now differs from `baseline`, with the state
-    /// they have now (what "keep my version" accepts). A `file` target
-    /// counts only when the inventory can't account for the move — the basis
-    /// changed while every entry listed for the agent stayed as it was in
-    /// `opened` — and, for a set, only over an entry that's there (a set that
-    /// creates replaces nothing).
+    /// they have now (what "keep my version" accepts). A `file` target counts
+    /// for a remove, and for a set only over an entry that's there (a set
+    /// that creates replaces nothing).
     static func changes(_ ops: [McpOp], baseline: (Target) -> State, opened: McpInventory?,
                         now: McpInventory) -> [Target: State] {
         var out: [Target: State] = [:]
@@ -804,7 +801,6 @@ enum McpDrift {
                    state(now, Target(agent: target.agent, key: target.key, depth: .definition)).value?.isEmpty ?? true {
                     continue
                 }
-                if let opened, listed(opened, target.agent) != listed(now, target.agent) { continue }
             }
             out[target] = current
         }

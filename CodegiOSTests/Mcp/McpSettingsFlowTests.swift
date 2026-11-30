@@ -229,8 +229,25 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(await server.applies.isEmpty)
     }
 
-    /// Changes to entries the dialog doesn't touch are not its business.
-    @Test func otherEntriesChangingDontStopIt() async throws {
+    /// Round 3 #2: any move of the file's basis needs the user's say for a
+    /// remove — another entry visibly edited in the same file doesn't
+    /// explain away a shadowed `[mcp.servers.fs]` added beside it.
+    @Test func aVisibleEditDoesntExplainABasisMove() async throws {
+        let server = McpServerStub(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine)])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.mine),
+                                                                         McpEntry(key: "other", definition: Self.theirs)])]))
+        await model.load()
+        await model.review(flow, build: { _ in McpOps.remove("fs", [.codex]) })
+        #expect(flow.driftedTargets == [McpDrift.Target(agent: .codex, key: "fs", depth: .file)])
+        #expect(await server.applies.isEmpty)
+    }
+
+    /// A rename, or a switch, isn't destructive: a file that moved under
+    /// them is the engine's basis check, not a question.
+    @Test func aBasisMoveDoesntStopARename() async throws {
         let server = McpServerStub(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine)])]))
         let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
         await model.load()
@@ -239,7 +256,7 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
                                                                          McpEntry(key: "other", definition: Self.theirs)])]))
         await model.load()
         await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
-        await model.review(flow, build: { _ in McpOps.remove("fs", [.codex]) })
+        await model.review(flow, build: { _ in McpOps.rename("fs", to: "files", [.codex]) })
         #expect(flow.notice == nil)
         #expect(await server.applies.count == 1)
     }
@@ -336,9 +353,9 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         let hidden = Self.inventory([Self.row(.codex, basis: "b2", [entry])])
         #expect(McpDrift.changedAgents(McpOps.set("fs", Self.theirs, [.codex]), opened: opened, now: hidden) == [.codex])
         #expect(McpDrift.changedAgents(McpOps.set("new", Self.theirs, [.codex]), opened: opened, now: hidden).isEmpty)
-        // A move the list does show (another entry) is accounted for.
+        // A move the list does show (another entry) still asks, for a remove.
         let shown = Self.inventory([Self.row(.codex, basis: "b2", [entry, McpEntry(key: "other", definition: Self.theirs)])])
-        #expect(McpDrift.changedAgents(McpOps.remove("fs", [.codex]), opened: opened, now: shown).isEmpty)
+        #expect(McpDrift.changedAgents(McpOps.remove("fs", [.codex]), opened: opened, now: shown) == [.codex])
     }
 
     // MARK: Engine refused without /health (round 2 #5)

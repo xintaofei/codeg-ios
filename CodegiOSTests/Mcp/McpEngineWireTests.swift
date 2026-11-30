@@ -155,23 +155,21 @@ import Testing
         #expect(McpPaste.choices(snippet) == [McpPasteChoice(name: "", chosen: false)])
     }
 
-    /// Review #4: an issue's detail never shows a parser's source excerpt or
-    /// a credential; the message, position and paths stay.
-    @Test func detailsAreScrubbed() {
+    /// An issue's detail is shown only as the line and column it points
+    /// at — never text from it, not even what looks like a path: an
+    /// unterminated `"Bearer /demo-token` reads like one.
+    @Test func detailsShowOnlyThePosition() {
         let toml = """
         TOML parse error at line 3, column 9
           |
-        3 | token = "ghp_abcdef"
+        3 | Authorization = "Bearer /demo-token
           |         ^
         invalid string in /h/.codex/config.toml
         """
-        #expect(McpText.safeDetail(toml) == "TOML parse error at line 3, column 9\ninvalid string in /h/.codex/config.toml")
-        #expect(McpText.safeDetail("request failed: Authorization: Bearer abc.def") == "request failed: Authorization: ••••••••")
-        #expect(McpText.safeDetail("sent Bearer abc to the gateway") == "sent Bearer •••••••• to the gateway")
-        #expect(McpText.safeDetail("api_key = \"s3cret\" rejected") == "api_key = •••••••• rejected")
-        #expect(McpText.safeDetail("value sk-live-123 refused") == "value •••••••• refused")
-        #expect(McpText.safeDetail("EACCES: /h/.gemini/settings.json") == "EACCES: /h/.gemini/settings.json")
-        #expect(McpText.safeDetail("  |\n  ^^^ ") == nil)
+        #expect(McpText.shownDetail(code: "invalid_toml", toml) == String(localized: "line \(3), column \(9)"))
+        #expect(McpText.shownDetail(code: "invalid_json", "expected value at line 4") == String(localized: "line \(4)"))
+        #expect(McpText.shownDetail(code: "io_error", "EACCES: /h/.gemini/settings.json") == nil)
+        #expect(McpText.shownDetail(code: "write_failed", "Bearer /demo-token") == nil)
     }
 
     /// "Use it as read" covers only the exact input and reading shown.
@@ -196,7 +194,7 @@ import Testing
         #expect(McpText.shownDetail(code: "unsupported_type", leaky.detail) == nil)
         #expect(McpText.shownDetail(code: "rejected_by_agent", "streamable") == nil)
         #expect(McpText.shownDetail(code: "invalid_toml", "TOML parse error at line 1, column 2\n1 | token = \"x\"\n  | ^")
-            == "line 1, column 2")
+            == String(localized: "line \(1), column \(2)"))
     }
 
     /// Round 2 #3: messages are fixed per code; values echoed from the file
@@ -218,10 +216,7 @@ import Testing
         #expect(McpText.issue(McpIssue(code: "container_invalid", detail: "mcpServers"), .file).contains("mcpServers"))
         #expect(McpText.issue(McpIssue(code: "unsupported_type", detail: "streamableHttp"), .entry).contains("streamableHttp"))
         let parser = "TOML parse error at line 2, column 1\n2 | [mcp_servers.\"https://u:p@h\"]\nduplicate key `https://u:p@h` in /h/.codex/config.toml"
-        let shown = McpText.shownDetail(code: "invalid_toml", parser)
-        #expect(shown?.contains("/h/.codex/config.toml") == true)
-        #expect(shown?.contains("u:p") == false)
-        #expect(shown?.contains("2") == true)
+        #expect(McpText.shownDetail(code: "invalid_toml", parser) == String(localized: "line \(2), column \(1)"))
         #expect(McpText.shownDetail(code: "invalid_json", "expected value") == nil)
     }
 }

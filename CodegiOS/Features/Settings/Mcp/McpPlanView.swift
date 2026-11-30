@@ -145,7 +145,7 @@ struct McpResultView: View {
                 .font(.caption).foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
             // Never the raw detail: a parser's source excerpt can quote a
-            // secret from the file (`McpText.safeDetail`).
+            // secret from the file; only its line and column (`McpText.shownDetail`).
             if let detail = McpText.shownDetail(code: issue.code, issue.detail) {
                 Text(verbatim: detail).font(.mono(10)).foregroundStyle(Theme.textTertiary)
                     .lineLimit(3).textSelection(.enabled)
