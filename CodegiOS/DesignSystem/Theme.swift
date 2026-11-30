@@ -82,6 +82,14 @@ enum Theme {
         dark: Color(red: 0.96, green: 0.74, blue: 0.36)
     )
 
+    /// "The agent is waiting on you" (desktop `statusAwaiting`, violet): a
+    /// permission, a question or a plan approval nobody has answered yet. Not
+    /// accent-driven, so it can't be mistaken for a selection.
+    static let awaiting = Color(
+        light: Color(red: 0.49, green: 0.30, blue: 0.86),
+        dark: Color(red: 0.72, green: 0.60, blue: 0.98)
+    )
+
     // Accent — resolves the selected `AccentPalette` from the trait collection,
     // honoring light/dark per palette. A single dynamic color: no mutable global,
     // no per-call-site change, updates live when `\.codegAccent` is set.

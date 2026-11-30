@@ -105,12 +105,33 @@ struct NodeBody: View {
 private struct UserNodeBody: View {
     let turn: MessageTurn
 
+    /// The message's text, for Copy and Ask.
+    private var text: String { EditResend.originalText(of: turn) }
+
     var body: some View {
+        bubble
+            // Long-press: Copy, and — where the screen offers them — Edit
+            // message and Ask about this. The menu takes the gesture the
+            // system's text selection had, so Copy is among its items.
+            .contextMenu {
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button {
+                        UIPasteboard.general.string = text
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                }
+                EditMessageMenuItem(turn: turn)
+                AskMenuItem(text: text)
+            }
+    }
+
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(turn.blocks.enumerated()), id: \.offset) { index, block in
                 switch block {
                 case .text(let text):
-                    MarkdownText(raw: text)
+                    MarkdownText(raw: text, selectable: false)
                         .multilineTextAlignment(.leading)
                 case .image(let image):
                     InlineImageView(image: image, caption: nil)
@@ -125,6 +146,7 @@ private struct UserNodeBody: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.accent.opacity(0.14), in: UserBubbleShape())
         .overlay(UserBubbleShape().strokeBorder(Theme.accent.opacity(0.30), lineWidth: 0.75))
+        .contentShape(.contextMenuPreview, UserBubbleShape())
     }
 }
 
@@ -257,6 +279,7 @@ private struct TurnFooter: View {
             if let forkPoint {
                 ForkReplyButton(point: forkPoint)
             }
+            AskReplyButton(text: copyText)
             Spacer(minLength: 8)
             if let model = turn.model, !model.isEmpty {
                 Text(model)

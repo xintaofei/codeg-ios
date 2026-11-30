@@ -25,6 +25,8 @@ struct SessionDetailView: View {
     @State private var renameText = ""
     @State private var showDetails = false
     @State private var showDeleteConfirm = false
+    /// "…" → Convert to normal conversation, asking first.
+    @State private var showConvertAsk = false
     /// What the project-trust sheet is showing, captured when it opens.
     @State private var piTrustSheet: PiTrustSheetInput?
     /// The message navigator ("…" → Messages).
@@ -58,7 +60,21 @@ struct SessionDetailView: View {
     private var navTitle: Text {
         if let t = model.summary?.trimmedTitle { return Text(verbatim: t) }
         if model.summary != nil { return Text("Untitled session") }
+        if model.isAskDraft { return Text("New question") }
         return model.isNewSession ? Text("New Task") : Text("Session")
+    }
+
+    /// The line under the title: what the agent waits on the user for — in
+    /// view even when its card is scrolled out of mind — else that this is an
+    /// ask conversation.
+    private var headerSubtitle: TitleSubtitle? {
+        if let kind = model.awaitingKind {
+            return TitleSubtitle(text: Text(kind.label), icon: "hand.raised.fill", tint: Theme.awaiting)
+        }
+        if model.summary?.isAsk == true || model.isAskDraft {
+            return TitleSubtitle(text: Text("Ask conversation"), icon: "questionmark.bubble", tint: Theme.textSecondary)
+        }
+        return nil
     }
 
     /// The chips under the title: the conversation's tags and branch, resolved
@@ -79,6 +95,7 @@ struct SessionDetailView: View {
     private var titleWithTagsHeader: some View {
         TitleWithTagsHeader(
             title: navTitle,
+            subtitle: headerSubtitle,
             tags: headerTags,
             onEditTags: model.canEditTags ? { tagging = model.summary } : nil
         )
@@ -94,7 +111,7 @@ struct SessionDetailView: View {
         .toolbar {
             // A tagged conversation's title carries its chips beneath it (web
             // `ConversationHeaderTags`); an untagged one keeps the system title.
-            if !headerTags.isEmpty {
+            if !headerTags.isEmpty || headerSubtitle != nil {
                 // iOS 26 draws a shared glass plate behind toolbar items; the
                 // chips sit on the bare bar. Earlier systems have no plate.
                 if #available(iOS 26.0, *) {
@@ -118,7 +135,9 @@ struct SessionDetailView: View {
                             availableAgents: model.availableAgents,
                             selectedAgent: model.agentTypeForUI,
                             onSelectAgent: { model.selectAgent($0) },
-                            availableFolders: model.availableFolders,
+                            // An ask runs where the conversation it asks from does.
+                            availableFolders: model.isAskDraft ? (model.folder.map { [$0] } ?? [])
+                                                               : model.availableFolders,
                             selectedFolder: model.folder,
                             onSelectFolder: { model.selectFolder($0) }
                         ) : nil,
@@ -153,7 +172,8 @@ struct SessionDetailView: View {
                             onDelete: { showDeleteConfirm = true },
                             onShowMessages: { showMessages = true },
                             onEditTags: { tagging = model.summary },
-                            onMove: { moving = model.summary }
+                            onMove: { moving = model.summary },
+                            onConvertAsk: { showConvertAsk = true }
                         )
                     }
                 }
@@ -174,11 +194,20 @@ struct SessionDetailView: View {
         } message: {
             Text("“\(model.summary?.displayTitle ?? "This session")” will be permanently deleted. This can't be undone.")
         }
+        .alert("Convert to a normal conversation?", isPresented: $showConvertAsk) {
+            Button("Cancel", role: .cancel) { }
+            Button("Convert") { Task { await model.convertAskToRegular() } }
+        } message: {
+            Text("“\(model.summary?.displayTitle ?? "This conversation")” will be unlinked from the conversation it was asked from and listed as a normal conversation. This can't be undone.")
+        }
+        .closesOnServerIdentityChange($showConvertAsk)
         .sheet(isPresented: $showDetails) {
             if let summary = model.summary {
-                SessionDetailsSheet(summary: summary, stats: model.sessionStats, folder: model.folder)
+                SessionDetailsSheet(summary: summary, stats: model.sessionStats, folder: model.folder,
+                                    client: client, showsAsks: model.canAskFromHere && !summary.isAsk)
             }
         }
+        .closesOnServerIdentityChange($showDetails)
         .sheet(isPresented: $showMessages) {
             MessageNavigatorSheet(model: model)
         }
@@ -241,6 +270,9 @@ struct SessionDetailView: View {
         .richBlockViewers()
         // "Fork from here" for the replies' footers, and its confirmation.
         .modifier(ReplyForkChrome(model: model))
+        // "Edit message" and "Ask about this", their sheets, and the
+        // conversation links an ask's mention makes.
+        .modifier(EditAndAskChrome(model: model, onOpenSession: onOpenSession))
         // `onAppear`/`onDisappear` are the lifetime pair: both run synchronously
         // and only when the view really appears/disappears — including when this
         // screen pushes another route over itself, which keeps the same `@State`
@@ -549,8 +581,16 @@ private struct TagDefinitionsLoader: ViewModifier {
 /// phone's bar has no room beside it). The branch first, then as many tags as
 /// fit — three, two, one — and the rest as "+N". Tapping the chips opens the
 /// tag picker, as the web header's do.
+/// A line under the nav-bar title.
+private struct TitleSubtitle {
+    let text: Text
+    let icon: String
+    let tint: Color
+}
+
 private struct TitleWithTagsHeader: View {
     let title: Text
+    var subtitle: TitleSubtitle? = nil
     let tags: RowTags
     /// Nil where the tags can't be edited from here.
     let onEditTags: (() -> Void)?
@@ -562,7 +602,17 @@ private struct TitleWithTagsHeader: View {
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if let onEditTags {
+            if let subtitle {
+                Label { subtitle.text } icon: { Image(systemName: subtitle.icon) }
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(subtitle.tint)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+            }
+            if tags.isEmpty {
+                EmptyView()
+            } else if let onEditTags {
                 Button(action: onEditTags) { chips }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("Edit tags"))
@@ -657,6 +707,7 @@ private struct NewSessionHeaderCard: View {
 /// just after the agent avatar once the conversation is server-linked.
 private struct SessionActionsMenu: View {
     let model: SessionDetailViewModel
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
     let onRename: () -> Void
     let onShowDetails: () -> Void
     let onDelete: () -> Void
@@ -666,6 +717,8 @@ private struct SessionActionsMenu: View {
     var onEditTags: () -> Void = {}
     /// Opens "Move to…".
     var onMove: () -> Void = {}
+    /// Asks before converting an ask to a normal conversation.
+    var onConvertAsk: () -> Void = {}
 
     var body: some View {
         Menu {
@@ -712,6 +765,13 @@ private struct SessionActionsMenu: View {
                 }
                 .disabled(!model.canMoveNow)
             }
+            // An ask conversation; closed in place by the server's 501.
+            if model.canConvertAsk, capabilities?.shows(.askConversations) == true {
+                Button(action: onConvertAsk) {
+                    Label("Convert to normal conversation", systemImage: "arrow.up.right.square")
+                }
+                .disabled(model.isConvertingAsk)
+            }
             Divider()
             Button(role: .destructive, action: onDelete) {
                 Label("Delete", systemImage: "trash")
@@ -734,7 +794,12 @@ private struct SessionDetailsSheet: View {
     let summary: ConversationSummary
     let stats: SessionStats?
     let folder: FolderDetail?
+    let client: CodegClient
+    /// List the asks filed under this conversation (not from an ask or a
+    /// sub-session).
+    var showsAsks = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openCodegConversation) private var openConversation
 
     var body: some View {
         NavigationStack {
@@ -742,6 +807,12 @@ private struct SessionDetailsSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SessionHeaderView(summary: summary, stats: stats)
                     metadata
+                    if showsAsks, let openConversation {
+                        AskConversationsSection(client: client, conversationID: summary.id) { id in
+                            dismiss()
+                            openConversation(id)
+                        }
+                    }
                 }
                 .padding(16)
             }

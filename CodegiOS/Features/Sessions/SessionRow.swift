@@ -29,6 +29,16 @@ struct SessionRow: View {
     /// When set, the context menu offers "Move to…" — for a conversation that
     /// may move (a root regular or chat row).
     var onMove: (() -> Void)? = nil
+    @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
+
+    /// What the agent waits on the user for — known only for a conversation
+    /// a session screen of this app holds live right now (plan U11: no
+    /// snapshot polling for the lists).
+    private var awaiting: AwaitingKind? {
+        guard let identity = capabilities?.identity else { return nil }
+        return AttentionRegistry.shared.kind(baseURL: identity.baseURL, token: identity.token,
+                                             conversationID: conversation.id)
+    }
 
     var body: some View {
         if let onTap {
@@ -118,7 +128,7 @@ struct SessionRow: View {
         AgentAvatar(agent: conversation.agentType, size: 26)
             .overlay(alignment: .bottomTrailing) {
                 Circle()
-                    .fill(conversation.status.tint)
+                    .fill(awaiting == nil ? conversation.status.tint : Theme.awaiting)
                     .frame(width: 8, height: 8)
                     .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 1.5))
                     .offset(x: 1.5, y: 1.5)
@@ -127,7 +137,14 @@ struct SessionRow: View {
 
     @ViewBuilder
     private var trailing: some View {
-        if conversation.status.isLive {
+        if let awaiting {
+            Label(awaiting.label, systemImage: "hand.raised.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Theme.awaiting)
+                .lineLimit(1)
+                .fixedSize()
+        } else if conversation.status.isLive {
             LivePulse()
         } else {
             Text(RelativeTime.compact(from: conversation.updatedAt))

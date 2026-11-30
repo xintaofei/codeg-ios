@@ -39,6 +39,10 @@ final class ConnectionWatcher {
     /// state, so a frame the turn stream also delivered does no harm.
     var onSnapshot: (@MainActor (LiveSessionSnapshot) -> Void)?
     var onEvent: (@MainActor (AcpEvent) -> Void)?
+    /// The watched connection's socket dropped or detached (or the connection
+    /// is gone): what its last snapshot said may no longer hold until the next
+    /// attach restates it — the server may have come back as another version.
+    var onInterrupted: (@MainActor (String) -> Void)?
 
     /// Everything one watch needs, fixed when it is requested.
     private struct Target {
@@ -142,6 +146,7 @@ final class ConnectionWatcher {
                 // firehose `.channel` never arrives here.
                 break
             case .detached(let reason):
+                onInterrupted?(conn)
                 if reason == "connection_gone" {
                     // Terminal: whatever it listed died with it.
                     runs.connectionGone(conn)
@@ -154,6 +159,7 @@ final class ConnectionWatcher {
                 }
                 return
             case .closed:
+                onInterrupted?(conn)
                 // The connection outlives the socket: a dropped socket is a blip.
                 scheduleReconnect(target)
                 return

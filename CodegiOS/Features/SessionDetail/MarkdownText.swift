@@ -13,6 +13,10 @@ struct MarkdownText: View {
     /// accumulated reply (O(n²) main-actor work on long replies); the turn
     /// re-renders once with full Markdown when it finalizes.
     var plain: Bool = false
+    /// The system's text selection (long-press Copy / Share). Off where the
+    /// view's own long-press menu takes that gesture (a user message's, which
+    /// has Copy among its items).
+    var selectable: Bool = true
 
     var body: some View {
         // Live-streaming text (`plain`) renders verbatim and is skipped by the
@@ -23,7 +27,7 @@ struct MarkdownText: View {
             .font(font)
             .lineSpacing(Theme.Typography.messageLineSpacing)
             .foregroundStyle(color)
-            .textSelection(.enabled)
+            .modifier(SelectableText(enabled: selectable))
             .tint(Theme.accent)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -64,5 +68,18 @@ struct MarkdownText: View {
             cache.removeValue(forKey: evicted)
         }
         return parsed
+    }
+}
+
+/// `.textSelection`, switchable (its two settings are different types).
+private struct SelectableText: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.textSelection(.enabled)
+        } else {
+            content.textSelection(.disabled)
+        }
     }
 }

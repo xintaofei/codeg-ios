@@ -34,7 +34,9 @@ final class SessionDetailViewModel {
 
     /// The bound conversation id — fixed for an existing conversation; nil for
     /// a new task until the server links one.
-    private(set) var conversationID: Int?
+    private(set) var conversationID: Int? {
+        didSet { if conversationID != oldValue { syncAttention() } }
+    }
     /// The new-task payload (nil when opened on an existing conversation).
     private(set) var newRequest: NewSessionRequest?
 
@@ -196,6 +198,27 @@ final class SessionDetailViewModel {
     /// end and show nothing).
     private(set) var transcriptResetTick = 0
 
+    // MARK: Edit and resend
+
+    /// The latest word on `_session/rewind`, and which connection gave it:
+    /// the turn stream's or the idle watch's attach snapshot, or a
+    /// `rewind_supported` event. Cleared when that socket drops (a reconnect
+    /// may land on another server at the same address) and on teardown; the
+    /// next attach restates it. Only this decides whether an edit is offered
+    /// and whether `rewind` goes out (plan §2.1) — never the version.
+    private(set) var rewindReading: RewindReading?
+    /// An edit is on its way (from its checks to the server's answer).
+    private(set) var isEditing = false
+
+    // MARK: Server capabilities
+
+    /// The selected server's capabilities, set by the screen. Ask
+    /// conversations are version-gated (`ServerFeature.askConversations`).
+    @ObservationIgnored var capabilities: ServerCapabilities?
+
+    /// This screen's entries in ``AttentionRegistry``.
+    @ObservationIgnored private let attentionOwner = UUID()
+
     // MARK: Message navigator
     //
     // State for the "Messages" sheet (see the navigator extension at the end
@@ -243,7 +266,9 @@ final class SessionDetailViewModel {
 
     /// A pending permission request — or ExitPlanMode — awaiting the user's
     /// choice. Rendered as a card above the compose bar; nil when none is pending.
-    private(set) var pendingPermission: PendingPermission?
+    private(set) var pendingPermission: PendingPermission? {
+        didSet { syncAttention() }
+    }
     /// How this session's answered permission requests went, by tool call id,
     /// for the chips on their rows: the live `tool_approval` records and the
     /// snapshots' (`ActivityApproval.mergeToolApprovals`, which only ever adds
@@ -274,9 +299,13 @@ final class SessionDetailViewModel {
     /// back must not resend on it.
     private var moveTask: Task<Void, Never>?
     /// A pending `ask_user_question` awaiting the user's answers.
-    private(set) var pendingQuestion: PendingQuestion?
+    private(set) var pendingQuestion: PendingQuestion? {
+        didSet { syncAttention() }
+    }
     /// A pending Grok `exit_plan_mode` awaiting approve / request-changes / abandon.
-    private(set) var pendingPlanApproval: PendingPlanApproval?
+    private(set) var pendingPlanApproval: PendingPlanApproval? {
+        didSet { syncAttention() }
+    }
     /// Revision notes waiting to be sent as a follow-up prompt after a
     /// "request changes" decision (see ``answerPlanApproval(decision:feedback:)``).
     private var pendingPlanFollowUp: String?
@@ -678,6 +707,13 @@ final class SessionDetailViewModel {
     /// server links — so the very first reply streams like any other turn.
     convenience init(client: CodegClient, newSession request: NewSessionRequest) {
         self.init(client: client, mode: .new(request))
+        // An ask starts on the asking conversation's agent, with the passage
+        // already quoted in the composer for the question to follow.
+        if let ask = request.ask {
+            selectedAgent = ask.agentType
+            insertModel.agentType = ask.agentType
+            draft = ask.initialText
+        }
     }
 
     // MARK: - Derived
@@ -954,6 +990,8 @@ final class SessionDetailViewModel {
     /// else would restart it.
     func activate() {
         isTornDown = false
+        // Back on screen: a list row beside it may say what this one shows.
+        syncAttention()
         startLoad()
         scheduleReanchorIfIdle()
         loadFeedbackSetting()
@@ -1257,7 +1295,16 @@ final class SessionDetailViewModel {
         availableFolders = FolderVisibility.filterTopLevel(open)
             .sorted { $0.lastOpenedAt > $1.lastOpenedAt }
         if folder == nil {
-            folder = all.first { $0.id == preselectedFolderID } ?? availableFolders.first
+            if let ask = newRequest?.ask {
+                // Where the asking conversation's agent runs — never another
+                // folder standing in for it.
+                folder = all.first { $0.id == ask.folderID }
+                if folder == nil {
+                    notice = String(localized: "The conversation's folder is no longer available.")
+                }
+            } else {
+                folder = all.first { $0.id == preselectedFolderID } ?? availableFolders.first
+            }
         }
         currentBranch = folder?.gitBranch
         if selectedAgent == nil {
@@ -1287,7 +1334,7 @@ final class SessionDetailViewModel {
     /// Change the draft's folder before the first send. The folder is the agent's
     /// working dir, so a change likewise invalidates any resolved connection.
     func selectFolder(_ newFolder: FolderDetail) {
-        guard isDraftEditable, newFolder.id != folder?.id else { return }
+        guard isDraftEditable, !isAskDraft, newFolder.id != folder?.id else { return }
         folder = newFolder
         currentBranch = newFolder.gitBranch
         resetDraftConnection()
@@ -1565,16 +1612,22 @@ final class SessionDetailViewModel {
         case queue(QueuedPrompt)
         /// Written by the app itself (plan revision notes): it goes next.
         case generated
+        /// An edited message, replacing a sent one (`editUserTurn`): its
+        /// sheet holds the text and hears how it went — nothing goes back
+        /// into the composer or the queue.
+        case edit(EditSend)
     }
 
-    private func startSend(text: String, attachments sending: [Attachment], origin: SendOrigin) {
-        guard !isInFlight, !isForking, !isReapplyingConfig, !isMoving else { return }
+    @discardableResult
+    private func startSend(text: String, attachments sending: [Attachment], origin: SendOrigin) -> Bool {
+        guard !isInFlight, !isForking, !isReapplyingConfig, !isMoving else { return false }
         // A draft (no linked summary yet) needs a folder + agent before it can
         // connect; lock the pickers the moment its first send begins.
         if summary == nil {
+            if case .edit = origin { return false }
             guard folder != nil, selectedAgent != nil else {
                 notice = "Pick a folder and agent first."
-                return
+                return false
             }
             hasStartedFirstSend = true
         }
@@ -1598,6 +1651,11 @@ final class SessionDetailViewModel {
         var blocks: [ContentBlock] = []
         if !text.isEmpty { blocks.append(.text(text)) }
         blocks.append(contentsOf: sending.map { $0.optimisticBlock })
+        if case .edit(let edit) = origin {
+            // The original's images go again with the edited text.
+            blocks.append(contentsOf: edit.images.map { ContentBlock.image($0) })
+            isEditing = true
+        }
         let userTurn = MessageTurn(
             id: "pending-\(UUID().uuidString)",
             role: .user,
@@ -1634,9 +1692,14 @@ final class SessionDetailViewModel {
         sendTask = Task { [weak self] in
             await self?.runSend(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
+        return true
     }
 
     private func runSend(text: String, attachments sending: [Attachment], live: LiveTurn, userTurnID: String, origin: SendOrigin) async {
+        if case .edit(let edit) = origin {
+            await runEdit(edit, text: text, live: live, userTurnID: userTurnID)
+            return
+        }
         let clientMessageID = UUID().uuidString
         live.clientMessageId = clientMessageID
         do {
@@ -1735,6 +1798,9 @@ final class SessionDetailViewModel {
         if case .queue(let queued) = origin {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
+        } else if case .edit = origin {
+            // The sheet still holds the text.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         } else {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
         }
@@ -1756,6 +1822,11 @@ final class SessionDetailViewModel {
         switch origin {
         case .queue(let queued): prompt = queued
         case .composer, .generated: prompt = QueuedPrompt(text: text, attachments: sent)
+        case .edit:
+            // Never reached (`runEdit` settles its own failures); the sheet
+            // keeps the text either way.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            return
         }
         if case APIError.turnInProgress = error {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
@@ -2397,11 +2468,17 @@ final class SessionDetailViewModel {
     /// which rolls the optimistic send back.
     private func ensureConversationCreated(firstPromptText text: String) async throws {
         guard conversationID == nil, let folderId = folder?.id, let agent = selectedAgent else { return }
-        let id = try await client.createConversation(
-            folderId: folderId,
-            agentType: agent,
-            title: Self.draftTitle(from: text)
-        )
+        let id: Int
+        if let ask = newRequest?.ask {
+            id = try await createAskConversation(ask, folderId: folderId, agent: agent,
+                                                 title: Self.draftTitle(from: text))
+        } else {
+            id = try await client.createConversation(
+                folderId: folderId,
+                agentType: agent,
+                title: Self.draftTitle(from: text)
+            )
+        }
         conversationID = id
         draftCreatedConversationID = id
         currentBranch = folder?.gitBranch
@@ -2518,6 +2595,7 @@ final class SessionDetailViewModel {
                     hydrateFeedback(from: snap, connection: conn, notes: readyContinuation == nil)
                     runs.hydrate(snap, connection: conn)
                     adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+                    rewindReading = EditResend.reading(from: snap, connection: conn)
                     composer.adoptSnapshotCommands(snap.availableCommands)
                     adoptToolApprovals(snap.toolApprovals)
                 }
@@ -2544,6 +2622,9 @@ final class SessionDetailViewModel {
                 // The events the dropped socket missed, in order. Applied like
                 // live ones (they used to be discarded unread).
                 if isCurrent {
+                    for envelope in events {
+                        noteRewind(envelope.event, connection: conn)
+                    }
                     for envelope in events where liveTurn === live {
                         apply(envelope, to: live)
                     }
@@ -2554,7 +2635,10 @@ final class SessionDetailViewModel {
                 // firehose `.channel` never arrives here.
                 break
             case .event(let envelope):
-                if isCurrent { apply(envelope, to: live) }
+                if isCurrent {
+                    noteRewind(envelope.event, connection: conn)
+                    apply(envelope, to: live)
+                }
             case .detached(let reason):
                 guard isCurrent else { return }
                 if reason == "connection_gone" { runs.connectionGone(conn) }
@@ -2854,6 +2938,7 @@ final class SessionDetailViewModel {
                 hydrateFeedback(from: snap, connection: conn, notes: true)
                 runs.hydrate(snap, connection: conn)
                 adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+                rewindReading = EditResend.reading(from: snap, connection: conn)
                 composer.adoptSnapshotCommands(snap.availableCommands)
                 adoptToolApprovals(snap.toolApprovals)
                 if let rebuilt = buildLiveTurn(from: snap) {
@@ -2920,7 +3005,10 @@ final class SessionDetailViewModel {
                     return
                 }
             case .replay(let events):
-                for env in events { runs.apply(env.event, seq: env.seq) }
+                for env in events {
+                    runs.apply(env.event, seq: env.seq)
+                    noteRewind(env.event, connection: conn)
+                }
                 if let live { for env in events { handle(event: env.event, live: live) } }
             case .pong, .channel:
                 // A session's stream is opened without `deliversChannels`, so a
@@ -2928,6 +3016,7 @@ final class SessionDetailViewModel {
                 break
             case .event(let envelope):
                 runs.apply(envelope.event, seq: envelope.seq)
+                noteRewind(envelope.event, connection: conn)
                 // The attach snapshot always precedes events, so `live` is set by now.
                 if let live { handle(event: envelope.event, live: live) }
             case .detached(let reason):
@@ -3354,6 +3443,9 @@ final class SessionDetailViewModel {
         case .forkSupported(let supported):
             // Emitted once the agent's `initialize` has run — an answer.
             forkSupported = supported
+        case .rewindSupported:
+            // Taken where the connection it describes is known (`noteRewind`).
+            break
         }
     }
 
@@ -3621,6 +3713,9 @@ final class SessionDetailViewModel {
             return
         }
         let attempt = streamReconnects
+        // Whatever answers the re-attach may not be what said it rewinds: its
+        // snapshot says so again, or not.
+        invalidateRewind(on: conn)
         // Captured at ENQUEUE, like every other spawn: the reconnect sleeps for
         // up to 8s, and the consumer it starts outlives even that.
         let lifetime = lifecycle
@@ -4295,6 +4390,11 @@ final class SessionDetailViewModel {
         composer.teardown()
         childWatch.stopAll()
         closeStream()
+        // Nothing streams to this screen now: what a connection said about
+        // rewinding is restated by the next attach, and a list row beside it
+        // no longer hears whether the agent still waits on the user (U11).
+        rewindReading = nil
+        AttentionRegistry.shared.clear(owner: attentionOwner)
     }
 
     /// Follow the children of the delegations the connection has running —
@@ -4419,6 +4519,258 @@ final class SessionDetailViewModel {
         NotificationCenter.default.post(name: .conversationsDidChange, object: nil)
     }
 
+    // MARK: - Waiting on the user (U11)
+
+    /// What the live connection waits on the user for, if anything — the
+    /// header says so, and a list row beside this screen does too.
+    var awaitingKind: AwaitingKind? {
+        AwaitingKind.of(permission: pendingPermission != nil,
+                        questions: pendingQuestion?.questions.count,
+                        planApproval: pendingPlanApproval != nil)
+    }
+
+    /// Tell ``AttentionRegistry`` what this screen sees — only while it is on
+    /// screen and following the connection (teardown takes it back).
+    private func syncAttention() {
+        AttentionRegistry.shared.set(isTornDown ? nil : awaitingKind, owner: attentionOwner,
+                                     baseURL: client.baseURL, token: client.token,
+                                     conversationID: conversationID)
+    }
+
+    // MARK: - Edit and resend
+
+    /// The conversation's first user message, while knowable (see
+    /// ``EditResend/firstUserTurnID(in:windowOffset:)``).
+    var firstUserTurnID: String? {
+        EditResend.firstUserTurnID(in: turns, windowOffset: window?.offset)
+    }
+
+    /// The connection an edit would go to — the one this screen sends on or
+    /// watches, when it said it rewinds — or nil.
+    private var editConnection: String? {
+        EditResend.connection(for: rewindReading, sending: connectionID, watched: watcher.connectionID)
+    }
+
+    /// Whether user messages here offer "Edit message" at all: a server-linked
+    /// conversation of its own (not a delegated sub-session) whose live
+    /// connection reported `rewind_supported`. A conversation with no live
+    /// connection offers none — sending a message (or reopening) brings one.
+    var offersEdit: Bool {
+        conversationID != nil && summary != nil && summary?.isSubsession != true && editConnection != nil
+    }
+
+    /// Why an edit can't go out right now, while it is still offered (the
+    /// entry greys out and says so): a turn or another edit is running, or
+    /// messages are queued.
+    var editHold: EditResend.Outcome? {
+        if isInFlight || isEditing || isForking || isReapplyingConfig || isMoving || turnEndUnconfirmed {
+            return .busy
+        }
+        if !queue.isEmpty { return .queued }
+        return nil
+    }
+
+    /// Replace the sent user message `turnID` with `text` (plus its images)
+    /// and everything after it with the new reply. Answers once the server
+    /// has taken the edit or turned it away; only `.sent` changed anything.
+    ///
+    /// `rewind` reaches only the connection that reported it rewinds, and
+    /// that is checked again right before the request — an older server
+    /// would ignore the key and send the edit as a new message.
+    func editUserTurn(turnID: String, text newText: String) async -> EditResend.Outcome {
+        let text = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .failed(String(localized: "The message is empty.")) }
+        if let hold = editHold { return hold }
+        guard let id = conversationID, summary != nil, summary?.isSubsession != true,
+              let turn = turns.first(where: { $0.id == turnID }),
+              let rewind = EditResend.target(for: turn, firstUserTurnID: firstUserTurnID)
+        else { return .failed(String(localized: "This message can't be edited.")) }
+        guard let conn = editConnection else {
+            return .failed(String(localized: "The agent's connection changed. Try again."))
+        }
+        return await withCheckedContinuation { continuation in
+            let edit = EditSend(turnID: turnID, conversationID: id, connection: conn, rewind: rewind,
+                                images: EditResend.images(of: turn)) { continuation.resume(returning: $0) }
+            if !startSend(text: text, attachments: [], origin: .edit(edit)) { edit.finish(.busy) }
+        }
+    }
+
+    /// The edit's network leg: attach to the connection that said it rewinds
+    /// (never another — no fresh connection, no retry elsewhere), re-check its
+    /// word, then one `acp_prompt` carrying `rewind`.
+    private func runEdit(_ edit: EditSend, text: String, live: LiveTurn, userTurnID: String) async {
+        let clientMessageID = UUID().uuidString
+        live.clientMessageId = clientMessageID
+        defer {
+            isEditing = false
+            // Every way out answers the sheet; only the first answer counts.
+            edit.finish(.failed(String(localized: "The edit was stopped.")))
+        }
+        do {
+            guard conversationID == edit.conversationID,
+                  EditResend.mayRewind(on: edit.connection, reading: rewindReading)
+            else { throw EditGateError.connectionChanged }
+            connectionID = edit.connection
+            try await openStream(connectionID: edit.connection, live: live)
+            try Task.checkCancellation()
+            // The attach snapshot just restated the connection's word.
+            guard conversationID == edit.conversationID, connectionID == edit.connection,
+                  let body = EditResend.promptBody(
+                    connection: edit.connection, reading: rewindReading, text: text, images: edit.images,
+                    folderId: summary?.folderId ?? folder?.id, conversationId: edit.conversationID,
+                    clientMessageId: clientMessageID, rewind: edit.rewind)
+            else { throw EditGateError.connectionChanged }
+            isTurnActive = true
+            if case .connecting = sendState { sendState = .thinking }
+            try await client.prompt(connectionId: body.connectionId, blocks: body.blocks,
+                                    folderId: body.folderId, conversationId: body.conversationId,
+                                    clientMessageId: body.clientMessageId, rewind: body.rewind)
+            if liveTurn === live, isTurnActive { turnEndUnconfirmed = false }
+            // The agent's session is cut back and the edited message is its
+            // turn: cut the view the same way.
+            cutTranscript(at: edit.turnID)
+            edit.finish(.sent)
+        } catch {
+            if let api = error as? APIError, api.isStaleConnection {
+                invalidateRewind(on: edit.connection)
+                if connectionID == edit.connection { connectionID = nil }
+            }
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            let outcome: EditResend.Outcome = error is CancellationError
+                ? .failed(String(localized: "The edit was stopped."))
+                : EditResend.outcome(for: error)
+            // A refusal or a busy agent changed nothing. Anything else may
+            // have left the session cut without the edited message (the
+            // rewind and the admission are one call, one answer): re-read the
+            // transcript as the server has it once idle.
+            if case .failed = outcome, !(error is CancellationError), !(error is EditGateError) {
+                windowNeedsReanchor = true
+            }
+            edit.finish(outcome)
+        }
+    }
+
+    /// Drop the edited message and everything after it from what is shown,
+    /// keeping the coordinates: `turns` stays the suffix `full[offset...]` of
+    /// a transcript that now ends just before it — where the server puts the
+    /// edited message. A message no longer loaded (a reload renamed it) is
+    /// left to a fresh read of the tail once the turn settles.
+    private func cutTranscript(at turnID: String) {
+        guard let index = turns.firstIndex(where: { $0.id == turnID }) else {
+            windowNeedsReanchor = true
+            return
+        }
+        let cut = (window?.offset ?? 0) + index
+        turns = Array(turns[..<index])
+        window?.total = cut
+        // An edit goes out only between turns: nothing left is in flight.
+        inFlightUserTurnId = nil
+        // Rounds this screen folded in all follow a server turn it could edit.
+        if let from = localRoundsFrom, from >= cut {
+            localRoundsFrom = nil
+            foldedEvidence = nil
+        }
+        // What the watcher held ahead of the server is the old history's.
+        dropBackgroundOverlay()
+        transcriptResetTick &+= 1
+        jumpTask?.cancel()
+        jumpTask = nil
+        revealingTurnID = nil
+        resetOutline()
+    }
+
+    /// Take a `rewind_supported` event for the connection it came on.
+    private func noteRewind(_ event: AcpEvent, connection: String) {
+        if case .rewindSupported(let supported) = event {
+            rewindReading = RewindReading(connectionID: connection, supported: supported)
+        }
+    }
+
+    /// The socket to `connection` dropped: its word no longer holds.
+    private func invalidateRewind(on connection: String) {
+        if rewindReading?.connectionID == connection { rewindReading = nil }
+    }
+
+    // MARK: - Ask conversations
+
+    /// This screen is an ask's draft: its folder is the asking conversation's.
+    var isAskDraft: Bool { newRequest?.ask != nil && summary == nil }
+
+    /// Whether a passage here may be asked about: a server-linked conversation
+    /// of its own with a folder to run the ask in. (The version gate is the
+    /// screen's — `ServerCapabilities.shows(.askConversations)`.)
+    var canAskFromHere: Bool {
+        guard conversationID != nil, let summary, !summary.isSubsession else { return false }
+        return true
+    }
+
+    /// The draft an ask about `selection` starts as.
+    func askDraft(about selection: String) -> AskDraft? {
+        guard canAskFromHere, let id = conversationID, let summary else { return nil }
+        return AskDraft(
+            parentConversationID: id,
+            folderID: summary.folderId,
+            agentType: agentTypeForUI,
+            initialText: AskQuote.composerText(selection: selection, conversationID: id,
+                                               title: summary.trimmedTitle)
+        )
+    }
+
+    /// `create_ask_conversation`, version-gated on the reading current right
+    /// now and on this screen's own server. Codeg's 501 closes the feature
+    /// for this server in place.
+    private func createAskConversation(_ ask: AskDraft, folderId: Int, agent: AgentType,
+                                       title: String?) async throws -> Int {
+        guard let capabilities, let ticket = capabilities.ticket() else {
+            throw CapabilityGateError.versionUnknown
+        }
+        try capabilities.verify(ticket, for: [.askConversations],
+                                endpoint: ServerEndpoint(baseURL: client.baseURL, token: client.token))
+        do {
+            let created = try await client.createAskConversation(
+                parentConversationId: ask.parentConversationID, folderId: folderId,
+                agentType: agent, title: title)
+            if created.folderId != folder?.id,
+               let landed = allFolders.first(where: { $0.id == created.folderId }) {
+                folder = landed
+            }
+            return created.conversationId
+        } catch {
+            capabilities.markUnsupported(route: "create_ask_conversation", after: error, sentUnder: ticket.snapshot)
+            throw error
+        }
+    }
+
+    /// "Convert to normal conversation" is on offer: this is an ask.
+    var canConvertAsk: Bool { canManageConversation && summary?.isAsk == true }
+    private(set) var isConvertingAsk = false
+
+    /// Unlink this ask from its main conversation: it becomes an ordinary one
+    /// and shows in the lists.
+    func convertAskToRegular() async {
+        guard let id = conversationID, summary?.isAsk == true, !isConvertingAsk,
+              let capabilities, let ticket = capabilities.ticket() else { return }
+        isConvertingAsk = true
+        defer { isConvertingAsk = false }
+        do {
+            try capabilities.verify(ticket, for: [.askConversations],
+                                    endpoint: ServerEndpoint(baseURL: client.baseURL, token: client.token))
+            try await client.detachAskConversation(conversationId: id)
+            guard conversationID == id else { return }
+            summary?.kind = folder?.kind == .chat ? .chat : .regular
+            summary?.parentId = nil
+            notice = String(localized: "Converted to a normal conversation")
+            notifyConversationsChanged()
+            if let detail = try? await client.conversationDetail(id: id, tailTurns: Self.identityTurns),
+               conversationID == id {
+                summary = detail.summary
+            }
+        } catch {
+            capabilities.markUnsupported(route: "detach_ask_conversation", after: error, sentUnder: ticket.snapshot)
+            notice = String(localized: "Couldn't convert the conversation: \(Self.describe(error))")
+        }
+    }
+
     // MARK: - Errors
 
     private static func describe(_ error: Error) -> String {
@@ -4448,13 +4800,21 @@ extension SessionDetailViewModel {
             guard let self else { return }
             self.composer.adoptSnapshotCommands(snap.availableCommands)
             self.adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+            if let conn = snap.connectionId ?? self.watcher.connectionID {
+                self.rewindReading = EditResend.reading(from: snap, connection: conn)
+            }
             self.adoptToolApprovals(snap.toolApprovals)
+        }
+        watcher.onInterrupted = { [weak self] conn in
+            self?.invalidateRewind(on: conn)
         }
         watcher.onEvent = { [weak self] event in
             guard let self else { return }
             switch event {
             case .availableCommands(let list): self.composer.adoptLiveCommands(list)
             case .forkSupported(let supported): self.forkSupported = supported
+            case .rewindSupported:
+                if let conn = self.watcher.connectionID { self.noteRewind(event, connection: conn) }
             // Answered from another client between turns: the call is in the
             // transcript already, and its row takes the chip.
             case .toolApproval(let approval): self.adoptToolApprovals([approval])
@@ -4535,6 +4895,7 @@ extension SessionDetailViewModel {
     private func forgetWatchedConnection() {
         watcher.forget()
         runs.clear()
+        rewindReading = nil
     }
 
     // MARK: - Session banners
@@ -5108,5 +5469,48 @@ extension SessionDetailViewModel {
         guard allowProbe else { return nil }
         let probe = try? await client.describeAgentOptions(agentType: agentTypeForUI, workingDir: folder?.path)
         return probe?.availableCommands
+    }
+}
+
+// MARK: - Edit in flight
+
+/// One edited message on its way (`SessionDetailViewModel.editUserTurn`):
+/// what it replaces, the connection it may go to, and who hears the answer —
+/// exactly once.
+@MainActor
+final class EditSend {
+    let turnID: String
+    let conversationID: Int
+    /// The connection that reported it rewinds; the edit goes to no other.
+    let connection: String
+    let rewind: RewindTargetBody
+    let images: [ImageData]
+    private var onFinish: ((EditResend.Outcome) -> Void)?
+
+    init(turnID: String, conversationID: Int, connection: String, rewind: RewindTargetBody,
+         images: [ImageData], onFinish: @escaping (EditResend.Outcome) -> Void) {
+        self.turnID = turnID
+        self.conversationID = conversationID
+        self.connection = connection
+        self.rewind = rewind
+        self.images = images
+        self.onFinish = onFinish
+    }
+
+    /// Answer the sheet. Later answers are dropped.
+    func finish(_ outcome: EditResend.Outcome) {
+        let handler = onFinish
+        onFinish = nil
+        handler?(outcome)
+    }
+}
+
+/// An edit's connection is no longer the one that said it rewinds — or no
+/// longer says so. Nothing was sent.
+enum EditGateError: LocalizedError {
+    case connectionChanged
+
+    var errorDescription: String? {
+        String(localized: "The agent's connection changed. Try again.")
     }
 }

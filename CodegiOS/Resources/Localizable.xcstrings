@@ -1,6 +1,413 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Couldn't edit the message: a turn is running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：有回合正在运行"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: send or remove the queued messages first" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：请先发送或移除排队中的消息"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：%@"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: the agent is still working" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：智能体仍在工作"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: background work is still running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：仍有后台任务在运行"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: the message is from before the conversation was compacted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：这条消息在会话压缩之前"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: the conversation was cleared after it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：这条消息之后会话被清空过"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: the agent can't go back to this message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：智能体无法回到这条消息"
+          }
+        }
+      }
+    },
+    "Couldn't edit the message: the agent declined" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法编辑这条消息：智能体拒绝了"
+          }
+        }
+      }
+    },
+    "The message is empty." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息为空。"
+          }
+        }
+      }
+    },
+    "This message can't be edited." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息无法编辑。"
+          }
+        }
+      }
+    },
+    "The agent's connection changed. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体的连接已变化，请重试。"
+          }
+        }
+      }
+    },
+    "The edit was stopped." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑已中止。"
+          }
+        }
+      }
+    },
+    "The conversation's folder is no longer available." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该会话所在的文件夹已不可用。"
+          }
+        }
+      }
+    },
+    "Converted to a normal conversation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已转为普通会话"
+          }
+        }
+      }
+    },
+    "Couldn't convert the conversation: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转为普通会话失败：%@"
+          }
+        }
+      }
+    },
+    "Needs your permission" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待你授权"
+          }
+        }
+      }
+    },
+    "Needs your answer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待你回答"
+          }
+        }
+      }
+    },
+    "Needs your approval" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待你确认"
+          }
+        }
+      }
+    },
+    "Edit message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑消息"
+          }
+        }
+      }
+    },
+    "Its images weren't saved, so it can't be sent again" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息的图片没有保存，无法重新发送"
+          }
+        }
+      }
+    },
+    "Wait for the reply to finish to edit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等回复结束后再编辑"
+          }
+        }
+      }
+    },
+    "Send or remove the queued messages first" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先发送或移除排队中的消息"
+          }
+        }
+      }
+    },
+    "Everything after this message is replaced" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息之后的内容会被替换"
+          }
+        }
+      }
+    },
+    "Its image is sent again with it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中的图片会一并重新发送"
+          }
+        }
+      }
+    },
+    "Its %lld images are sent again with it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中的 %lld 张图片会一并重新发送"
+          }
+        }
+      }
+    },
+    "Ask about this" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就此提问"
+          }
+        }
+      }
+    },
+    "Select the part you're asking about" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择你要提问的部分"
+          }
+        }
+      }
+    },
+    "Ask" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提问"
+          }
+        }
+      }
+    },
+    "Ask conversations" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提问会话"
+          }
+        }
+      }
+    },
+    "No ask conversations yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无提问会话"
+          }
+        }
+      }
+    },
+    "New question" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新提问"
+          }
+        }
+      }
+    },
+    "Ask conversation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提问会话"
+          }
+        }
+      }
+    },
+    "Convert to a normal conversation?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转为普通会话？"
+          }
+        }
+      }
+    },
+    "Convert" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转换"
+          }
+        }
+      }
+    },
+    "“%@” will be unlinked from the conversation it was asked from and listed as a normal conversation. This can't be undone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”将与提问来源的会话解除关联，作为普通会话列出。此操作不可撤销。"
+          }
+        }
+      }
+    },
+    "Convert to normal conversation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转为普通会话"
+          }
+        }
+      }
+    },
     "These were changed on another device after you opened this page. Overwrite them with yours, or load what is saved now:\n%@" : {
       "extractionState" : "manual",
       "localizations" : {
