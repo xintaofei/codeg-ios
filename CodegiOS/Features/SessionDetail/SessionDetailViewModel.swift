@@ -233,6 +233,10 @@ final class SessionDetailViewModel {
     @ObservationIgnored private var claimedAsk: Int?
     /// A parked ask question put back into the composer, as one unit.
     @ObservationIgnored private var restoredAsk: (unit: PromptAdmission.RestoredDraft, fromAttempt: String?)?
+    /// Reopening an ask with a parked question: whether it went in is being
+    /// looked up (older history may be paged). The composer waits — anything
+    /// typed meanwhile would race the question coming back.
+    private(set) var isRecoveringAsk = false
     /// The selection an ask was set up with, for every connect this screen
     /// makes for it (the agent's defaults don't hold it).
     @ObservationIgnored private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
@@ -1807,6 +1811,13 @@ final class SessionDetailViewModel {
                 restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
                 return
             }
+            // Stopped before it went out, then whatever was pending (an ask's
+            // row creation) failed: the user's Stop decides — the message goes
+            // back, merged above anything typed, never dropped.
+            if sendStopped, !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             rejectSend(error, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
     }
@@ -1851,6 +1862,10 @@ final class SessionDetailViewModel {
                 restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
                 return
             }
+            if sendStopped, !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             if case APIError.streamGone = error, conversationID != nil,
                !(summary?.externalId ?? "").isEmpty, sessionLoadFailure == nil {
                 sessionLoadFailure = SessionLoadFailure(
@@ -1875,22 +1890,24 @@ final class SessionDetailViewModel {
         case .edit:
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         case .composer, .generated:
-            let occupied = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
-            guard occupied else {
-                discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
-                return
-            }
-            // Something was typed meanwhile: the stopped message goes back
-            // above it, its images first — never dropped, whatever the
-            // rollback does with the row.
+            // Whatever was typed meanwhile stays; the stopped message goes
+            // back above it — never dropped, whatever the rollback does with
+            // the row.
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
-            let stopped = composer.restore(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !stopped.isEmpty {
-                let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                draft = typed.isEmpty ? stopped : stopped + "\n\n" + draft
-            }
-            attachments = sent + attachments
+            putBackIntoComposer(text, sent)
         }
+    }
+
+    /// Put a message back into the composer without losing what is there:
+    /// into an empty composer as it was, otherwise above what was typed (its
+    /// images first). Returns whether the whole composer is now that message
+    /// — the only case it may count as restored (clearable by a late echo).
+    @discardableResult
+    private func putBackIntoComposer(_ text: String, _ sent: [Attachment]) -> Bool {
+        let merged = PromptAdmission.putBack(composer.restore(text), sent, into: draft, attachments)
+        draft = merged.draft
+        attachments = merged.attachments
+        return merged.whole
     }
 
     /// Undo a send the screen's teardown stopped before the prompt went out: a
@@ -5136,10 +5153,11 @@ final class SessionDetailViewModel {
     private func noteWatchedEcho(_ messageID: String) {
         acceptEditEcho(messageID)
         guard let id = conversationID else { return }
+        // A parked ask's attempt first: a revision in the composer is saved
+        // before the attempt (and the claim) is let go.
+        settleAskAttempt(messageID, conversationID: id)
         if let lost = lastUncertainPrompt, lost.clientMessageID == messageID {
             lastUncertainPrompt = nil
-            PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
-            claimedAsk = nil
             // It went in after all: what was put back to look at goes, so it
             // isn't sent twice.
             if let queued = lost.queued {
@@ -5151,19 +5169,27 @@ final class SessionDetailViewModel {
             }
             notice = String(localized: "Your message reached the agent after all.")
         }
-        // A parked ask's attempt arrived after all: it is settled. What was
-        // put back for THAT attempt goes, while untouched — an unsent
-        // revision stays.
+    }
+
+    /// A parked ask's attempt arrived after all: it is settled. What was put
+    /// back for THAT attempt goes, while untouched — a revision (or anything
+    /// else in the composer) is saved as the unsent part first.
+    private func settleAskAttempt(_ messageID: String, conversationID id: Int) {
         let store = PendingAskStore.shared
         if claimedAsk == id,
            let entry = store.entry(conversationID: id, baseURL: client.baseURL, token: client.token),
            let attempt = entry.attempt, attempt.clientMessageID == messageID {
             var working = entry
+            let lostUntouched = lastUncertainPrompt.map {
+                $0.clientMessageID == messageID && $0.restored?.isUntouched(draft: draft, attachments: attachments) == true
+            } ?? false
             if let restored = restoredAsk, restored.fromAttempt == messageID,
                restored.unit.isUntouched(draft: draft, attachments: attachments) {
                 draft = ""
                 attachments = []
                 restoredAsk = nil
+            } else if lostUntouched {
+                // The lost prompt's own text, untouched: cleared by its branch.
             } else {
                 // The composer holds a revision of the question (or anything
                 // else typed): saved first, so settling the attempt can't
@@ -5322,6 +5348,8 @@ final class SessionDetailViewModel {
                                       owner: attentionOwner) else { return }
         let arrived = PendingAsk.promptArrived(in: detail)
         var mayHaveArrived = false
+        isRecoveringAsk = true
+        defer { isRecoveringAsk = false }
         if let attempt = entry.attempt {
             // THIS attempt, after where it went out — not just any message.
             let landed = await attemptLanded(attempt, in: detail, conversationID: id)
@@ -5351,20 +5379,21 @@ final class SessionDetailViewModel {
         case .restore(let payload, let fromAttempt):
             claimedAsk = id
             selectionOverride = (entry.agentType, entry.selection)
-            // Only into an empty composer, and only then marked as restored:
-            // nothing the user typed is ever taken back out.
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty {
-                draft = composer.restore(payload.text)
-                attachments = payload.attachments
+            // Back into the composer — above anything already typed — and
+            // marked as restored only when it is all that is there: nothing
+            // the user typed is ever taken back out.
+            if putBackIntoComposer(payload.text, payload.attachments) {
                 restoredAsk = (PromptAdmission.RestoredDraft(text: draft, attachments: attachments), fromAttempt)
             }
         case .send(let payload):
             claimedAsk = id
             selectionOverride = (entry.agentType, entry.selection)
             guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty else {
-                // Something else is in the composer: don't send over it.
+                // Something else is in the composer: don't send over it —
+                // the question goes above it, for the user to send.
                 entry.autoSend = false
                 storeAsk(entry, hold: true)
+                putBackIntoComposer(payload.text, payload.attachments)
                 return
             }
             draft = composer.restore(payload.text)

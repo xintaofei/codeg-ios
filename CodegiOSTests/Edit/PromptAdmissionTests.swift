@@ -372,3 +372,30 @@ import Testing
                 == PromptAdmission.RestoredDraft(text: "", attachments: [image]))
     }
 }
+
+/// Round 5: a message put back (after Stop, a failed creation, a reopened
+/// ask) never drops what the user typed, nor is dropped beside it.
+@MainActor
+@Suite struct PutBackTests {
+    private let one = Codeg.Attachment(name: "a", mimeType: "image/png", data: Data([1]))
+    private let two = Codeg.Attachment(name: "b", mimeType: "image/png", data: Data([2]))
+
+    @Test func intoAnEmptyComposerItIsTheWholeDraft() {
+        let merged = PromptAdmission.putBack("> q\nwhy?", [one], into: "  ", [])
+        #expect(merged.draft == "> q\nwhy?")
+        #expect(merged.attachments == [one])
+        #expect(merged.whole)
+    }
+
+    @Test func besideTypedTextItGoesAboveAndIsNotClearable() {
+        let merged = PromptAdmission.putBack("why?", [one], into: "follow-up", [two])
+        #expect(merged.draft == "why?\n\nfollow-up")
+        #expect(merged.attachments == [one, two])
+        #expect(!merged.whole)
+        // An image alone beside typed text: the text stays as typed.
+        let imageOnly = PromptAdmission.putBack("", [one], into: "follow-up", [])
+        #expect(imageOnly.draft == "follow-up")
+        #expect(imageOnly.attachments == [one])
+        #expect(!imageOnly.whole)
+    }
+}

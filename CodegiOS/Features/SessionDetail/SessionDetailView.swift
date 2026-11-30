@@ -546,8 +546,24 @@ struct SessionDetailView: View {
                         onUseSuggestion: { model.usePromptSuggestion() },
                         suggestions: model.composer
                     )
-                    // A fork re-points the session under the composer.
-                    .disabled(model.isForking)
+                    // A fork re-points the session under the composer; an
+                    // ask's parked question is being looked for.
+                    .disabled(model.isForking || model.isRecoveringAsk)
+                    .overlay(alignment: .top) {
+                        if model.isRecoveringAsk {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("Checking whether your question was sent…")
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .codegGlassEffect(in: Capsule())
+                            .offset(y: -26)
+                            .transition(.opacity)
+                        }
+                    }
                 }
             }
             .animation(.snappy(duration: 0.24), value: model.isPinnedToBottom)

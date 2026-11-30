@@ -98,6 +98,19 @@ extension PromptAdmission {
         return .unknown
     }
 
+    /// A message put back into a composer holding `draft` and `attachments`:
+    /// as it was into an empty one, else above what was typed (its images
+    /// first) — nothing on either side is dropped. `whole`: the composer is
+    /// now that message alone, the only case it may count as restored.
+    static func putBack(_ message: String, _ images: [Attachment], into draft: String,
+                        _ attachments: [Attachment]) -> (draft: String, attachments: [Attachment], whole: Bool) {
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty, attachments.isEmpty { return (message, images, true) }
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let merged = text.isEmpty ? draft : (typed.isEmpty ? text : text + "\n\n" + draft)
+        return (merged, images + attachments, false)
+    }
+
     static func collapsed(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
