@@ -1,6 +1,2204 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Settle the task now instead of waiting for its background work; whatever is still running is stopped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再等后台任务，立即结算任务；仍在运行的后台任务会被结束"
+          }
+        }
+      }
+    },
+    "The worktree directory and its work branch are deleted for good. The task stays on the board, and its conversation moves to the project folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "worktree 目录及其工作分支将被彻底删除。任务仍留在看板上，其会话会移到项目文件夹下。"
+          }
+        }
+      }
+    },
+    "Pick a scenario and say what you need — the agent picks the task back up in the same session, and the card moves to In progress." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选个场景并写下要求，agent 会在原会话里接着处理这个任务，卡片随即回到进行中。"
+          }
+        }
+      }
+    },
+    "Merge %@ into %@. Uncommitted changes in the worktree are committed first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %1$@ 合并到 %2$@。worktree 中未提交的变更会先自动提交。"
+          }
+        }
+      }
+    },
+    "Another task of this project is merging right now. This one joins the queue and starts on its own as soon as that one finishes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该项目正在合并另一个任务。此任务会加入队列，等前一个完成后自动开始。"
+          }
+        }
+      }
+    },
+    "Extra instructions (optional)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "补充说明（可选）"
+          }
+        }
+      }
+    },
+    "Let the agent write the commit message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让 agent 自动生成提交信息"
+          }
+        }
+      }
+    },
+    "Delete worktree after merge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并后删除 worktree"
+          }
+        }
+      }
+    },
+    "This task's worktree has been removed, so there is no merge to run — it is marked as done directly. A work branch that still holds unmerged commits is kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该任务的 worktree 已被删除，无法再合并，将直接标记为已完成。若工作分支上仍有未合并的提交，分支会被保留。"
+          }
+        }
+      }
+    },
+    "This task changed no files, so there is nothing to merge — it is marked as done directly." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该任务没有改动任何文件，无需合并，将直接标记为已完成。"
+          }
+        }
+      }
+    },
+    "Delete the worktree after completing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成后删除 worktree"
+          }
+        }
+      }
+    },
+    "Add a note for the agent (optional) — it reaches the prompt of the next run." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以补充一段说明（可选），它会随下一轮的提示词一起发给 agent。"
+          }
+        }
+      }
+    },
+    "Optional: what should it do differently? e.g. run pnpm install first" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选：这次要怎么做才不一样？例如：先跑 pnpm install"
+          }
+        }
+      }
+    },
+    "Optional: why did you cancel it, and what should change this time?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选：当时为什么取消？这次要注意什么？"
+          }
+        }
+      }
+    },
+    "Some images were left out: a to-do takes at most 10 images and about 1.3 MB of new ones." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分图片未添加：一个待办最多 10 张图片，新加的图片总计约 1.3 MB 以内。"
+          }
+        }
+      }
+    },
+    "Session for the next run" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次运行的会话"
+          }
+        }
+      }
+    },
+    "Continue the canceled session" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续原会话"
+          }
+        }
+      }
+    },
+    "Start over in a new session" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新会话从头开始"
+          }
+        }
+      }
+    },
+    "Another task is already active on the same work item — restarting this one would leave two live tasks on it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一个任务已经在处理同一个工作项——再启动这一张会让同一个工作项上同时活着两个任务。"
+          }
+        }
+      }
+    },
+    "%@ is already active on the same work item — restarting this one would leave two live tasks on it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已经在处理同一个工作项——再启动这一张会让同一个工作项上同时活着两个任务。"
+          }
+        }
+      }
+    },
+    "Rework" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改返工"
+          }
+        }
+      }
+    },
+    "Keep going" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续推进"
+          }
+        }
+      }
+    },
+    "Double-check" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自查验证"
+          }
+        }
+      }
+    },
+    "What should the agent change? It continues in the same session." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "希望 agent 改哪里？会在同一会话里继续。"
+          }
+        }
+      }
+    },
+    "What's next? The work so far stays as it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接下来还要做什么？已有的工作会保留。"
+          }
+        }
+      }
+    },
+    "What do you want to know? The agent answers without touching any file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想了解什么？agent 只回答，不会改动任何文件。"
+          }
+        }
+      }
+    },
+    "Optional: anything it should look at closely?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选：有什么想让它重点检查的？"
+          }
+        }
+      }
+    },
+    "Preparing images…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在处理图片…"
+          }
+        }
+      }
+    },
+    "e.g. prefer this branch's side on any conflict" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：冲突时以本分支为准"
+          }
+        }
+      }
+    },
+    "e.g. feat: add login validation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如 feat: add login validation"
+          }
+        }
+      }
+    },
+    "The comment changed elsewhere since you opened this — the latest is shown. Check it, then confirm again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "评论在你打开后已在别处修改——现已显示最新内容。请检查后再次确认。"
+          }
+        }
+      }
+    },
+    "Where this delivery goes, or what it commits, changed since you opened it — the latest is shown. Check it, then confirm again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交付的目标或要提交的文件在你打开后已变化——现已显示最新内容。请检查后再次确认。"
+          }
+        }
+      }
+    },
+    "Drafted by the agent — check it before it goes public. Codeg adds a line saying how the work was delivered, and the Codeg footer when it is on in the repository settings." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由智能体起草，公开前请检查。Codeg 会在后面补一行交付情况；仓库设置里开着落款时还会附上 Codeg 落款。"
+          }
+        }
+      }
+    },
+    "Comment in each issue's thread when the task finishes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务完成后在每个议题下发评论"
+          }
+        }
+      }
+    },
+    "Comment in the item's thread when the task finishes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务完成后在条目下发评论"
+          }
+        }
+      }
+    },
+    "Reply for #%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "#%@ 的回复"
+          }
+        }
+      }
+    },
+    "Leave blank to post only how the work was delivered." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空则只发布交付情况。"
+          }
+        }
+      }
+    },
+    "The task stays in review. After another round, delivering again pushes to the same merge request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务会留在待验收。继续处理后再次交付，会推送到同一个合并请求。"
+          }
+        }
+      }
+    },
+    "The task stays in review. After another round, delivering again pushes to the same pull request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务会留在待验收。继续处理后再次交付，会推送到同一个 PR。"
+          }
+        }
+      }
+    },
+    "Open as a draft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建为草稿"
+          }
+        }
+      }
+    },
+    "Pushes this task's commits onto %@, the source branch of %@!%@. Nothing new is opened — the review that is already there receives the work." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把这个任务的提交推到 %2$@!%3$@ 的源分支 %1$@。不会新建任何东西——工作直接进入已经存在的那个评审。"
+          }
+        }
+      }
+    },
+    "Pushes this task's commits onto %@, the head branch of %@#%@. Nothing new is opened — the review that is already there receives the work." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把这个任务的提交推到 %2$@#%3$@ 的头分支 %1$@。不会新建任何东西——工作直接进入已经存在的那个评审。"
+          }
+        }
+      }
+    },
+    "Pushes the latest commits on %@ to %@, updating the merge request this task opened." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把分支 %1$@ 的最新提交推送到 %2$@，更新该任务此前创建的合并请求。"
+          }
+        }
+      }
+    },
+    "Pushes the latest commits on %@ to %@, updating the pull request this task opened." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把分支 %1$@ 的最新提交推送到 %2$@，更新该任务此前创建的 Pull Request。"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a merge request against %@. Merging it closes the issues ticked below; the others are only referenced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建合并请求。合并请求合并时关闭下面勾选的议题，未勾选的只做关联。"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a pull request against %@. Merging it closes the issues ticked below; the others are only referenced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建 Pull Request。PR 合并时关闭下面勾选的议题，未勾选的只做关联。"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a merge request against %@. The issue is linked automatically, so merging it closes the issue." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建合并请求。正文会自动关联来源 Issue，合并请求合并时 Issue 一并关闭。"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a pull request against %@. The issue is linked automatically, so merging it closes the issue." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建 Pull Request。正文会自动关联来源 Issue，PR 合并时 Issue 一并关闭。"
+          }
+        }
+      }
+    },
+    "Could not read the project's remote. Try again in a moment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取项目的远程仓库，请稍后再试。"
+          }
+        }
+      }
+    },
+    "This project's origin is not on GitHub, GitLab or Gitea, so there is nowhere to open a pull request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该项目的 origin 不在 GitHub、GitLab 或 Gitea 上，无法创建 PR。"
+          }
+        }
+      }
+    },
+    "Reading the project's remote…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取项目的远程仓库…"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a merge request against %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建合并请求。"
+          }
+        }
+      }
+    },
+    "Pushes this task's branch to %@ and opens a pull request against %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把该任务的分支推送到 %1$@，并向 %2$@ 创建 Pull Request。"
+          }
+        }
+      }
+    },
+    "Merge request title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并请求标题"
+          }
+        }
+      }
+    },
+    "Pull request title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR 标题"
+          }
+        }
+      }
+    },
+    "Mark the task as done after pushing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推回后将任务标记为已完成"
+          }
+        }
+      }
+    },
+    "Mark the task as done after delivering" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交付后将任务标记为已完成"
+          }
+        }
+      }
+    },
+    "Delete the worktree after pushing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推回后删除 worktree"
+          }
+        }
+      }
+    },
+    "Delete the worktree after delivering" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交付后删除 worktree"
+          }
+        }
+      }
+    },
+    "Closes when merged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并时关闭"
+          }
+        }
+      }
+    },
+    "Untick an issue this work does not resolve — it is referenced instead. The list is fixed once the delivery starts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这次改动没解决的议题请取消勾选，它只会被关联。交付开始后清单就定下来了。"
+          }
+        }
+      }
+    },
+    "Fixed at this task's first delivery — to change it, edit the merge request's description on the forge." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在这个任务第一次交付时定下——要改的话，请到平台上编辑这个合并请求的描述。"
+          }
+        }
+      }
+    },
+    "Fixed at this task's first delivery — to change it, edit the pull request's description on the forge." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在这个任务第一次交付时定下——要改的话，请到平台上编辑这个 Pull Request 的描述。"
+          }
+        }
+      }
+    },
+    "Checking the worktree for uncommitted files…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查工作树中未提交的文件…"
+          }
+        }
+      }
+    },
+    "Couldn't check the worktree for uncommitted files: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查工作树中未提交的文件：%@"
+          }
+        }
+      }
+    },
+    "%lld file(s) still uncommitted in this task's worktree. They are committed to %@ first, then pushed with the rest." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file is still uncommitted in this task's worktree. It is committed to %@ first, then pushed with the rest."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files are still uncommitted in this task's worktree. They are committed to %@ first, then pushed with the rest."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务工作树里还有 %lld 个未提交的文件。会先提交到 %@，再和其余改动一起推送。"
+          }
+        }
+      }
+    },
+    "To have the agent commit them instead, cancel and send the task back for another round." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想让智能体自己提交的话，取消后把任务退回再跑一轮。"
+          }
+        }
+      }
+    },
+    "Archive %lld finished to-do(s)?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archive %lld finished to-do?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archive %lld finished to-dos?"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "归档 %lld 个已完成的待办？"
+          }
+        }
+      }
+    },
+    "Start %lld to-do(s)?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Start %lld to-do?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Start %lld to-dos?"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始 %lld 个待办？"
+          }
+        }
+      }
+    },
+    "Archive all" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部归档"
+          }
+        }
+      }
+    },
+    "Start all" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部开始"
+          }
+        }
+      }
+    },
+    "Archived to-dos leave the board; show them with the Show archived filter. One that changed elsewhere since is left as it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "归档的待办会从看板上隐藏，可用「显示已归档」查看。在别处有变化的待办会保持原样。"
+          }
+        }
+      }
+    },
+    "Each starts as soon as its project's concurrency limit allows. A to-do planned for later keeps its time, and one added elsewhere since stops this." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个待办在项目并发上限允许时开始。计划了时间的待办保持原计划；如有待办在别处新增，此操作会停下。"
+          }
+        }
+      }
+    },
+    "Retry task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试任务"
+          }
+        }
+      }
+    },
+    "Requeue task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新排队"
+          }
+        }
+      }
+    },
+    "Stop waiting?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止等待？"
+          }
+        }
+      }
+    },
+    "Merge task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并任务"
+          }
+        }
+      }
+    },
+    "Complete task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成任务"
+          }
+        }
+      }
+    },
+    "Delete worktree?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除 worktree？"
+          }
+        }
+      }
+    },
+    "Deliver back to the merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推回该合并请求"
+          }
+        }
+      }
+    },
+    "Deliver back to the pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推回该 Pull Request"
+          }
+        }
+      }
+    },
+    "Update the merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新合并请求"
+          }
+        }
+      }
+    },
+    "Update the pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新 Pull Request"
+          }
+        }
+      }
+    },
+    "Deliver as a merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推送并创建 MR"
+          }
+        }
+      }
+    },
+    "Deliver as a pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推送并创建 PR"
+          }
+        }
+      }
+    },
+    "Restart anyway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然重启"
+          }
+        }
+      }
+    },
+    "Add to merge queue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入合并队列"
+          }
+        }
+      }
+    },
+    "Commit, push and open" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交、推送并创建"
+          }
+        }
+      }
+    },
+    "Commit and push" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交并推送"
+          }
+        }
+      }
+    },
+    "Push and open" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推送并创建"
+          }
+        }
+      }
+    },
+    "Replace template?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换模板？"
+          }
+        }
+      }
+    },
+    "Delete template?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除模板？"
+          }
+        }
+      }
+    },
+    "A template named “%@” already exists. Saving replaces it with this to-do's title and description." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有名为“%@”的模板。保存会用当前待办的标题和描述替换它。"
+          }
+        }
+      }
+    },
+    "“%@” will be deleted. To-dos already made from it are not affected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模板“%@”将被删除，已用它创建的待办不受影响。"
+          }
+        }
+      }
+    },
+    "This description has references or embedded files — edit it on the desktop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此描述含引用或嵌入的文件，请在桌面端编辑"
+          }
+        }
+      }
+    },
+    "Save as template" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存为模板"
+          }
+        }
+      }
+    },
+    "The description now holds references or embedded files, so it is edited on the desktop — the images you picked here were not added. Discard them to save your other changes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描述现在含有引用或嵌入文件，需在桌面端编辑——你在这里选的图片没有加入。丢弃它们后即可保存其余改动。"
+          }
+        }
+      }
+    },
+    "Discard these images" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃这些图片"
+          }
+        }
+      }
+    },
+    "Images were changed here and elsewhere; both changes are combined below. Check them before saving." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图片在这里和别处都有改动，下面已合并两边的改动。请检查后再保存。"
+          }
+        }
+      }
+    },
+    "Looks right" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没问题"
+          }
+        }
+      }
+    },
+    "Delete template" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除模板"
+          }
+        }
+      }
+    },
+    "Task settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务设置"
+          }
+        }
+      }
+    },
+    "From an issue or pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从议题或拉取请求创建"
+          }
+        }
+      }
+    },
+    "Push to the merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推回 MR"
+          }
+        }
+      }
+    },
+    "Update merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新 MR"
+          }
+        }
+      }
+    },
+    "Update pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新 PR"
+          }
+        }
+      }
+    },
+    "Create merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建 MR"
+          }
+        }
+      }
+    },
+    "Create pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建 PR"
+          }
+        }
+      }
+    },
+    "Added to the merge queue — it starts as soon as the current merge finishes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入合并队列，等当前合并完成后自动开始。"
+          }
+        }
+      }
+    },
+    "Started %lld to-do(s)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Started %lld to-do"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Started %lld to-dos"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开始 %lld 个待办"
+          }
+        }
+      }
+    },
+    "Archived %lld to-do(s)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archived %lld to-do."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archived %lld to-dos."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已归档 %lld 个待办。"
+          }
+        }
+      }
+    },
+    "%lld had changed elsewhere and were left as they are." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld had changed elsewhere and was left as it is."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld had changed elsewhere and were left as they are."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个在别处有变化，已保持原样。"
+          }
+        }
+      }
+    },
+    "To-do created: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已创建待办：%@"
+          }
+        }
+      }
+    },
+    "Pushed to the merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已推送到合并请求"
+          }
+        }
+      }
+    },
+    "Pushed to the pull request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已推送到 PR"
+          }
+        }
+      }
+    },
+    "Merge request opened" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并请求已创建"
+          }
+        }
+      }
+    },
+    "Pull request opened" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR 已创建"
+          }
+        }
+      }
+    },
+    "Attach image" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加图片"
+          }
+        }
+      }
+    },
+    "Image %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图片 %lld"
+          }
+        }
+      }
+    },
+    "Remove image" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除图片"
+          }
+        }
+      }
+    },
+    "These settings changed elsewhere since you opened them. Your changes are kept — reload to apply them over the latest version." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些设置在你打开后已在别处修改。你的改动仍保留——重新加载后会应用到最新版本上。"
+          }
+        }
+      }
+    },
+    "Folders without their own settings use these global defaults." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未单独设置的文件夹将使用这份全局默认配置。"
+          }
+        }
+      }
+    },
+    "Defaults for to-dos in %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中任务的默认配置。"
+          }
+        }
+      }
+    },
+    "Saves this folder's own settings; it stops following the global defaults." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为此文件夹保存独立设置，不再跟随全局默认。"
+          }
+        }
+      }
+    },
+    "Follows the global task settings — changes there apply here automatically." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随全局任务设置，全局改动会自动生效。"
+          }
+        }
+      }
+    },
+    "Global defaults" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用全局默认"
+          }
+        }
+      }
+    },
+    "Worktree" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worktree"
+          }
+        }
+      }
+    },
+    "Prompts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示词"
+          }
+        }
+      }
+    },
+    "Process automatically" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动处理"
+          }
+        }
+      }
+    },
+    "To-dos start on their own, up to the concurrency limit." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待办任务自动开始处理，受并发上限约束。"
+          }
+        }
+      }
+    },
+    "Compact command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "压缩命令"
+          }
+        }
+      }
+    },
+    "Leave blank to use what the agent offers, or its known default." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空则按智能体自身提供的命令（或已知默认值）自动选择。"
+          }
+        }
+      }
+    },
+    "Default agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认 agent"
+          }
+        }
+      }
+    },
+    "To-dos keep the agent and options they were created with — a change here applies to to-dos created afterwards. A picked agent runs with its own defaults; set its mode and options on the desktop." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务会保留创建时的智能体和选项——此处的修改只影响之后创建的任务。所选 agent 使用其默认设置；模式和选项请在桌面端设置。"
+          }
+        }
+      }
+    },
+    "Another agent runs these to-dos then: the mode and options set for the current one (model, effort…) are cleared when you save." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "之后将由另一个 agent 处理这些待办：保存时会清除为当前 agent 设置的模式和选项（模型、推理强度等）。"
+          }
+        }
+      }
+    },
+    "Max concurrent tasks: %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最大并发任务数：%lld"
+          }
+        }
+      }
+    },
+    "0 = unlimited" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 表示不限制"
+          }
+        }
+      }
+    },
+    "Auto-compact threshold (%%): %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动压缩上下文阈值（%%）：%lld"
+          }
+        }
+      }
+    },
+    "Before a follow-up, retry or merge round, compact the session when its context window is at least this full. 0 = off." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续处理、重试或合并前，若会话上下文占用达到该比例，先压缩再发送任务消息。0 表示关闭。"
+          }
+        }
+      }
+    },
+    "Every commit made during the task is kept, plus one merge entry — each step stays traceable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留任务过程中的每一条提交，另加一条合并记录，每一步都可追溯。"
+          }
+        }
+      }
+    },
+    "All the task's changes land in the main branch as a single history entry — a tidier history." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务的所有修改压缩成一条提交记录并入主分支，历史更简洁。"
+          }
+        }
+      }
+    },
+    "Default merge strategy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认合并策略"
+          }
+        }
+      }
+    },
+    "Merge automatically" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动合并"
+          }
+        }
+      }
+    },
+    "A task that reaches review with something to land merges as if you clicked Merge: the agent writes the commit message, and the worktree follows the default below. A red preflight or a failed merge leaves the task waiting for you." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务进入待验收且有可合并改动时自动落地，与点击「合并」相同：提交信息由 agent 自动生成，是否删除 worktree 沿用下方默认。预检未通过或合并失败的任务会留下等你处理。"
+          }
+        }
+      }
+    },
+    "Delete the worktree after merging" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并后删除 worktree"
+          }
+        }
+      }
+    },
+    "Pre-selects the option in the merge dialog; you can still change it there." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并对话框里默认勾选，仍可临时改。"
+          }
+        }
+      }
+    },
+    "Combine into one commit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并为一条提交"
+          }
+        }
+      }
+    },
+    "Keep full history" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留完整提交历史"
+          }
+        }
+      }
+    },
+    "Worktree location" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worktree 位置"
+          }
+        }
+      }
+    },
+    "Directory new task worktrees are created in — one per task. Leave it empty to keep them next to the project folder; \"~\" is your home directory, and a relative path resolves against the project folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新任务的 worktree 创建在该目录下，每个任务一个。留空则创建在项目文件夹的同级目录；「~」表示主目录，相对路径相对于项目文件夹。"
+          }
+        }
+      }
+    },
+    "Worktree init command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worktree 初始化命令"
+          }
+        }
+      }
+    },
+    "Runs inside a freshly created worktree before the agent starts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建 worktree 后、会话开始前执行。"
+          }
+        }
+      }
+    },
+    "Preflight command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预检命令"
+          }
+        }
+      }
+    },
+    "Runs in the worktree when a task reaches review." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务进入待验收时在 worktree 中运行。"
+          }
+        }
+      }
+    },
+    "Each stage already sends a built-in prompt — the task itself, the worktree rules, and for merging the exact git steps. Text you add here is appended at the end as extra instructions: it refines those built-ins, it never replaces them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个阶段都已内置固定的提示词——任务本身、worktree 规则，合并阶段还包含具体的 git 步骤。这里填的内容会作为补充说明追加到末尾：只是对内置提示词的细化，不会替换它们。"
+          }
+        }
+      }
+    },
+    "All stages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部阶段"
+          }
+        }
+      }
+    },
+    "Task run" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务执行"
+          }
+        }
+      }
+    },
+    "Retry run" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试执行"
+          }
+        }
+      }
+    },
+    "Follow-up" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续处理"
+          }
+        }
+      }
+    },
+    "The project's default agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目的默认 agent"
+          }
+        }
+      }
+    },
+    "This project has no forge remote (origin) codeg can read — GitHub, GitLab or Gitea." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该项目没有可识别的代码托管远端（origin）——支持 GitHub、GitLab 或 Gitea。"
+          }
+        }
+      }
+    },
+    "Tab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签"
+          }
+        }
+      }
+    },
+    "Search title and description…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索标题和描述…"
+          }
+        }
+      }
+    },
+    "Issues" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "议题"
+          }
+        }
+      }
+    },
+    "Merge requests" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并请求"
+          }
+        }
+      }
+    },
+    "Pull requests" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拉取请求"
+          }
+        }
+      }
+    },
+    "Nothing here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无内容"
+          }
+        }
+      }
+    },
+    "Load more" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载更多"
+          }
+        }
+      }
+    },
+    "Draft" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿"
+          }
+        }
+      }
+    },
+    "This folder's remote is %@, not this item's repository — pick the matching folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前文件夹的远端是 %@，与该条目的仓库不一致——请选择匹配的文件夹。"
+          }
+        }
+      }
+    },
+    "Optional extra instruction for the agent…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给智能体的补充说明（可选）…"
+          }
+        }
+      }
+    },
+    "Creates a to-do in %@'s folder — the agent works in its own worktree, you review before anything lands." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将在 %@ 对应的文件夹创建一个待办任务——智能体在独立工作树里干活，你验收后才落地。"
+          }
+        }
+      }
+    },
+    "Creates a to-do in %@'s folder, with its worktree checked out at this merge request's head — the agent's commits go on top of it and are pushed back to the same merge request once you accept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将在 %@ 对应的文件夹创建一个待办任务，工作树直接检出到这个合并请求的头提交——智能体的提交叠在它上面，验收后推回同一个合并请求。"
+          }
+        }
+      }
+    },
+    "Creates a to-do in %@'s folder, with its worktree checked out at this pull request's head — the agent's commits go on top of it and are pushed back to the same pull request once you accept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将在 %@ 对应的文件夹创建一个待办任务，工作树直接检出到这个 PR 的头提交——智能体的提交叠在它上面，验收后推回同一个 PR。"
+          }
+        }
+      }
+    },
+    "How to handle it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理方式"
+          }
+        }
+      }
+    },
+    "Fix / implement" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接修复 / 实现"
+          }
+        }
+      }
+    },
+    "Plan first" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先出方案"
+          }
+        }
+      }
+    },
+    "Review & fix" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "评审并修复"
+          }
+        }
+      }
+    },
+    "Review only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅评审"
+          }
+        }
+      }
+    },
+    "The agent first judges whether the report holds up, and only then fixes it — if it doesn't (can't reproduce, works as designed, already fixed…), it changes nothing, stops early and hands its finding back to you to decide." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体先判断报告是否属实，属实才动手修复；不属实（复现不了、按设计如此、已修复……）就提前终止、不改任何代码，带着结论回来等你处理。"
+          }
+        }
+      }
+    },
+    "The agent first judges whether the report holds up, then delivers an implementation plan and stops — if it doesn't hold, it stops early with no plan and hands its finding back to you. Approve a plan by returning the task for implementation." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体先判断报告是否属实，属实才产出实施方案并停下；不属实就提前终止、不出方案，带着结论回来等你处理。方案确认后退回任务，在同一工作树里实施。"
+          }
+        }
+      }
+    },
+    "The agent first judges whether the approach itself holds up, and only then fixes problems on top — if it doesn't, it commits nothing and hands the review back to you to decide. Accepted fixes go back to the branch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体先判断方案本身是否合理，合理才在其上修复问题；不合理就不提交任何代码，带着评审回来等你处理。验收后修复提交推回原分支。"
+          }
+        }
+      }
+    },
+    "A review report with findings and suggestions, no commits — return the task if you want fixes applied." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只出评审报告（问题、位置、建议），不改代码——需要修时退回任务即可。"
+          }
+        }
+      }
+    },
+    "When the task finishes, codeg posts one comment on this item: the reply the agent drafts (you review it when you accept the task) and how the work was delivered." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务完成后，在这个条目下发一条评论：智能体起草的处理回复（接受任务时可审阅修改），以及工作是怎么交付的。"
+          }
+        }
+      }
+    },
+    "Comment the outcome back on this item" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成后回写评论"
+          }
+        }
+      }
+    },
+    "An active task already handles this item: %@ (#%@). Create another one anyway?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有一个活跃任务在处理该条目：%@（#%@）。仍要再建一个吗？"
+          }
+        }
+      }
+    },
+    "View the existing task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看既有任务"
+          }
+        }
+      }
+    },
+    "Create anyway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍要新建"
+          }
+        }
+      }
+    },
+    "Create task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建待办任务"
+          }
+        }
+      }
+    },
+    "Create to-do from message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由此消息创建待办"
+          }
+        }
+      }
+    },
     "This to-do moved to another project elsewhere — check its base branch and agent against that project." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -998,17 +3196,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向 agent 描述任务"
-          }
-        }
-      }
-    },
-    "This description has attachments or references — edit it on the desktop" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此描述含附件或引用，请在桌面端编辑"
           }
         }
       }
