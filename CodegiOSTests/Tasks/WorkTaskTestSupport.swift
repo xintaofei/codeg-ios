@@ -90,6 +90,24 @@ actor WorkTaskServer: WorkTaskBackend {
     var folders: [FolderDetail] = [WorkTaskFixtures.folder(3), WorkTaskFixtures.folder(4, name: "other")]
     var templates: [WorkTaskTemplate] = []
     var failures: [String: Error] = [:]
+    /// Per-call failures, oldest first (nil: that call succeeds); after them `failures` applies.
+    var failureQueue: [String: [Error?]] = [:]
+    /// `work_task_get` answers per task, oldest first; the last one repeats
+    /// (overrides `rows` while set).
+    var gets: [Int: [WorkTask]] = [:]
+    var mergeQueuedAnswer = false
+    var startAllCount = 0
+    var deliverURL = "https://github.com/o/r/pull/12"
+    var effective: [String: JSONValue] = [:]
+    /// `work_task_uncommitted_files` answers, oldest first; the last repeats.
+    var uncommitted: [[WorkTaskUncommittedFile]] = [[]]
+    /// `folder_forge_remote` answers, oldest first; the last repeats.
+    var remotes: [ForgeRemote?] = [nil]
+    var settingsGlobal: [String: JSONValue] = [:]
+    /// `work_task_settings_get_own` answers, oldest first; the last repeats.
+    var settingsOwn: [[String: JSONValue]?] = [nil]
+    var forgeLists: [ForgeIssueList] = []
+    var forgeResults: [ForgeCreateResult] = []
     private var held: Set<String> = []
     private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
@@ -99,6 +117,27 @@ actor WorkTaskServer: WorkTaskBackend {
     func set(folders: [FolderDetail]) { self.folders = folders }
     func set(templates: [WorkTaskTemplate]) { self.templates = templates }
     func fail(_ route: String, with error: Error?) { failures[route] = error }
+    func failNext(_ route: String, _ errors: [Error?]) { failureQueue[route] = errors }
+    func set(gets list: [WorkTask]) { if let id = list.first?.id { gets[id] = list } }
+    func setMergeQueued(_ queued: Bool) { mergeQueuedAnswer = queued }
+    func setStartAllCount(_ count: Int) { startAllCount = count }
+    func set(effective: [String: JSONValue]) { self.effective = effective }
+    func set(uncommitted: [[WorkTaskUncommittedFile]]) { self.uncommitted = uncommitted }
+    func set(remotes: [ForgeRemote?]) { self.remotes = remotes }
+    func set(settingsGlobal: [String: JSONValue], own: [[String: JSONValue]?]) {
+        self.settingsGlobal = settingsGlobal
+        settingsOwn = own
+    }
+    func set(forgeLists: [ForgeIssueList]) { self.forgeLists = forgeLists }
+    func set(forgeResults: [ForgeCreateResult]) { self.forgeResults = forgeResults }
+    func setDeliverURL(_ url: String) { deliverURL = url }
+
+    /// Every route in the order sent.
+    func routes() -> [String] { sent.map(\.route) }
+
+    private func next<T>(_ list: inout [T]) -> T {
+        list.count > 1 ? list.removeFirst() : list[0]
+    }
     func clear() { sent = [] }
 
     func hold(_ route: String) { held.insert(route) }
@@ -115,6 +154,12 @@ actor WorkTaskServer: WorkTaskBackend {
         if held.contains(route) {
             await withCheckedContinuation { waiters[route, default: []].append($0) }
         }
+        if var queue = failureQueue[route], !queue.isEmpty {
+            let error = queue.removeFirst()
+            failureQueue[route] = queue
+            if let error { throw error }
+            return
+        }
         if let error = failures[route] { throw error }
     }
 
@@ -126,6 +171,11 @@ actor WorkTaskServer: WorkTaskBackend {
 
     func workTaskGet(id: Int) async throws -> WorkTask {
         try await record("work_task_get", WorkTaskRequests.id(id))
+        if var queue = gets[id], !queue.isEmpty {
+            let row = next(&queue)
+            gets[id] = queue
+            return row
+        }
         guard let row = rows[id] else {
             throw APIError.server(status: 500, code: "database_error", message: "Database operation failed",
                                   detail: "not found: work task \(id)")
@@ -192,6 +242,112 @@ actor WorkTaskServer: WorkTaskBackend {
         try await record("acp_list_agents", Data("{}".utf8))
         return []
     }
+
+    func workTaskStartAll(folderID: Int?) async throws -> Int {
+        try await record("work_task_start_all", WorkTaskRequests.startAll(folderID: folderID))
+        return startAllCount
+    }
+
+    func workTaskRetry(_ body: WorkTaskRestartBody) async throws {
+        try await record("work_task_retry", WorkTaskRequests.restart(body))
+    }
+
+    func workTaskRequeue(_ body: WorkTaskRestartBody) async throws {
+        try await record("work_task_requeue", WorkTaskRequests.restart(body))
+    }
+
+    func workTaskReturn(_ body: WorkTaskReturnBody) async throws {
+        try await record("work_task_return", WorkTaskRequests.followUp(body))
+    }
+
+    func workTaskStopBackgroundWait(id: Int) async throws {
+        try await record("work_task_stop_background_wait", WorkTaskRequests.id(id))
+    }
+
+    func workTaskMerge(_ body: WorkTaskMergeBody) async throws -> Bool {
+        try await record("work_task_merge", WorkTaskRequests.merge(body))
+        return mergeQueuedAnswer
+    }
+
+    func workTaskMergeUnqueue(id: Int) async throws {
+        try await record("work_task_merge_unqueue", WorkTaskRequests.id(id))
+    }
+
+    func workTaskComplete(id: Int, deleteWorktree: Bool) async throws {
+        try await record("work_task_complete", WorkTaskRequests.complete(id: id, deleteWorktree: deleteWorktree))
+    }
+
+    func workTaskDefer(id: Int, deferred: Bool) async throws {
+        try await record("work_task_defer", WorkTaskRequests.deferred(id: id, deferred: deferred))
+    }
+
+    func workTaskArchive(id: Int, archived: Bool) async throws {
+        try await record("work_task_archive", WorkTaskRequests.archive(id: id, archived: archived))
+    }
+
+    func workTaskCleanup(id: Int) async throws {
+        try await record("work_task_cleanup", WorkTaskRequests.id(id))
+    }
+
+    func workTaskSettingsEffective(folderID: Int) async throws -> [String: JSONValue] {
+        try await record("work_task_settings_effective", WorkTaskRequests.folder(folderID))
+        return effective
+    }
+
+    func workTaskUncommittedFiles(id: Int) async throws -> [WorkTaskUncommittedFile] {
+        try await record("work_task_uncommitted_files", WorkTaskRequests.id(id))
+        return next(&uncommitted)
+    }
+
+    func workTaskSetWriteback(_ body: WorkTaskSetWritebackBody) async throws {
+        try await record("work_task_set_writeback", WorkTaskRequests.setWriteback(body))
+    }
+
+    func workTaskDeliverPr(_ body: WorkTaskDeliverPrBody) async throws -> String {
+        try await record("work_task_deliver_pr", WorkTaskRequests.deliverPr(body))
+        return deliverURL
+    }
+
+    func folderForgeRemote(folderID: Int) async throws -> ForgeRemote? {
+        try await record("folder_forge_remote", WorkTaskRequests.folder(folderID))
+        return next(&remotes)
+    }
+
+    func workTaskSettingsGet(folderID: Int) async throws -> [String: JSONValue] {
+        try await record("work_task_settings_get", WorkTaskRequests.folder(folderID))
+        return settingsGlobal
+    }
+
+    func workTaskSettingsGetOwn(folderID: Int) async throws -> [String: JSONValue]? {
+        try await record("work_task_settings_get_own", WorkTaskRequests.folder(folderID))
+        return next(&settingsOwn)
+    }
+
+    func workTaskSettingsSet(folderID: Int, settings: [String: JSONValue]) async throws {
+        try await record("work_task_settings_set", WorkTaskRequests.settingsSet(folderID: folderID, settings: settings))
+    }
+
+    func workTaskSettingsDelete(folderID: Int) async throws {
+        try await record("work_task_settings_delete", WorkTaskRequests.folder(folderID))
+    }
+
+    func workTaskTemplateSave(_ draft: WorkTaskTemplateDraftBody) async throws {
+        try await record("work_task_template_save", WorkTaskRequests.templateSave(draft))
+    }
+
+    func workTaskTemplateDelete(id: Int) async throws {
+        try await record("work_task_template_delete", WorkTaskRequests.id(id))
+    }
+
+    func forgeListIssues(folderID: Int, query: ForgeListQuery) async throws -> ForgeIssueList {
+        try await record("forge_list_issues", WorkTaskRequests.forgeList(folderID: folderID, query: query))
+        return forgeLists.isEmpty ? ForgeIssueList(rows: []) : next(&forgeLists)
+    }
+
+    func workTaskCreateFromForge(_ draft: ForgeTaskDraftBody) async throws -> ForgeCreateResult {
+        try await record("work_task_create_from_forge", WorkTaskRequests.createFromForge(draft))
+        return next(&forgeResults)
+    }
 }
 
 /// `/health` answered from a box the test changes (nil = failing).
@@ -238,4 +394,9 @@ enum BoardTest {
     }
 
     static func date(_ text: String) -> Date { ISO8601.parse(text)! }
+}
+
+extension TaskWrites {
+    /// Every acknowledged write seen in a read (the rows were read again).
+    func settleAll() { onRead(issuedAt: .max, reading: nil) }
 }
