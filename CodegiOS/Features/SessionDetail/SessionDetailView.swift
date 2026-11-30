@@ -23,6 +23,8 @@ struct SessionDetailView: View {
     @State private var model: SessionDetailViewModel
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(ServerCapabilities.self) private var taskCapabilities: ServerCapabilities?
+    @Environment(WorkTaskStore.self) private var taskStore: WorkTaskStore?
     @State private var showRename = false
     @State private var renameText = ""
     @State private var showDetails = false
@@ -280,6 +282,9 @@ struct SessionDetailView: View {
         // "Edit message" and "Ask about this", their sheets, and the
         // conversation links an ask's mention makes.
         .modifier(EditAndAskChrome(model: model, onOpenSession: onOpenSession))
+        // "Create to-do from message" for the messages' menus and the
+        // replies' footers, and the to-do editor it opens over the conversation.
+        .modifier(TaskFromMessageChrome(capabilities: taskCapabilities, store: taskStore, folderID: { [model] in model.folder?.id }))
         // `onAppear`/`onDisappear` are the lifetime pair: both run synchronously
         // and only when the view really appears/disappears — including when this
         // screen pushes another route over itself, which keeps the same `@State`

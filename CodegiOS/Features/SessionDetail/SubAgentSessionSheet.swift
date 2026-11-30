@@ -171,6 +171,7 @@ struct SubAgentSessionSheet: View {
         // edit or ask from (their positions can repeat the parent's).
         .environment(\.transcriptEdit, nil)
         .environment(\.transcriptAsk, nil)
+        .environment(\.transcriptCreateTask, nil)
         .environment(\.transcriptFork, nil)
         .environment(\.defaultMinListRowHeight, 1)
     }

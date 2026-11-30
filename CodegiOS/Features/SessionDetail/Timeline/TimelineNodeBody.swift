@@ -123,6 +123,7 @@ private struct UserNodeBody: View {
                 }
                 EditMessageMenuItem(turn: turn)
                 AskMenuItem(text: text)
+                CreateTaskMenuItem(text: text)
             }
     }
 
@@ -280,6 +281,7 @@ private struct TurnFooter: View {
                 ForkReplyButton(point: forkPoint)
             }
             AskReplyButton(text: copyText)
+            CreateTaskReplyButton(text: copyText)
             Spacer(minLength: 8)
             if let model = turn.model, !model.isEmpty {
                 Text(model)
