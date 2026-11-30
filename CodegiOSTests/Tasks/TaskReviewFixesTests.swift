@@ -368,8 +368,113 @@ import Testing
         #expect(sent.count == 1)
         #expect((sent.first?.utf8.count ?? .max) <= taskRequestByteLimit)
         // The pure rule: picks go from the last back, saved ones never.
-        #expect(droppingPicks([a, c, Self.picked], saved: [a]) { $0.count <= 2 } == [a, c])
-        #expect(droppingPicks([a, c], saved: [a]) { _ in false } == [a])
+        #expect(droppingPicks([a, c, Self.picked], picked: [c, Self.picked]) { $0.count <= 2 } == [a, c])
+        #expect(droppingPicks([a, c], picked: [c]) { _ in false } == [a])
+    }
+
+    // MARK: Round 4 — the last check before every write with images
+
+    /// Five photos pass the pick-time check; text pasted afterwards takes the
+    /// create request past the server's 2 MiB. Save sends nothing: the text
+    /// stays, the newest pick comes out with the notice, and the next Save
+    /// sends a request that fits.
+    @Test func aNewToDoWhosePastedTextTakesItPastTheLimitLeavesOutTheNewestPickAndSendsNothing() async {
+        let writes = await writes()
+        writes.openNew(folderID: 3)
+        writes.updateDraft { $0.with(title: "Shots").with(description: "see") }
+        let photos = (0..<5).map { Self.inline(290, Character(UnicodeScalar(UInt8(97 + $0)))) }
+        writes.attachEditorImages(requested: 5) { photos }
+        _ = await BoardTest.eventually { writes.editor?.preparingImages == 0 && writes.editor?.draft.images.count == 5 }
+        #expect(writes.editor?.draft.images == photos)
+        #expect(writes.editor?.imagesTrimmed == false)
+        let log = String(repeating: "log line\n", count: 160 * 1024 / 9)
+        writes.updateDraft { $0.with(description: log) }
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_create").isEmpty)
+        #expect(writes.editor?.draft.images == Array(photos.prefix(4)))
+        #expect(writes.editor?.draft.description == log)
+        #expect(writes.editor?.imagesTrimmed == true)
+        #expect(writes.editor?.saving == false)
+        #expect(writes.editor?.errorText == nil)
+        await writes.saveEditor()
+        let sent = await server.sentTo("work_task_create")
+        #expect(sent.count == 1)
+        #expect((sent.first?.utf8.count ?? .max) <= taskRequestHardLimit)
+    }
+
+    /// A template's images are never picks: an edit whose template brings a
+    /// request over the pick margin but under the hard limit is saved as it
+    /// is — nothing left out.
+    @Test func aTemplatesImagesAreNeverTrimmedOnlyPicksAndSaveChecksTheHardLimit() async {
+        let writes = await writes()
+        let opened = Self.withImages([])
+        await server.set(opened)
+        writes.openEdit(opened)
+        let shot = DescriptionBlocks.image(base64: Data(repeating: 7, count: 1_540_000).base64EncodedString(), mimeType: "image/png")
+        let template = WorkTaskTemplate(id: 9, name: "Shot", title: "Shot",
+                                        config: ["prompt_blocks": .array([.object(["type": .string("text"), "text": .string("look")]), shot]),
+                                                 "display_text": .string("look")])
+        writes.applyTemplate(template)
+        #expect(writes.editor?.draft.images == [shot])
+        #expect(writes.editor?.draft.picked.isEmpty == true)
+        await writes.saveEditor()
+        let sent = await server.sentTo("work_task_update")
+        #expect(sent.count == 1)
+        let size = sent.first?.utf8.count ?? 0
+        #expect(size > taskRequestByteLimit && size <= taskRequestHardLimit)
+        #expect(writes.editor == nil)
+        // The pure rule: with no picks there is nothing to leave out — the request goes as it is.
+        let over = Data(count: taskRequestHardLimit + 1)
+        #expect(throws: Never.self) { try checkPicksFit(over, images: [shot], picked: []) { _ in over } }
+        #expect(throws: PicksOverLimit(kept: [shot])) {
+            try checkPicksFit(over, images: [shot, Self.picked], picked: [Self.picked]) { $0.count == 1 ? Data() : over }
+        }
+    }
+
+    /// A follow-up's text typed after its photos takes it past the limit: the
+    /// newest photo comes out with the notice, nothing is sent, the text stays,
+    /// and the next confirm sends the rest.
+    @Test func aFollowUpWhoseTextTakesItPastTheLimitLeavesOutTheNewestPhotoAndSendsNothing() async {
+        let writes = await writes()
+        await server.set(TaskRunWritesTests.review)
+        writes.requestFollowUp(TaskRunWritesTests.review)
+        let first = Self.inline(700, "a"), second = Self.inline(700, "b")
+        writes.attachDialogImages(requested: 2) { [first, second] }
+        _ = await BoardTest.eventually { writes.dialog?.preparing == 0 && writes.dialog?.images.count == 2 }
+        #expect(writes.dialog?.imagesTrimmed == false)
+        let text = String(repeating: "x", count: 200 * 1024)
+        writes.editDialog { $0.text = text }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_return").isEmpty)
+        #expect(writes.dialog?.images == [first])
+        #expect(writes.dialog?.text == text)
+        #expect(writes.dialog?.imagesTrimmed == true)
+        #expect(writes.dialog?.failure == nil)
+        #expect(writes.notices.isEmpty)
+        writes.settleAll()
+        await writes.confirmDialog()
+        let sent = await server.sentTo("work_task_return")
+        #expect(sent.count == 1)
+        #expect((sent.first?.utf8.count ?? .max) <= taskRequestHardLimit)
+    }
+
+    /// The same for a retry's note (a requeue goes the same way).
+    @Test func aRetryWhoseNoteTakesItPastTheLimitLeavesOutTheNewestPhotoAndSendsNothing() async {
+        let writes = await writes()
+        let failed = TaskRunWritesTests.task(.failed)
+        await server.set(failed)
+        writes.requestRestart(failed, kind: .retry)
+        let first = Self.inline(700, "a"), second = Self.inline(700, "b")
+        writes.attachDialogImages(requested: 2) { [first, second] }
+        _ = await BoardTest.eventually { writes.dialog?.preparing == 0 && writes.dialog?.images.count == 2 }
+        writes.editDialog { $0.note = String(repeating: "y", count: 200 * 1024) }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_retry").isEmpty)
+        #expect(writes.dialog?.images == [first])
+        #expect(writes.dialog?.imagesTrimmed == true)
+        writes.settleAll()
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_retry").count == 1)
     }
 
     /// A note's images too: a follow-up's pick that would push its request past the limit is left out.

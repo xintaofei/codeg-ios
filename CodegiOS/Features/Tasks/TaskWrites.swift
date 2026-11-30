@@ -696,12 +696,19 @@ final class TaskWrites {
             case .retry, .requeue:
                 try await self.restart(backend, d)
             case .followUp:
-                try await backend.workTaskReturn(WorkTaskReturnBody(
+                let body = WorkTaskReturnBody(
                     id: d.task.id,
                     feedback: d.text.trimmingCharacters(in: .whitespacesAndNewlines),
                     intent: d.intent.wire,
                     blocks: d.images
-                ))
+                )
+                // A note's images are all picked here.
+                try checkPicksFit(WorkTaskRequests.followUp(body), images: d.images, picked: d.images) { images in
+                    var trimmed = body
+                    trimmed.blocks = images
+                    return WorkTaskRequests.followUp(trimmed)
+                }
+                try await backend.workTaskReturn(body)
             case .stopWaiting:
                 try await backend.workTaskStopBackgroundWait(id: d.task.id)
             case .merge:
@@ -768,6 +775,12 @@ final class TaskWrites {
             k.failure = .deliveryChanged
             return k
         }
+        if let over = error as? PicksOverLimit {
+            // Nothing sent: the picks that didn't fit are left out, said, for another look.
+            k.images = over.kept
+            k.imagesTrimmed = true
+            return k
+        }
         switch d.kind {
         case .retry, .requeue:
             if let duplicate = duplicateActiveSource(error) {
@@ -797,16 +810,25 @@ final class TaskWrites {
         let note = d.note.trimmingCharacters(in: .whitespacesAndNewlines)
         var body = WorkTaskRestartBody(id: d.task.id, note: note.isEmpty ? nil : note, blocks: d.images,
                                        allowDuplicateSource: d.duplicate != nil)
+        if d.kind == .requeue {
+            switch capabilities.state(.workTaskContinueSession) {
+            case .supported: body.continueSession = d.offerSession && d.continueSession
+            case .unsupported: body.continueSession = nil
+            case .unknown: throw CapabilityGateError.versionUnknown
+            }
+        }
+        // A note's images are all picked here.
+        let full = body
+        try checkPicksFit(WorkTaskRequests.restart(body), images: d.images, picked: d.images) { images in
+            var trimmed = full
+            trimmed.blocks = images
+            return WorkTaskRequests.restart(trimmed)
+        }
         if d.kind == .retry {
             try await backend.workTaskRetry(body)
-            return
+        } else {
+            try await backend.workTaskRequeue(body)
         }
-        switch capabilities.state(.workTaskContinueSession) {
-        case .supported: body.continueSession = d.offerSession && d.continueSession
-        case .unsupported: body.continueSession = nil
-        case .unknown: throw CapabilityGateError.versionUnknown
-        }
-        try await backend.workTaskRequeue(body)
     }
 
     /// Run `acceptance` after storing a forge-sourced task's thread comment
@@ -1335,7 +1357,10 @@ final class TaskWrites {
                 // the images then wait, shown, with any already waiting —
                 // never in a list a save drops.
                 guard state.draft.descriptionEditable else {
-                    for block in blocks where !state.draft.pendingImages.contains(block) { state.draft.pendingImages.append(block) }
+                    for block in blocks where !state.draft.pendingImages.contains(block) {
+                        state.draft.pendingImages.append(block)
+                        state.draft.picked.append(block)
+                    }
                     state.imagesTrimmed = blocks.count < requested
                     return
                 }
@@ -1348,6 +1373,7 @@ final class TaskWrites {
                     draft.saveRequestBytes(images: images) <= taskRequestByteLimit
                 }
                 state.draft = state.draft.with(images: fit)
+                state.draft.picked += fit.dropFirst(current.count)
                 state.imagesTrimmed = blocks.count < requested || fit.count < current.count + blocks.count
             }
         }
@@ -1478,6 +1504,9 @@ final class TaskWrites {
             }
             guard let original = draft.original else {
                 let body = try draft.createBody()
+                try checkPicksFit(WorkTaskRequests.create(body), images: draft.images, picked: draft.picked) { images in
+                    WorkTaskRequests.create(try draft.with(images: images).createBody())
+                }
                 await beforeSend?(.edit)
                 try gate(reading)
                 let created = try await backend.workTaskCreate(body)
@@ -1497,25 +1526,11 @@ final class TaskWrites {
             }
             let replaces = fresh.conversationSelection?.replacesConversation == true
             let body = try draft.updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces)
-            // The request as it would go out — the row's images and the rest
-            // of its config as they are now — must stay under the server's
-            // limit: the images picked here that no longer fit are left out,
-            // said, and the save waits for another look.
-            if draft.touched.contains(.attachments), WorkTaskRequests.update(body).count > taskRequestByteLimit {
-                let saved = DescriptionBlocks.parse(fresh.promptBlocks)?.images ?? []
-                let kept = droppingPicks(draft.images, saved: saved) { images in
-                    guard let trimmed = try? draft.with(images: images)
-                        .updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces) else { return false }
-                    return WorkTaskRequests.update(trimmed).count <= taskRequestByteLimit
-                }
-                if kept != draft.images {
-                    editEditor(id) { state in
-                        state.saving = false
-                        state.draft = state.draft.with(images: kept)
-                        state.imagesTrimmed = true
-                    }
-                    return
-                }
+            // The request exactly as it would go out — the row's images and
+            // the rest of its config as they are now — must fit the server.
+            try checkPicksFit(WorkTaskRequests.update(body), images: draft.images, picked: draft.picked) { images in
+                WorkTaskRequests.update(try draft.with(images: images)
+                    .updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces))
             }
             await beforeSend?(.edit)
             try gate(reading)
@@ -1523,6 +1538,13 @@ final class TaskWrites {
             if editor?.id == id { editor = nil }
             markAcked(original.id, reading)
             onWritten()
+        } catch let over as PicksOverLimit {
+            // Nothing sent: the picks that didn't fit are left out, said, for another look.
+            editEditor(id) { state in
+                state.saving = false
+                state.draft = state.draft.with(images: over.kept)
+                state.imagesTrimmed = true
+            }
         } catch {
             editEditor(id) { state in
                 state.saving = false
@@ -1551,8 +1573,7 @@ final class TaskWrites {
                 var next = state.draft.rebased(on: row, replacesConversation: replaces)
                 // The desktop's images joining the phone's may no longer fit
                 // one request: its saved ones stay, the picks that don't fit go.
-                let saved = DescriptionBlocks.parse(row.promptBlocks)?.images ?? []
-                let kept = droppingPicks(next.images, saved: saved) { next.saveRequestBytes(images: $0) <= taskRequestByteLimit }
+                let kept = droppingPicks(next.images, picked: next.picked) { next.saveRequestBytes(images: $0) <= taskRequestByteLimit }
                 if kept != next.images {
                     next = next.with(images: kept)
                     state.imagesTrimmed = true

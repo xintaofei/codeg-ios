@@ -285,31 +285,40 @@ enum FailedDeliveryReading: Equatable {
 
 /// Read the delivery the phone sent from round `shownRound` off `fresh` and
 /// its timeline. The server bumps the round as a delivery begins (recording
-/// `deliver_attempt` and review → merging). A delivery that reached its pull
-/// request records `delivered_pr` — whether it then finished the task
-/// (merging → done) or kept it in review (merging → review, no error) — so
-/// one after the last attempt is proof it was published. A rejected push
-/// moves it merging → review at that round carrying the delivery's error.
-/// Anything else after the last attempt — another status change (a
-/// follow-up, a retry, a new run), a user action, an agent's result — a
-/// return without an error, or a round further on means the task moved
+/// `deliver_attempt` and review → merging) and settles it with one move out
+/// of merging. Only that attempt's own span counts — from its
+/// `deliver_attempt` to that terminal move, which must still be the latest
+/// status change: an older delivery's record, or one followed by a
+/// follow-up, a retry or a new run, says nothing about this one. Within it, a
+/// `delivered_pr` proves the delivery reached its pull request — whether it
+/// then finished the task (merging → done) or kept it in review (merging →
+/// review, no error). A rejected push is a terminal merging → review carrying
+/// the delivery's error, with nothing done since (a user action, an agent's
+/// result). Anything else, or a round further on, means the task moved
 /// elsewhere: the form isn't rebound to it.
 func readFailedDelivery(shownRound: Int, fresh: WorkTask, events: [WorkTaskEvent]) -> FailedDeliveryReading {
     guard fresh.runSeq == shownRound + 1, events.count < failedDeliveryEventLimit else { return .elsewhere }
     let ordered = events.sorted { $0.id < $1.id }
     guard let attempt = ordered.lastIndex(where: { $0.kind == "deliver_attempt" }) else { return .elsewhere }
     let since = ordered[(attempt + 1)...]
-    if let published = since.first(where: { $0.kind == "delivered_pr" }) {
-        return .published(url: published.payload?["pr_url"]?.stringValue ?? fresh.recordedPullRequest ?? "")
+    let moves = since.filter { $0.kind == "status_changed" }
+    func move(_ event: WorkTaskEvent) -> (from: String?, to: String?) {
+        (event.payload?["from"]?.stringValue, event.payload?["to"]?.stringValue)
     }
-    guard fresh.status == .review, fresh.archivedAt == nil else { return .elsewhere }
-    if since.contains(where: { $0.kind == "user_action" || $0.kind == "agent_verdict" || $0.kind == "agent_progress" }) {
+    // This attempt's pair — review → merging as it began, then its one move
+    // out of merging — and nothing has moved the status since.
+    guard moves.count == 2, move(moves[0]) == ("review", "merging"), move(moves[1]).from == "merging" else {
         return .elsewhere
     }
-    let moves = since.filter { $0.kind == "status_changed" }
-    let path = moves.map { "\($0.payload?["from"]?.stringValue ?? "?")>\($0.payload?["to"]?.stringValue ?? "?")" }
-    guard path == ["review>merging", "merging>review"],
-          let error = moves.last?.payload?["error"]?.stringValue,
-          !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .elsewhere }
+    let terminal = moves[1]
+    let span = since.filter { $0.id < terminal.id }
+    if let published = span.first(where: { $0.kind == "delivered_pr" }) {
+        return .published(url: published.payload?["pr_url"]?.stringValue ?? fresh.recordedPullRequest ?? "")
+    }
+    guard move(terminal).to == "review", fresh.status == .review, fresh.archivedAt == nil,
+          let error = terminal.payload?["error"]?.stringValue,
+          !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !since.contains(where: { $0.kind == "user_action" || $0.kind == "agent_verdict" || $0.kind == "agent_progress" })
+    else { return .elsewhere }
     return .rejected
 }

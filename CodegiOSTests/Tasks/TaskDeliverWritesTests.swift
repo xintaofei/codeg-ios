@@ -576,6 +576,45 @@ import Testing
         #expect(readFailedDelivery(shownRound: 3, fresh: next, events: bare) == .elsewhere)
     }
 
+    /// Round 4: an earlier update went through and kept the task in review;
+    /// the phone's later delivery was refused before it started while the
+    /// desktop sent the task back. That old `delivered_pr` isn't this
+    /// delivery's: it lies outside the latest attempt's span once the status
+    /// moved on — the form closes as changed elsewhere, never "delivered".
+    @Test func anEarlierDeliverysRecordIsNotTakenForThisOneOnceTheStatusMovedOn() async {
+        var shown = Self.ordinary
+        shown.runSeq = 4
+        var running = shown
+        running.runSeq = 5
+        running.status = .running
+        let trail = Self.keptInReview(from: 1, url: "https://github.com/o/r/pull/5") + [
+            WorkTaskEvent(id: 5, taskId: 42, kind: "user_action", actor: "user", payload: .object(["action": .string("return")])),
+            WorkTaskEvent(id: 6, taskId: 42, kind: "status_changed", actor: "user",
+                          payload: .object(["from": .string("review"), "to": .string("queued")])),
+        ]
+        #expect(readFailedDelivery(shownRound: 4, fresh: running, events: trail) == .elsewhere)
+        // Nor a rejection's error from an earlier attempt once the status moved on.
+        var review5 = shown
+        review5.runSeq = 5
+        let rejectedThenRun = Self.failedAttempt(from: 1) + [
+            WorkTaskEvent(id: 4, taskId: 42, kind: "status_changed", payload: .object(["from": .string("review"), "to": .string("running")])),
+            WorkTaskEvent(id: 5, taskId: 42, kind: "status_changed", payload: .object(["from": .string("running"), "to": .string("review")])),
+        ]
+        #expect(readFailedDelivery(shownRound: 4, fresh: review5, events: rejectedThenRun) == .elsewhere)
+
+        let writes = await writes("0.50.1")
+        await server.set(gets: [shown, running])
+        await server.set(events: trail, for: 42)
+        await server.failNext("work_task_deliver_pr", [Self.dbError("validation error: the task moved on")])
+        await deliver(writes, shown) { $0.markDone = false }
+        #expect(writes.dialog?.failedDeliveryRound == 4)
+        await writes.confirmDialog()
+        #expect(writes.dialog == nil)
+        #expect(writes.notices.last == .changedElsewhere)
+        #expect(!writes.notices.contains { if case .delivered = $0 { true } else { false } })
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
     /// Round 3 fix (a): a pull request update that went through with "Mark
     /// done" unticked, its answer lost: the next round has the same pull
     /// request and the same moves, but the server recorded the delivery — the

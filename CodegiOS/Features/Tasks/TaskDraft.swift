@@ -67,10 +67,15 @@ struct DescriptionBlocks: Equatable, Sendable {
     }
 }
 
-/// The most a board request may weigh: the server's JSON body limit (axum's
-/// default 2 MiB on the `work_task_*` routes), less a margin for what the
-/// estimate can't see (a title or text typed after the pick, headers).
-let taskRequestByteLimit = 2 * 1024 * 1024 - 64 * 1024
+/// The server's JSON body limit: axum's default 2 MiB on the `work_task_*`
+/// routes. A request over it is refused (413) before anything is read.
+let taskRequestHardLimit = 2 * 1024 * 1024
+
+/// The most a pick may bring a board request to when it is admitted: the hard
+/// limit less a margin for what can still grow before it is sent (text typed
+/// after the pick, headers). Only for admitting picks; a write itself is
+/// checked against `taskRequestHardLimit` (`checkPicksFit`).
+let taskRequestByteLimit = taskRequestHardLimit - 64 * 1024
 
 /// `existing` with as many of `new` (picked just now) as fit after it. Every
 /// existing image stays — a saved one, or one a template brought, is never
@@ -88,17 +93,40 @@ func addingImages(_ new: [JSONValue], to existing: [JSONValue], fits: ([JSONValu
     return out
 }
 
-/// `images` with the ones picked here — those not among `saved` — left out
-/// from the last back while the request they travel in doesn't `fit`. The
-/// saved images always stay: when only they are left, they go as they are.
-/// For a list put together earlier that no longer fits (a reload brought the
-/// desktop's new images, the row grew).
-func droppingPicks(_ images: [JSONValue], saved: [JSONValue], fits: ([JSONValue]) -> Bool) -> [JSONValue] {
+/// `images` with the ones in `picked` (this device's picks, oldest first)
+/// left out newest first while the request they travel in doesn't `fit`.
+/// Every other image — a saved one, a template's, the desktop's — always
+/// stays: when only those are left, they go as they are.
+func droppingPicks(_ images: [JSONValue], picked: [JSONValue], fits: ([JSONValue]) -> Bool) -> [JSONValue] {
     var out = images
-    while !fits(out), let last = out.lastIndex(where: { !saved.contains($0) }) {
-        out.remove(at: last)
+    for pick in picked.reversed() {
+        if fits(out) { break }
+        if let index = out.lastIndex(of: pick) { out.remove(at: index) }
     }
     return out
+}
+
+/// A write held back before it went out: its encoded request was over the
+/// server's limit, and `kept` are its images with the picks that didn't fit
+/// left out — for the user to look at (the omission notice) and confirm again.
+struct PicksOverLimit: Error, Equatable {
+    let kept: [JSONValue]
+}
+
+/// The last check of every write that carries inline images (create, edit
+/// save, retry, requeue, follow-up): `body` — the request exactly as it would
+/// go out — must fit `taskRequestHardLimit`. When it doesn't, this device's
+/// picks come out newest first, re-encoding the request with the rest
+/// (`encode`) until it fits, and ``PicksOverLimit`` stops the write with what
+/// is left (the text is untouched). A request that is over with no picks to
+/// leave out goes as it is.
+func checkPicksFit(_ body: Data, images: [JSONValue], picked: [JSONValue],
+                   encode: ([JSONValue]) throws -> Data) throws {
+    guard body.count > taskRequestHardLimit else { return }
+    let kept = droppingPicks(images, picked: picked) { rest in
+        ((try? encode(rest))?.count ?? .max) <= taskRequestHardLimit
+    }
+    if kept != images { throw PicksOverLimit(kept: kept) }
 }
 
 /// The new / edit to-do form. Plain data so it lives in the model (a sheet
@@ -132,6 +160,10 @@ struct TaskDraft: Equatable, Sendable {
     /// became one with references, which is the desktop's to edit. Kept, and
     /// shown, until the user discards them; the draft can't be saved before.
     var pendingImages: [JSONValue] = []
+    /// The images picked on this device, oldest first: the only ones a write
+    /// too large for the server may leave out (never a saved one, a
+    /// template's or the desktop's).
+    var picked: [JSONValue] = []
 
     var isEdit: Bool { original != nil }
 
@@ -214,6 +246,8 @@ struct TaskDraft: Equatable, Sendable {
         next.description = template.displayText
         next.templateBlocks = parsed == nil ? blocks : nil
         next.images = parsed?.images ?? []
+        // The template's images replace any picked here: none of them is a pick.
+        next.picked = []
         next.touched.formUnion([.description, .attachments])
         return next
     }
@@ -247,6 +281,8 @@ struct TaskDraft: Equatable, Sendable {
     /// desktop's new blocks with this draft's plain text.
     func rebased(on fresh: WorkTask, replacesConversation: Bool = false) -> TaskDraft {
         var next = TaskDraft.forEdit(fresh)
+        // What was picked here stays this device's picks wherever it lands.
+        next.picked = picked
         if touched.contains(.title) { next = next.with(title: title) }
         // The text and the image set carry over separately: changing the text
         // here must not take back an image the desktop added meanwhile.
