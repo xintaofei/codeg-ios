@@ -1,6 +1,72 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Merge request" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并请求"
+          }
+        }
+      }
+    },
+    "Verdict" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结论"
+          }
+        }
+      }
+    },
+    "Merge commit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并提交"
+          }
+        }
+      }
+    },
+    "Outcome" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成方式"
+          }
+        }
+      }
+    },
+    "%@ %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %lld"
+          }
+        }
+      }
+    },
+    "The delivery failed and the to-do went back to review as a new round — the latest is shown. Check where it goes, the files and the comment, then confirm again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交付失败，待办已作为新一轮回到待验收——现已显示最新内容。请检查交付目标、文件和评论后再次确认。"
+          }
+        }
+      }
+    },
     "Settle the task now instead of waiting for its background work; whatever is still running is stopped" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13898,7 +13964,7 @@
       }
     },
     "Destination" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
