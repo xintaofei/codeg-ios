@@ -177,6 +177,28 @@
         }
       }
     },
+    "The model provider bound to this agent no longer serves the format it stores. Open the agent and save it again: its page shows the format it would talk now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此智能体绑定的模型供应商已不再提供它保存的格式。请打开该智能体重新保存：详情页会显示它现在应使用的格式。"
+          }
+        }
+      }
+    },
+    "Open Agent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开智能体"
+          }
+        }
+      }
+    },
     "The sign-in link expired. Get a new link." : {
       "extractionState" : "manual",
       "localizations" : {

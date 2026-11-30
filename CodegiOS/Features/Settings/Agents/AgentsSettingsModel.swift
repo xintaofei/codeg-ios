@@ -32,6 +32,8 @@ final class AgentsSettingsModel {
     private(set) var phase: Phase = .loading
     private(set) var agents: [AcpAgentInfo] = []
     var refreshError: String?
+    /// The last enable switch the server refused, shown over the list.
+    var toggleFailure: ToggleFailure?
     var toast: String?
     /// Agents whose instant enable/disable write is in flight (disables the
     /// toggle so a double-tap can't race two writes).
@@ -914,7 +916,7 @@ final class AgentsSettingsModel {
                 return .applied
             } catch {
                 if let now = self.agents.firstIndex(where: { $0.id == agent.id }) { self.agents[now].enabled = previous }
-                self.refreshError = error.localizedDescription
+                self.toggleFailure = ToggleFailure(agentType: agent.agentType, message: error.localizedDescription)
                 return .failed(error.localizedDescription)
             }
         }
@@ -1049,3 +1051,22 @@ struct DeepSeekSave: Sendable, Equatable {
     }
 }
 
+/// An enable switch the server refused. `staleBinding`: it refused the
+/// binding the row stores — a format its provider no longer serves (plan
+/// U4). The switch doesn't retry with another format (that would quietly
+/// move Antigravity to another one); the user re-saves from the agent's
+/// page, which shows the format the binding would talk now.
+struct ToggleFailure: Equatable, Sendable {
+    let agentType: AgentType
+    let message: String
+
+    var staleBinding: Bool { Self.isStaleBinding(message) }
+
+    /// The server's words for a stored format it can't use
+    /// (`acp_update_agent_env`: "model provider 7 has no gemini endpoint",
+    /// "… cannot talk openai_chat to model provider 7").
+    static func isStaleBinding(_ message: String) -> Bool {
+        message.range(of: #"model provider \d+ has no \S+ endpoint"#, options: .regularExpression) != nil
+            || message.range(of: #"cannot talk \S+ to model provider \d+"#, options: .regularExpression) != nil
+    }
+}
