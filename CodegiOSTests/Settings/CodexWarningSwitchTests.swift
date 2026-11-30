@@ -350,6 +350,58 @@ import Testing
         #expect(!other.codexConfigTomlText.contains("[model_providers.mine]"))
     }
 
+    // MARK: Round 5
+
+    /// A value spanning lines — an array, nested, with strings and comments
+    /// holding brackets — is one value: a new key goes after its closing
+    /// line, and none of its lines is read as a header.
+    @Test func multilineArraysAreWholeValues() {
+        let text = """
+        model = "gpt-5"
+        model_provider = "mine"
+        model_providers.mine.base_url = "https://gw.example/v1"
+        model_providers.mine.auth.args = [
+          "a]",
+          [ "x" ],  # a comment with ] and [
+          { k = "}" },
+        ]
+        """
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.apiBaseUrl = "https://gw.example/v1"
+        draft.codexSupportsWebsockets = true
+        draft.reapply(.codex)
+        let out = draft.codexConfigTomlText
+        #expect(out.contains("  { k = \"}\" },\n]\nmodel_providers.mine.supports_websockets = true\n"), "\(out)")
+        #expect(!out.contains("[model_providers"))
+        // Replacing an array-valued key takes the whole array.
+        let replaced = AgentTOML.setRootString("model = [\n  \"a\",\n]\nx = 1\n", "model", "gpt-5")
+        #expect(replaced == "model = \"gpt-5\"\nx = 1")
+        #expect(AgentTOML.linesInsideValues(["a = [", "  [ \"x\" ],", "]", "[t]"]) == [false, true, true, false])
+    }
+
+    /// A provider defined only by a child table gets its own header — never
+    /// a line inside the child.
+    @Test func aChildTableDoesntHostTheParentsKeys() {
+        let text = "model_provider = \"mine\"\n\n[model_providers.mine.http_headers]\nX-Org = \"o\"\n"
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.apiBaseUrl = "https://gw.example/v1"
+        draft.reapply(.codex)
+        let out = draft.codexConfigTomlText
+        #expect(out.contains("[model_providers.mine.http_headers]\nX-Org = \"o\"\n\n[model_providers.mine]\nbase_url = \"https://gw.example/v1\""), "\(out)")
+        #expect(AgentTOML.extractCodexToml(out).providerBaseUrls["mine"] == "https://gw.example/v1")
+    }
+
+    /// Decoded key paths compare by bytes: a composed `café` key is not the
+    /// decomposed one.
+    @Test func keyPathsCompareBytes() {
+        let lines = ["model_providers.\"caf\u{E9}\".base_url = \"https://a\""]
+        #expect(AgentTOML.assignmentIndex(lines, ["model_providers", "caf\u{E9}", "base_url"]) == 0)
+        #expect(AgentTOML.assignmentIndex(lines, ["model_providers", "cafe\u{301}", "base_url"]) == nil)
+    }
+
     /// A `[header]` or the key itself inside a multi-line string is string
     /// content, not TOML structure.
     @Test func multilineStringsAreNotStructure() {

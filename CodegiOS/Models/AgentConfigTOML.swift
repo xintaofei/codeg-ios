@@ -407,14 +407,93 @@ enum AgentTOML {
         assignmentIndex(lines, [key]) ?? -1
     }
 
-    /// The lines an assignment at `index` occupies: itself, plus the lines of
-    /// a multi-line string value it opens, through the closing one — so a
-    /// value is replaced or removed whole, never leaving half a string.
+    /// The lines an assignment at `index` occupies: itself through the line
+    /// its value closes on — a multi-line string, or an array / inline table
+    /// running over several lines (nested, with strings and comments inside)
+    /// — so a value is replaced or removed whole, and nothing is ever
+    /// inserted inside one.
     private static func assignmentSpan(_ lines: [String], _ index: Int) -> ClosedRange<Int> {
-        let inString = linesInsideMultilineString(lines)
-        var end = index
-        while end + 1 < lines.count, inString[end + 1] { end += 1 }
-        return index...end
+        guard let assignment = assignmentKeyPath(lines[index]) else { return index...index }
+        return index...valueEndLine(lines, from: index, at: assignment.valueStart)
+    }
+
+    /// The last line of the value starting at `start` on line `index`.
+    static func valueEndLine(_ lines: [String], from index: Int, at start: String.Index) -> Int {
+        var depth = 0
+        var open: [Character]? = nil
+        var line = index
+        while line < lines.count {
+            let chars = line == index ? Array(lines[line][start...]) : Array(lines[line])
+            var i = 0
+            func starts(_ delimiter: [Character], at k: Int) -> Bool {
+                k + delimiter.count <= chars.count && Array(chars[k..<k + delimiter.count]) == delimiter
+            }
+            scan: while i < chars.count {
+                if let delimiter = open {
+                    if delimiter[0] == "\"", chars[i] == "\\" { i += 2; continue }
+                    if starts(delimiter, at: i) {
+                        var end = i + 3
+                        var extra = 0
+                        while extra < 2, end < chars.count, chars[end] == delimiter[0] { end += 1; extra += 1 }
+                        i = end
+                        open = nil
+                        continue
+                    }
+                    i += 1
+                    continue
+                }
+                let ch = chars[i]
+                switch ch {
+                case "#":
+                    break scan
+                case "\"", "'":
+                    if starts([ch, ch, ch], at: i) {
+                        open = [ch, ch, ch]
+                        i += 3
+                        continue
+                    }
+                    i += 1
+                    while i < chars.count, chars[i] != ch { i += (ch == "\"" && chars[i] == "\\") ? 2 : 1 }
+                    i += 1
+                case "[", "{":
+                    depth += 1
+                    i += 1
+                case "]", "}":
+                    depth = max(0, depth - 1)
+                    i += 1
+                default:
+                    i += 1
+                }
+            }
+            if open == nil && depth == 0 { return line }
+            line += 1
+        }
+        return lines.count - 1
+    }
+
+    /// For each line, whether it lies inside a value that started on an
+    /// earlier line (a multi-line string, array or inline table): such a
+    /// line is value content — never a header, never an assignment.
+    static func linesInsideValues(_ lines: [String]) -> [Bool] {
+        var inside = Array(repeating: false, count: lines.count)
+        var i = 0
+        while i < lines.count {
+            if tableHeaderParts(lines[i]) == nil, let assignment = assignmentKeyPath(lines[i]) {
+                let end = valueEndLine(lines, from: i, at: assignment.valueStart)
+                if end > i { for j in (i + 1)...end { inside[j] = true } }
+                i = end + 1
+            } else {
+                i += 1
+            }
+        }
+        return inside
+    }
+
+    /// Decoded key paths compared byte for byte (`café` composed and
+    /// decomposed are different keys to codex).
+    static func samePath(_ a: [String]?, _ b: [String]) -> Bool {
+        guard let a else { return false }
+        return a.count == b.count && zip(a, b).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }
 
     /// Replace (or, with nil, delete) the whole assignment at `index`.
@@ -557,7 +636,7 @@ enum AgentTOML {
     }
 
     static func scopes(_ lines: [String]) -> [LineScope] {
-        let inString = linesInsideMultilineString(lines)
+        let inString = linesInsideValues(lines)
         var table: [String]? = []
         return lines.indices.map { i in
             if inString[i] { return LineScope(table: nil) }
@@ -575,7 +654,7 @@ enum AgentTOML {
     /// `skills = …` under `[features]` and `"skills" = …` there all are
     /// `["features", "skills"]`.
     static func assignmentIndex(_ lines: [String], _ path: [String]) -> Int? {
-        scopes(lines).firstIndex { $0.fullPath == path }
+        scopes(lines).firstIndex { samePath($0.fullPath, path) }
     }
 
     /// The value text of the assignment at `index` (all of it, a multi-line
@@ -608,7 +687,7 @@ enum AgentTOML {
     /// `value` is TOML value text. An unchanged value is left as written.
     static func setValue(_ lines: inout [String], path: [String], value: String?, newTableAtRootEnd: Bool) {
         let scope = scopes(lines)
-        if let index = scope.firstIndex(where: { $0.fullPath == path }) {
+        if let index = scope.firstIndex(where: { samePath($0.fullPath, path) }) {
             guard let value else {
                 replaceAssignment(&lines, at: index, with: nil)
                 return
@@ -624,7 +703,7 @@ enum AgentTOML {
             return
         }
         let table = Array(path.dropLast())
-        if let header = scope.firstIndex(where: { !$0.isArrayHeader && $0.header == table }) {
+        if let header = scope.firstIndex(where: { !$0.isArrayHeader && samePath($0.header, table) }) {
             var end = lines.count
             for i in (header + 1)..<lines.count where scope[i].header != nil { end = i; break }
             var insertAt = end
@@ -634,7 +713,7 @@ enum AgentTOML {
         }
         if let dotted = scope.lastIndex(where: { s in
             guard let full = s.fullPath, let own = s.table else { return false }
-            return full.count > table.count && Array(full.prefix(table.count)) == table && own.count <= table.count
+            return full.count > table.count && samePath(Array(full.prefix(table.count)), table) && own.count <= table.count
         }), let own = scope[dotted].table {
             let relative = Array(path.dropFirst(own.count))
             lines.insert("\(tomlKeyPath(relative)) = \(value)", at: assignmentSpan(lines, dotted).upperBound + 1)
@@ -664,7 +743,7 @@ enum AgentTOML {
         setValue(&ls, path: [name, key], value: value.map { $0 ? "true" : "false" }, newTableAtRootEnd: true)
         guard value == nil else { return join(ls) }
         let scope = scopes(ls)
-        guard let header = scope.firstIndex(where: { !$0.isArrayHeader && $0.header == [name] }) else { return join(ls) }
+        guard let header = scope.firstIndex(where: { !$0.isArrayHeader && samePath($0.header, [name]) }) else { return join(ls) }
         var end = ls.count
         for i in (header + 1)..<ls.count where scope[i].header != nil { end = i; break }
         let hasEntries = ls[(header + 1)..<end].contains { raw in
