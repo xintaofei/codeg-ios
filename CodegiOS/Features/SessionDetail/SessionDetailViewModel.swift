@@ -665,6 +665,8 @@ final class SessionDetailViewModel {
         // the sheet neither saves its picks as defaults nor shows defaults
         // as its values.
         agentOptions.conversationID = { [weak self] in self?.conversationID }
+        // An ask's picks are its own (desktop parity): not the agent's defaults.
+        agentOptions.picksStayLocal = { [weak self] in self?.newRequest?.ask != nil }
         agentOptions.loadSnapshot = { [weak self] in
             guard let self, let id = self.conversationID else { return nil }
             let snapshot = try await self.client.sessionSnapshot(conversationId: id)

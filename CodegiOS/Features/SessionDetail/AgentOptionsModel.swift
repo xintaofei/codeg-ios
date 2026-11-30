@@ -69,6 +69,17 @@ final class AgentOptionsModel {
     /// ``keepsOwnSelection``.
     var capabilities: ServerCapabilities?
 
+    /// Injected by the owner: the draft's picks shape it alone and never
+    /// become the agent's defaults — an ask conversation's (desktop
+    /// `SelectionAskComposer`: "never written to the saved default").
+    var picksStayLocal: (() -> Bool)?
+
+    /// Whether a pick here is also remembered as the agent's default for new
+    /// sessions.
+    private var remembersPicks: Bool {
+        !keepsOwnSelection && picksStayLocal?() != true
+    }
+
     /// An existing conversation on a server that keeps each conversation's own
     /// mode / model / options (codeg ≥ 0.48, `acp_connect.conversationId`).
     /// Then a pick here is this conversation's alone: it is not written into
@@ -510,7 +521,7 @@ final class AgentOptionsModel {
         // (re-applied via acp_connect's preferredModeId). Mirrors the web client
         // — except in a conversation that keeps its own selection, whose pick is
         // its own (the desktop's `saveAsDefault` only for a draft).
-        let remembers = !keepsOwnSelection
+        let remembers = remembersPicks
         if remembers { remember(.mode, value: modeId, agent: agent) }
         run(selector: .mode, desired: modeId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setMode(connectionId: conn, modeId: modeId)
@@ -524,7 +535,7 @@ final class AgentOptionsModel {
         let previous = selectedConfig[optionId]
         selectedConfig[optionId] = valueId   // optimistic (only after the guards pass)
         syncModeSelectors(after: selector)
-        let remembers = !keepsOwnSelection
+        let remembers = remembersPicks
         if remembers { remember(selector, value: valueId, agent: agent) }
         run(selector: selector, desired: valueId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setConfigOption(connectionId: conn, configId: optionId, valueId: valueId)
