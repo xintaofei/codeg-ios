@@ -218,13 +218,19 @@ final class SessionDetailViewModel {
     @ObservationIgnored private var uncertainEditConnection: String?
     /// A prompt of this screen whose answer was lost, and where its text went
     /// back to — its echo admits it, and takes the text back out.
-    @ObservationIgnored private var lastUncertainPrompt: (id: String, text: String, attachments: [Attachment], queued: UUID?)?
+    @ObservationIgnored private var lastUncertainPrompt: PromptAdmission.LostPrompt?
+    @ObservationIgnored private var lostPromptTask: Task<Void, Never>?
+    /// The send in flight's own payload — what an ask's recovery saves when
+    /// the screen goes mid-send (the user may have revised the question).
+    @ObservationIgnored private var sendPayload: (text: String, attachments: [Attachment])?
 
     // MARK: Ask questions
 
     /// The ask conversation whose parked first question this screen holds
     /// (``PendingAskStore``).
     @ObservationIgnored private var claimedAsk: Int?
+    /// A parked ask question put back into the composer, as one unit.
+    @ObservationIgnored private var restoredAsk: PromptAdmission.RestoredDraft?
     /// The selection an ask was set up with, for every connect this screen
     /// makes for it (the agent's defaults don't hold it).
     @ObservationIgnored private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
@@ -688,6 +694,10 @@ final class SessionDetailViewModel {
         agentOptions.conversationID = { [weak self] in self?.conversationID }
         // An ask's picks are its own (desktop parity): not the agent's defaults.
         agentOptions.picksStayLocal = { [weak self] in self?.newRequest?.ask != nil }
+        // The sheet starts from what a connect would send.
+        agentOptions.effectivePreferences = { [weak self] agent in
+            self?.preferredSelectors(for: agent) ?? SelectorPrefsStore.prefs(for: agent)
+        }
         agentOptions.loadSnapshot = { [weak self] in
             guard let self, let id = self.conversationID else { return nil }
             let snapshot = try await self.client.sessionSnapshot(conversationId: id)
@@ -1015,6 +1025,8 @@ final class SessionDetailViewModel {
         isTornDown = false
         // Back on screen: a list row beside it may say what this one shows.
         syncAttention()
+        // A prompt whose answer was lost before leaving: settle it now.
+        settleLostPrompt()
         startLoad()
         scheduleReanchorIfIdle()
         loadFeedbackSetting()
@@ -1717,6 +1729,7 @@ final class SessionDetailViewModel {
         // 3) Run the network + streaming flow.
         sendTask?.cancel()
         let userTurnID = userTurn.id
+        sendPayload = (text, sending)
         sendTask = Task { [weak self] in
             await self?.runSend(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
@@ -1777,7 +1790,12 @@ final class SessionDetailViewModel {
             // Reaching here means the prompt was never accepted (resolve/attach/
             // prompt threw), so the optimistic user turn never made it to the
             // server. Roll it back and surface why, instead of stranding a
-            // phantom "sent" message in the transcript.
+            // phantom "sent" message in the transcript. Never on the way out:
+            // whatever failed as the screen went, its question is kept.
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             rejectSend(error, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
     }
@@ -1814,6 +1832,10 @@ final class SessionDetailViewModel {
             // whose `session/load` failed for good, and says why only on that
             // connection's own stream, which nothing could be listening to
             // yet. Say it the way the banner says a reported one.
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             if case APIError.streamGone = error, conversationID != nil,
                !(summary?.externalId ?? "").isEmpty, sessionLoadFailure == nil {
                 sessionLoadFailure = SessionLoadFailure(
@@ -1836,6 +1858,9 @@ final class SessionDetailViewModel {
         if case .queue(let queued) = origin {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
+            // It may have gone in: no automatic resend until that is settled
+            // (its echo, the connection, or the transcript — on return).
+            if live.promptIssued { queueHeld = true }
         } else if case .edit = origin {
             // The sheet still holds the text.
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
@@ -4473,9 +4498,14 @@ final class SessionDetailViewModel {
         // no longer hears whether the agent still waits on the user (U11).
         rewindReading = nil
         AttentionRegistry.shared.clear(owner: attentionOwner)
-        // A parked ask question stays for whichever screen opens it next.
+        // A parked ask question stays for whichever screen opens it next —
+        // saved first as it stands now: the send cut short by leaving (the
+        // user may have revised it), or what the composer holds of it.
+        saveClaimedAskForLater()
         PendingAskStore.shared.release(owner: attentionOwner)
         claimedAsk = nil
+        lostPromptTask?.cancel()
+        lostPromptTask = nil
         editSettleTask?.cancel()
         editSettleTask = nil
     }
@@ -4715,6 +4745,19 @@ final class SessionDetailViewModel {
         }
     }
 
+    /// The edited message can't replace the original any more: send its text
+    /// (and images) as a new message instead — into the composer, to send.
+    func sendEditAsMessage() {
+        guard let draft = editDraft, draft.openAttempt == nil else { return }
+        if self.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.draft = composer.restore(draft.text)
+        } else {
+            self.draft += "\n\n" + composer.restore(draft.text)
+        }
+        attachments.append(contentsOf: draft.imagesAsAttachments)
+        editDraft = nil
+    }
+
     /// Check again whether an edit whose answer was lost went in.
     func recheckEdit() {
         guard case .uncertain(let id, false)? = editDraft?.phase else { return }
@@ -4742,7 +4785,8 @@ final class SessionDetailViewModel {
     /// connection running it): the editor closes, the view is cut once —
     /// never undone.
     private func acceptEditEcho(_ clientMessageID: String) {
-        guard let draft = editDraft, draft.openAttempt == clientMessageID else { return }
+        guard let draft = editDraft,
+              draft.openAttempt == clientMessageID || draft.lastAttempt == clientMessageID else { return }
         editDraft = nil
         editSettleTask?.cancel()
         editSettleTask = nil
@@ -4786,13 +4830,23 @@ final class SessionDetailViewModel {
                 return
             }
             if EditDraft.target(in: detail.turns, agentMessageID: draft.agentMessageID) == nil {
-                // Replaced (by this edit, most likely): nothing left to resend.
-                self.editDraft = nil
                 self.windowNeedsReanchor = true
-                self.notice = String(localized: "The message was already replaced.")
+                if draft.replacementShown(in: detail.turns) {
+                    // The edit is there: it went in.
+                    self.acceptEditEcho(clientMessageID)
+                    return
+                }
+                // Cut back without the edit (the server can rewind before it
+                // admits the replacement): nothing left to rewind, but the
+                // text is kept — to send as a new message, or edit another.
+                self.editDraft?.phase = .editing
+                self.editDraft?.gone = true
+                self.editDraft?.lastAttempt = clientMessageID
+                self.editDraft?.failure = String(localized: "The conversation went back to before this message, but your edit didn't arrive. Send it as a new message instead.")
                 return
             }
             if verdict == .notAdmitted {
+                self.editDraft?.lastAttempt = clientMessageID
                 self.editDraft?.phase = .editing
                 self.editDraft?.failure = String(localized: "The edit didn't reach the agent. You can send it again.")
             } else {
@@ -4942,7 +4996,11 @@ final class SessionDetailViewModel {
         draftCreatedConversationID = nil
         var queuedID: UUID?
         if case .queue(let queued) = origin { queuedID = queued.id }
-        lastUncertainPrompt = live.clientMessageId.map { ($0, text, sent, queuedID) }
+        let composerBefore = (draft, attachments)
+        lastUncertainPrompt = live.clientMessageId.map {
+            PromptAdmission.LostPrompt(clientMessageID: $0, connection: connectionID, since: loadedEnd, text: text,
+                                       attachments: sent, queued: queuedID, restored: nil)
+        }
         if isTornDown {
             restoreUnsent(text: text, attachments: sent, live: live, userTurnID: userTurnID, origin: origin)
             return
@@ -4956,9 +5014,54 @@ final class SessionDetailViewModel {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         case .composer, .generated:
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
+            // What went back into the composer, as one unit — none when the
+            // composer already held the user's own words.
+            if (draft, attachments) != composerBefore {
+                lastUncertainPrompt?.restored = PromptAdmission.RestoredDraft(text: draft, attachments: attachments)
+            }
         }
         windowNeedsReanchor = true
         notice = uncertain.errorDescription
+        settleLostPrompt()
+    }
+
+    /// Settle a prompt whose answer was lost by the connection's word or the
+    /// transcript's: admitted takes it back out of the composer or the queue;
+    /// not admitted releases a held queue; open leaves everything held for
+    /// the user. Runs again each time the screen comes back.
+    private func settleLostPrompt() {
+        guard let lost = lastUncertainPrompt, !isTornDown, let id = conversationID else { return }
+        let lifetime = lifecycle
+        lostPromptTask?.cancel()
+        lostPromptTask = Task { [weak self] in
+            guard let self else { return }
+            var running: String?? = nil
+            if let connection = lost.connection {
+                do { running = .some(try await self.client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+                catch { running = nil }
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
+            var holds: Bool?
+            if let detail = try? await self.client.conversationDetail(id: id, fromIndex: max(0, lost.since)) {
+                holds = PromptAdmission.transcript(detail.turns, holdsUserText: lost.text)
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
+            switch PromptAdmission.settle(running: running, transcriptHasIt: holds,
+                                          clientMessageID: lost.clientMessageID) {
+            case .admitted:
+                self.noteWatchedEcho(lost.clientMessageID)
+            case .notAdmitted:
+                self.lastUncertainPrompt = nil
+                if lost.queued != nil {
+                    self.queueHeld = false
+                    self.scheduleQueueFlush()
+                }
+            case .unknown:
+                break
+            }
+        }
     }
 
     /// Between turns, the watched connection echoed a prompt of this screen
@@ -4966,7 +5069,7 @@ final class SessionDetailViewModel {
     private func noteWatchedEcho(_ messageID: String) {
         acceptEditEcho(messageID)
         guard let id = conversationID else { return }
-        if let lost = lastUncertainPrompt, lost.id == messageID {
+        if let lost = lastUncertainPrompt, lost.clientMessageID == messageID {
             lastUncertainPrompt = nil
             PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
             claimedAsk = nil
@@ -4974,9 +5077,12 @@ final class SessionDetailViewModel {
             // isn't sent twice.
             if let queued = lost.queued {
                 removeQueued(queued)
-            } else {
-                if draft == composer.restore(lost.text) { draft = "" }
-                if attachments == lost.attachments { attachments = [] }
+                // Settled: what queued behind it may go.
+                queueHeld = false
+                scheduleQueueFlush()
+            } else if let restored = lost.restored, restored.isUntouched(draft: draft, attachments: attachments) {
+                draft = ""
+                attachments = []
             }
             notice = String(localized: "Your message reached the agent after all.")
         }
@@ -4985,8 +5091,11 @@ final class SessionDetailViewModel {
         if claimedAsk == id,
            let entry = PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token),
            entry.lastAttempt == messageID {
-            if draft == composer.restore(entry.text) { draft = "" }
-            if attachments == entry.attachments { attachments = [] }
+            if let restored = restoredAsk, restored.isUntouched(draft: draft, attachments: attachments) {
+                draft = ""
+                attachments = []
+            }
+            restoredAsk = nil
             PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
             claimedAsk = nil
         }
@@ -5018,6 +5127,31 @@ final class SessionDetailViewModel {
         PendingAskStore.shared.park(entry, baseURL: client.baseURL, token: client.token)
         _ = PendingAskStore.shared.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
                                          owner: attentionOwner)
+    }
+
+    /// Teardown with an ask question held: write it back as it stands — the
+    /// send in flight (exactly what it was sending), else a cut-short
+    /// question as the composer now has it — before the claim is let go.
+    private func saveClaimedAskForLater() {
+        guard let id = claimedAsk,
+              let entry = PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token)
+        else { return }
+        var saved = entry
+        if let live = liveTurn, live.isStreaming, !live.admitted, let payload = sendPayload {
+            saved.text = payload.text
+            saved.attachments = payload.attachments
+            if live.promptIssued {
+                saved.phase = .cutShort
+                saved.lastAttempt = live.clientMessageId ?? saved.lastAttempt
+            }
+        } else if entry.phase == .cutShort {
+            let typed = composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !typed.isEmpty || !attachments.isEmpty {
+                saved.text = typed
+                saved.attachments = attachments
+            }
+        }
+        PendingAskStore.shared.park(saved, baseURL: client.baseURL, token: client.token)
     }
 
     /// Leaving with an ask's question not admitted: it stays parked (the row
@@ -5053,8 +5187,11 @@ final class SessionDetailViewModel {
         case .restore, .send:
             claimedAsk = id
             selectionOverride = (entry.agentType, entry.selection)
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = composer.restore(entry.text) }
-            if attachments.isEmpty { attachments = entry.attachments }
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty {
+                draft = composer.restore(entry.text)
+                attachments = entry.attachments
+                restoredAsk = PromptAdmission.RestoredDraft(text: draft, attachments: attachments)
+            }
             if entry.resolution(promptArrived: false) == .send { send() }
         }
     }

@@ -162,3 +162,102 @@ import Testing
         #expect(AgentOptionsModel.applying(.config(id: "model"), value: nil, to: local).configValues == nil)
     }
 }
+
+/// Round two of the phase-4 review: leaving mid-connect, a queued prompt
+/// whose answer was lost, revised recoveries, interrupted rewinds and the
+/// ask's selector.
+@MainActor
+@Suite struct LostPromptTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func user(_ id: String, _ text: String, agentID: String? = nil) -> MessageTurn {
+        MessageTurn(id: id, role: .user, blocks: [.text(text)], timestamp: t0, agentMessageId: agentID)
+    }
+
+    /// Leaving a screen cancels its requests; URLSession reports that as
+    /// `URLError.cancelled`, which must read as cancellation (not attempted)
+    /// rather than a network failure that rolls a send back.
+    @Test func aCancelledRequestIsCancellationNotATransportFailure() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 60
+        let client = CodegClient(baseURL: URL(string: "http://192.0.2.1:9")!, token: "t",
+                                 session: URLSession(configuration: config))
+        let request = Task { try await client.connect(agentType: .claudeCode, workingDir: "/tmp", sessionId: nil,
+                                                      preferredModeId: nil, preferredConfigValues: nil,
+                                                      conversationId: 31) }
+        try? await Task.sleep(for: .milliseconds(150))
+        request.cancel()
+        do {
+            _ = try await request.value
+            Issue.record("a cancelled request can't succeed")
+        } catch {
+            #expect(error is CancellationError, "got \(error)")
+            #expect(!(error is APIError))
+        }
+    }
+
+    @Test func aLostPromptIsSettledOnlyByEvidence() {
+        #expect(PromptAdmission.settle(running: .some("m1"), transcriptHasIt: nil, clientMessageID: "m1") == .admitted)
+        #expect(PromptAdmission.settle(running: nil, transcriptHasIt: true, clientMessageID: "m1") == .admitted)
+        #expect(PromptAdmission.settle(running: .some(nil), transcriptHasIt: false, clientMessageID: "m1") == .notAdmitted)
+        // Running someone else's prompt, or no answer at all: still open —
+        // the queue stays held.
+        #expect(PromptAdmission.settle(running: .some("other"), transcriptHasIt: false, clientMessageID: "m1") == .unknown)
+        #expect(PromptAdmission.settle(running: nil, transcriptHasIt: false, clientMessageID: "m1") == .unknown)
+        #expect(PromptAdmission.settle(running: .some(nil), transcriptHasIt: nil, clientMessageID: "m1") == .unknown)
+    }
+
+    @Test func theTranscriptHoldsAPromptBySameWords() {
+        let turns = [user("turn-4", "run  the\ntests"), MessageTurn(id: "turn-5", role: .assistant,
+                                                                     blocks: [.text("ok")], timestamp: t0)]
+        #expect(PromptAdmission.transcript(turns, holdsUserText: "run the tests"))
+        #expect(!PromptAdmission.transcript(turns, holdsUserText: "ok"))
+        #expect(!PromptAdmission.transcript(turns, holdsUserText: "  "))
+    }
+
+    /// A late echo takes back what was restored only while the user hasn't
+    /// touched it — text and images as one.
+    @Test func aRestoredDraftIsClearedOnlyWhileUntouched() {
+        let image = Attachment(name: "a", mimeType: "image/png", data: Data([1, 2]))
+        let restored = PromptAdmission.RestoredDraft(text: "why?", attachments: [image])
+        #expect(restored.isUntouched(draft: "why?", attachments: [image]))
+        #expect(!restored.isUntouched(draft: "why? and how?", attachments: [image]))
+        #expect(!restored.isUntouched(draft: "why?", attachments: []))
+        #expect(!restored.isUntouched(draft: "why?", attachments: [image, image]))
+    }
+
+    /// The original missing is not proof the edit went in: the server can
+    /// cut back before admitting the replacement. Only the replacement is.
+    @Test func onlyTheReplacementProvesAnInterruptedEdit() {
+        var draft = EditDraft(turn: user("turn-2", "original", agentID: "orig"), conversationID: 9, agentMessageID: "orig")
+        draft.text = "edited"
+        let cutBack = [user("turn-0", "first", agentID: "u0")]
+        #expect(EditDraft.target(in: cutBack, agentMessageID: "orig") == nil)
+        #expect(!draft.replacementShown(in: cutBack))
+        #expect(draft.replacementShown(in: cutBack + [user("turn-1", "edited", agentID: "new")]))
+        // Unchanged text: the original itself is not its replacement.
+        var same = EditDraft(turn: user("turn-2", "original", agentID: "orig"), conversationID: 9, agentMessageID: "orig")
+        same.text = "original"
+        #expect(!same.replacementShown(in: [user("turn-2", "original", agentID: "orig")]))
+        #expect(same.replacementShown(in: [user("turn-2", "original", agentID: "new")]))
+    }
+
+    @Test func aGoneEditKeepsItsTextAndImagesForANewMessage() {
+        let turn = MessageTurn(id: "turn-2", role: .user,
+                               blocks: [.text("q"), .image(ImageData(data: Data([7, 8]).base64EncodedString(),
+                                                                     mimeType: "image/png", uri: nil))],
+                               timestamp: t0, agentMessageId: "orig")
+        let draft = EditDraft(turn: turn, conversationID: 9, agentMessageID: "orig")
+        #expect(draft.imagesAsAttachments.map(\.data) == [Data([7, 8])])
+        #expect(draft.imagesAsAttachments.first?.mimeType == "image/png")
+    }
+
+    /// The ask's sheet starts from what its connect sends — not the saved
+    /// default it would no longer apply.
+    @Test func theSelectorSeedsFromTheEffectivePreferences() {
+        let options = AgentOptionsModel(client: CodegClient(baseURL: URL(string: "http://127.0.0.1:9")!, token: "t"))
+        options.effectivePreferences = { _ in SelectorPrefs(modeId: "acceptEdits", configValues: ["model": "opus"]) }
+        #expect(options.seedPreferences(for: .claudeCode) == SelectorPrefs(modeId: "acceptEdits", configValues: ["model": "opus"]))
+    }
+}

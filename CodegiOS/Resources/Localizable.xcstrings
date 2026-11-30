@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The conversation went back to before this message, but your edit didn't arrive. Send it as a new message instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话已回到这条消息之前，但你的编辑没有送达。请改为作为新消息发送。"
+          }
+        }
+      }
+    },
+    "Send as a new message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作为新消息发送"
+          }
+        }
+      }
+    },
     "Couldn't tell whether the message reached the agent. Check the conversation before sending it again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30,17 +52,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法确认编辑是否已生效。"
-          }
-        }
-      }
-    },
-    "The message was already replaced." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这条消息已被替换。"
           }
         }
       }

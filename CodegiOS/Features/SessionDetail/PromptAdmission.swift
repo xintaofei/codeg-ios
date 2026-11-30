@@ -45,6 +45,58 @@ enum PromptAdmission {
     }
 }
 
+extension PromptAdmission {
+    /// A prompt whose answer was lost, kept until it is settled: what it said,
+    /// where its text went back to, and from where in the transcript it
+    /// would have landed.
+    struct LostPrompt: Equatable {
+        let clientMessageID: String
+        let connection: String?
+        /// Global transcript index it would have landed at (or after).
+        let since: Int
+        let text: String
+        let attachments: [Attachment]
+        /// It was the queue's head (now back at the front, held).
+        let queued: UUID?
+        /// What was put back in the composer for it, as one unit — nil when
+        /// the composer held something else.
+        var restored: RestoredDraft?
+    }
+
+    /// Text and images put back into the composer together, cleared together
+    /// — and only while the user hasn't touched either.
+    struct RestoredDraft: Equatable {
+        let text: String
+        let attachments: [Attachment]
+
+        func isUntouched(draft: String, attachments current: [Attachment]) -> Bool {
+            draft == text && current == attachments
+        }
+    }
+
+    /// What settles a lost prompt: the connection running it, or the
+    /// transcript holding it, admits it; an idle connection whose transcript
+    /// lacks it did not take it; anything else leaves it open.
+    static func settle(running: String??, transcriptHasIt: Bool?, clientMessageID: String) -> Verdict {
+        if case .some(.some(let id)) = running, id == clientMessageID { return .admitted }
+        if transcriptHasIt == true { return .admitted }
+        if case .some(.none) = running, transcriptHasIt == false { return .notAdmitted }
+        return .unknown
+    }
+
+    /// Whether `turns` hold a user message saying `text` (whitespace runs
+    /// collapsed, as the server compares).
+    static func transcript(_ turns: [MessageTurn], holdsUserText text: String) -> Bool {
+        let wanted = collapsed(text)
+        guard !wanted.isEmpty else { return false }
+        return turns.contains { $0.role == .user && collapsed(EditResend.originalText(of: $0)) == wanted }
+    }
+
+    static func collapsed(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+}
+
 /// A prompt the server may have taken — nothing was undone for it.
 struct UncertainAdmission: LocalizedError {
     let underlying: Error
@@ -81,8 +133,12 @@ struct EditDraft: Identifiable, Equatable {
     var phase: Phase = .editing
     /// Why the last send didn't go (shown in the sheet).
     var failure: String?
-    /// The message is no longer in the conversation: nothing left to edit.
+    /// The message is no longer in the conversation: nothing left to edit
+    /// (the text can still go as a new message).
     var gone = false
+    /// The last attempt's prompt id, kept after it was judged not to have
+    /// gone in — a late echo of it still closes the editor.
+    var lastAttempt: String?
 
     init(turn: MessageTurn, conversationID: Int, agentMessageID: String) {
         self.conversationID = conversationID
@@ -101,6 +157,27 @@ struct EditDraft: Identifiable, Equatable {
         switch phase {
         case .editing: nil
         case .sending(let id), .uncertain(let id, _): id
+        }
+    }
+
+    /// The draft's images as composer attachments (for "Send as a new
+    /// message"); an image whose data can't be read is left out.
+    var imagesAsAttachments: [Attachment] {
+        images.compactMap { image in
+            Data(base64Encoded: image.data).map { Attachment(name: "image", mimeType: image.mimeType, data: $0) }
+        }
+    }
+
+    /// Positive evidence the edit went in, read off a transcript: its
+    /// replacement — a user message saying the edited text that isn't the
+    /// original — is there. The original missing alone is not: the server can
+    /// cut the session back before the replacement is admitted.
+    func replacementShown(in turns: [MessageTurn]) -> Bool {
+        let wanted = PromptAdmission.collapsed(text)
+        guard !wanted.isEmpty else { return false }
+        return turns.contains {
+            $0.role == .user && $0.agentMessageId != agentMessageID
+                && PromptAdmission.collapsed(EditResend.originalText(of: $0)) == wanted
         }
     }
 

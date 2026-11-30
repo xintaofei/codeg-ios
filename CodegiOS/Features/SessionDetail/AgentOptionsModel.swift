@@ -86,6 +86,18 @@ final class AgentOptionsModel {
     /// defaults don't hold them. Outlives the sheet and a teardown.
     private(set) var localPicks: [AgentType: SelectorPrefs] = [:]
 
+    /// Injected by the owner: the selection a connect for `agent` sends (the
+    /// saved defaults, or an ask's own, with ``localPicks`` on top). The
+    /// sheet's draft values are seeded from exactly this, so what it shows is
+    /// what the agent gets.
+    var effectivePreferences: ((AgentType) -> SelectorPrefs)?
+
+    /// What a draft's sheet starts from for `agent`.
+    func seedPreferences(for agent: AgentType) -> SelectorPrefs {
+        effectivePreferences?(agent)
+            ?? SelectorPrefsStore.prefs(for: agent).overlaid(with: localPicks[agent])
+    }
+
     private func noteLocalPick(_ selector: Selector, value: String?, agent: AgentType) {
         guard picksStayLocal?() == true else { return }
         localPicks[agent] = Self.applying(selector, value: value, to: localPicks[agent] ?? SelectorPrefs())
@@ -444,7 +456,7 @@ final class AgentOptionsModel {
         }
         storedSelectionPending = false
         selectionIsLive = false
-        let prefs = agentType.map { SelectorPrefsStore.prefs(for: $0) } ?? SelectorPrefs()
+        let prefs = agentType.map { seedPreferences(for: $0) } ?? SelectorPrefs()
         if selectedModeId == nil {
             if let saved = prefs.modeId,
                snap.modes?.availableModes.contains(where: { $0.id == saved }) == true {

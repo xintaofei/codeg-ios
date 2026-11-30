@@ -101,7 +101,7 @@ struct EditMessageSheet: View {
                     .background(Color.primary.opacity(0.05),
                                 in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                     .frame(minHeight: 140)
-                    .disabled(!isEditing || draft?.gone == true)
+                    .disabled(!isEditing)
                 Label("Everything after this message is replaced", systemImage: "arrow.uturn.backward")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
@@ -169,6 +169,13 @@ struct EditMessageSheet: View {
                 .foregroundStyle(Theme.danger)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+        }
+        if draft?.gone == true, isEditing {
+            Button("Send as a new message") {
+                model.sendEditAsMessage()
+                dismiss()
+            }
+            .font(.footnote.weight(.semibold))
         }
     }
 }
