@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This is too large to send: the server takes at most 2 MB. Shorten the text or remove images." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容过大，无法发送：服务器最多接收 2 MB。请缩短文字或移除图片。"
+          }
+        }
+      }
+    },
     "Some images were left out: a to-do takes at most 10 images, and what it sends (its saved images included) must stay under the server’s 2 MB request limit." : {
       "extractionState" : "manual",
       "localizations" : {

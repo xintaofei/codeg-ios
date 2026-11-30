@@ -93,15 +93,16 @@ func addingImages(_ new: [JSONValue], to existing: [JSONValue], fits: ([JSONValu
     return out
 }
 
-/// `images` with the ones in `picked` (this device's picks, oldest first)
-/// left out newest first while the request they travel in doesn't `fit`.
-/// Every other image — a saved one, a template's, the desktop's — always
-/// stays: when only those are left, they go as they are.
-func droppingPicks(_ images: [JSONValue], picked: [JSONValue], fits: ([JSONValue]) -> Bool) -> [JSONValue] {
+/// `images` with this device's picks — its last `pickCount` entries, oldest
+/// first — left out newest first while the request they travel in doesn't
+/// `fit`. Every other image — a saved one, a template's, the desktop's —
+/// always stays.
+func droppingPicks(_ images: [JSONValue], pickCount: Int, fits: ([JSONValue]) -> Bool) -> [JSONValue] {
     var out = images
-    for pick in picked.reversed() {
-        if fits(out) { break }
-        if let index = out.lastIndex(of: pick) { out.remove(at: index) }
+    var left = min(pickCount, images.count)
+    while left > 0, !fits(out) {
+        out.removeLast()
+        left -= 1
     }
     return out
 }
@@ -113,20 +114,30 @@ struct PicksOverLimit: Error, Equatable {
     let kept: [JSONValue]
 }
 
+/// A write held back before it went out: its request is over the server's
+/// limit even without any of this device's picks — nothing is left out; the
+/// user shortens the text or removes images.
+struct RequestTooLarge: LocalizedError, Equatable {
+    var errorDescription: String? {
+        String(localized: "This is too large to send: the server takes at most 2 MB. Shorten the text or remove images.")
+    }
+}
+
 /// The last check of every write that carries inline images (create, edit
 /// save, retry, requeue, follow-up): `body` — the request exactly as it would
 /// go out — must fit `taskRequestHardLimit`. When it doesn't, this device's
-/// picks come out newest first, re-encoding the request with the rest
-/// (`encode`) until it fits, and ``PicksOverLimit`` stops the write with what
-/// is left (the text is untouched). A request that is over with no picks to
-/// leave out goes as it is.
-func checkPicksFit(_ body: Data, images: [JSONValue], picked: [JSONValue],
+/// picks (the last `pickCount` of `images`) come out newest first,
+/// re-encoding the request with the rest (`encode`) until it fits, and
+/// ``PicksOverLimit`` stops the write with what is left (the text is
+/// untouched). When even that isn't enough — or there is nothing picked to
+/// leave out — ``RequestTooLarge`` stops it with everything kept.
+func checkPicksFit(_ body: Data, images: [JSONValue], pickCount: Int,
                    encode: ([JSONValue]) throws -> Data) throws {
     guard body.count > taskRequestHardLimit else { return }
-    let kept = droppingPicks(images, picked: picked) { rest in
-        ((try? encode(rest))?.count ?? .max) <= taskRequestHardLimit
-    }
-    if kept != images { throw PicksOverLimit(kept: kept) }
+    func fits(_ rest: [JSONValue]) -> Bool { ((try? encode(rest))?.count ?? .max) <= taskRequestHardLimit }
+    let kept = droppingPicks(images, pickCount: pickCount, fits: fits)
+    guard kept != images, fits(kept) else { throw RequestTooLarge() }
+    throw PicksOverLimit(kept: kept)
 }
 
 /// The new / edit to-do form. Plain data so it lives in the model (a sheet
@@ -160,10 +171,19 @@ struct TaskDraft: Equatable, Sendable {
     /// became one with references, which is the desktop's to edit. Kept, and
     /// shown, until the user discards them; the draft can't be saved before.
     var pendingImages: [JSONValue] = []
-    /// The images picked on this device, oldest first: the only ones a write
-    /// too large for the server may leave out (never a saved one, a
-    /// template's or the desktop's).
-    var picked: [JSONValue] = []
+    /// How many of `images`, from the end, were picked on this device — the
+    /// only ones a write too large for the server may leave out (never a
+    /// saved one, a template's or the desktop's). Tracked by place, not by
+    /// content: the picks always follow every other image (picking appends,
+    /// a template replaces the lot, a reload puts the phone's additions
+    /// after the row's), so a pick that looks exactly like a saved image is
+    /// still told apart.
+    var pickCount = 0
+    /// The same for `pendingImages`.
+    var pendingPickCount = 0
+
+    /// This device's picks among `images`, oldest first.
+    var pickedImages: [JSONValue] { Array(images.suffix(pickCount)) }
 
     var isEdit: Bool { original != nil }
 
@@ -187,7 +207,7 @@ struct TaskDraft: Equatable, Sendable {
 
     func imagesReviewed() -> TaskDraft { var next = self; next.imagesToReview = false; return next }
 
-    func discardingPendingImages() -> TaskDraft { var next = self; next.pendingImages = []; return next }
+    func discardingPendingImages() -> TaskDraft { var next = self; next.pendingImages = []; next.pendingPickCount = 0; return next }
 
     /// Moving to another folder: a new task, or a pristine to-do without forge provenance.
     var folderEditable: Bool {
@@ -218,7 +238,37 @@ struct TaskDraft: Equatable, Sendable {
 
     func with(images value: [JSONValue]) -> TaskDraft {
         guard !descriptionLocked else { return self }
-        var next = self; next.images = value; next.touched.insert(.attachments); return next
+        var next = self; next.images = value; next.touched.insert(.attachments)
+        next.pickCount = min(pickCount, value.count)
+        return next
+    }
+
+    /// `new`, just picked on this device, put after the images.
+    func adding(picks new: [JSONValue]) -> TaskDraft {
+        guard !descriptionLocked, !new.isEmpty else { return self }
+        var next = with(images: images + new)
+        next.pickCount = pickCount + new.count
+        return next
+    }
+
+    /// The image at `index` removed — a pick, or one of the others.
+    func removingImage(at index: Int) -> TaskDraft {
+        guard images.indices.contains(index) else { return self }
+        var rest = images
+        rest.remove(at: index)
+        var next = with(images: rest)
+        next.pickCount = index >= images.count - pickCount ? pickCount - 1 : pickCount
+        return next
+    }
+
+    /// The images with the newest picks left out down to `kept` (from
+    /// ``droppingPicks``, ``PicksOverLimit``).
+    func leavingOutPicks(to kept: [JSONValue]) -> TaskDraft {
+        let dropped = images.count - kept.count
+        guard dropped > 0, dropped <= pickCount, Array(images.prefix(kept.count)) == kept else { return self }
+        var next = with(images: kept)
+        next.pickCount = pickCount - dropped
+        return next
     }
 
     func with(folderID value: Int) -> TaskDraft {
@@ -246,8 +296,9 @@ struct TaskDraft: Equatable, Sendable {
         next.description = template.displayText
         next.templateBlocks = parsed == nil ? blocks : nil
         next.images = parsed?.images ?? []
-        // The template's images replace any picked here: none of them is a pick.
-        next.picked = []
+        // The template's images replace any picked here: none of them is a
+        // pick — a template saved from this very editor included.
+        next.pickCount = 0
         next.touched.formUnion([.description, .attachments])
         return next
     }
@@ -281,8 +332,6 @@ struct TaskDraft: Equatable, Sendable {
     /// desktop's new blocks with this draft's plain text.
     func rebased(on fresh: WorkTask, replacesConversation: Bool = false) -> TaskDraft {
         var next = TaskDraft.forEdit(fresh)
-        // What was picked here stays this device's picks wherever it lands.
-        next.picked = picked
         if touched.contains(.title) { next = next.with(title: title) }
         // The text and the image set carry over separately: changing the text
         // here must not take back an image the desktop added meanwhile.
@@ -294,18 +343,33 @@ struct TaskDraft: Equatable, Sendable {
         // removals taken out, its additions put after — so an image the desktop
         // added meanwhile stays. When both sides changed the images, the editor
         // asks for a look before the next save.
+        //
+        // Each addition keeps its source: one of this device's picks stays a
+        // pick, the rest (a template's) don't. Where two are the same image,
+        // the one that isn't a pick wins — and the row's own copy beats both:
+        // a screenshot picked here and saved to the card elsewhere too is the
+        // saved one, never a pick to leave out.
         let before = DescriptionBlocks.parse(original?.promptBlocks)?.images ?? []
-        var added: [JSONValue] = []
-        for image in images.filter({ !before.contains($0) }) + pendingImages where !added.contains(image) { added.append(image) }
+        let ownImages = images.prefix(images.count - pickCount).map { ($0, false) }
+        let pickedHere = images.suffix(pickCount).map { ($0, true) }
+        let pendingOwn = pendingImages.prefix(pendingImages.count - pendingPickCount).map { ($0, false) }
+        let pendingPicked = pendingImages.suffix(pendingPickCount).map { ($0, true) }
+        var added: [(image: JSONValue, pick: Bool)] = []
+        for (image, pick) in ownImages.filter({ !before.contains($0.0) }) + pendingOwn
+            + pickedHere.filter({ !before.contains($0.0) }) + pendingPicked where !added.contains(where: { $0.image == image }) {
+            added.append((image, pick))
+        }
         if touched.contains(.attachments) && next.descriptionEditable {
             let removed = before.filter { !images.contains($0) }
             let freshImages = next.images
-            let merged = freshImages.filter { !removed.contains($0) } + added.filter { !freshImages.contains($0) }
-            next = next.with(images: merged)
+            let kept = added.filter { !freshImages.contains($0.image) }
+            next = next.with(images: freshImages.filter { !removed.contains($0) } + kept.map(\.image))
+            next.pickCount = kept.filter(\.pick).count
             next.imagesToReview = freshImages != before
         } else if !added.isEmpty && !next.descriptionEditable {
             // The description is no longer this editor's: the picked images wait, shown, for the user.
-            next.pendingImages = added
+            next.pendingImages = added.map(\.image)
+            next.pendingPickCount = added.filter(\.pick).count
         }
         if touched.contains(.folder), next.folderEditable, let folderID { next = next.with(folderID: folderID) }
         // Moved to another project elsewhere: what was picked for the old one

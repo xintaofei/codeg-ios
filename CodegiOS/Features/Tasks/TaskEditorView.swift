@@ -262,11 +262,7 @@ struct TaskEditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             if !state.draft.images.isEmpty {
                 TaskImageStrip(images: state.draft.images) { index in
-                    writes.updateDraft { draft in
-                        var images = draft.images
-                        if images.indices.contains(index) { images.remove(at: index) }
-                        return draft.with(images: images)
-                    }
+                    writes.updateDraft { $0.removingImage(at: index) }
                 }
             }
             HStack(spacing: 10) {

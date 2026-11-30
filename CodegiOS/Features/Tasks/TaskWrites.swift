@@ -703,7 +703,7 @@ final class TaskWrites {
                     blocks: d.images
                 )
                 // A note's images are all picked here.
-                try checkPicksFit(WorkTaskRequests.followUp(body), images: d.images, picked: d.images) { images in
+                try checkPicksFit(WorkTaskRequests.followUp(body), images: d.images, pickCount: d.images.count) { images in
                     var trimmed = body
                     trimmed.blocks = images
                     return WorkTaskRequests.followUp(trimmed)
@@ -819,7 +819,7 @@ final class TaskWrites {
         }
         // A note's images are all picked here.
         let full = body
-        try checkPicksFit(WorkTaskRequests.restart(body), images: d.images, picked: d.images) { images in
+        try checkPicksFit(WorkTaskRequests.restart(body), images: d.images, pickCount: d.images.count) { images in
             var trimmed = full
             trimmed.blocks = images
             return WorkTaskRequests.restart(trimmed)
@@ -1359,7 +1359,7 @@ final class TaskWrites {
                 guard state.draft.descriptionEditable else {
                     for block in blocks where !state.draft.pendingImages.contains(block) {
                         state.draft.pendingImages.append(block)
-                        state.draft.picked.append(block)
+                        state.draft.pendingPickCount += 1
                     }
                     state.imagesTrimmed = blocks.count < requested
                     return
@@ -1372,8 +1372,7 @@ final class TaskWrites {
                 let fit = addingImages(blocks, to: current) { images in
                     draft.saveRequestBytes(images: images) <= taskRequestByteLimit
                 }
-                state.draft = state.draft.with(images: fit)
-                state.draft.picked += fit.dropFirst(current.count)
+                state.draft = state.draft.adding(picks: Array(fit.dropFirst(current.count)))
                 state.imagesTrimmed = blocks.count < requested || fit.count < current.count + blocks.count
             }
         }
@@ -1504,7 +1503,7 @@ final class TaskWrites {
             }
             guard let original = draft.original else {
                 let body = try draft.createBody()
-                try checkPicksFit(WorkTaskRequests.create(body), images: draft.images, picked: draft.picked) { images in
+                try checkPicksFit(WorkTaskRequests.create(body), images: draft.images, pickCount: draft.pickCount) { images in
                     WorkTaskRequests.create(try draft.with(images: images).createBody())
                 }
                 await beforeSend?(.edit)
@@ -1528,7 +1527,7 @@ final class TaskWrites {
             let body = try draft.updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces)
             // The request exactly as it would go out — the row's images and
             // the rest of its config as they are now — must fit the server.
-            try checkPicksFit(WorkTaskRequests.update(body), images: draft.images, picked: draft.picked) { images in
+            try checkPicksFit(WorkTaskRequests.update(body), images: draft.images, pickCount: draft.pickCount) { images in
                 WorkTaskRequests.update(try draft.with(images: images)
                     .updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces))
             }
@@ -1542,7 +1541,7 @@ final class TaskWrites {
             // Nothing sent: the picks that didn't fit are left out, said, for another look.
             editEditor(id) { state in
                 state.saving = false
-                state.draft = state.draft.with(images: over.kept)
+                state.draft = state.draft.leavingOutPicks(to: over.kept)
                 state.imagesTrimmed = true
             }
         } catch {
@@ -1573,9 +1572,9 @@ final class TaskWrites {
                 var next = state.draft.rebased(on: row, replacesConversation: replaces)
                 // The desktop's images joining the phone's may no longer fit
                 // one request: its saved ones stay, the picks that don't fit go.
-                let kept = droppingPicks(next.images, picked: next.picked) { next.saveRequestBytes(images: $0) <= taskRequestByteLimit }
+                let kept = droppingPicks(next.images, pickCount: next.pickCount) { next.saveRequestBytes(images: $0) <= taskRequestByteLimit }
                 if kept != next.images {
-                    next = next.with(images: kept)
+                    next = next.leavingOutPicks(to: kept)
                     state.imagesTrimmed = true
                 }
                 state.draft = next

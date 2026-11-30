@@ -368,8 +368,8 @@ import Testing
         #expect(sent.count == 1)
         #expect((sent.first?.utf8.count ?? .max) <= taskRequestByteLimit)
         // The pure rule: picks go from the last back, saved ones never.
-        #expect(droppingPicks([a, c, Self.picked], picked: [c, Self.picked]) { $0.count <= 2 } == [a, c])
-        #expect(droppingPicks([a, c], picked: [c]) { _ in false } == [a])
+        #expect(droppingPicks([a, c, Self.picked], pickCount: 2) { $0.count <= 2 } == [a, c])
+        #expect(droppingPicks([a, c], pickCount: 1) { _ in false } == [a])
     }
 
     // MARK: Round 4 — the last check before every write with images
@@ -416,18 +416,22 @@ import Testing
                                                  "display_text": .string("look")])
         writes.applyTemplate(template)
         #expect(writes.editor?.draft.images == [shot])
-        #expect(writes.editor?.draft.picked.isEmpty == true)
+        #expect(writes.editor?.draft.pickCount == 0)
         await writes.saveEditor()
         let sent = await server.sentTo("work_task_update")
         #expect(sent.count == 1)
         let size = sent.first?.utf8.count ?? 0
         #expect(size > taskRequestByteLimit && size <= taskRequestHardLimit)
         #expect(writes.editor == nil)
-        // The pure rule: with no picks there is nothing to leave out — the request goes as it is.
+        // The pure rule: picks come out newest first; with none to leave out,
+        // or still too large without them, nothing goes and nothing is left out.
         let over = Data(count: taskRequestHardLimit + 1)
-        #expect(throws: Never.self) { try checkPicksFit(over, images: [shot], picked: []) { _ in over } }
+        #expect(throws: RequestTooLarge()) { try checkPicksFit(over, images: [shot], pickCount: 0) { _ in over } }
         #expect(throws: PicksOverLimit(kept: [shot])) {
-            try checkPicksFit(over, images: [shot, Self.picked], picked: [Self.picked]) { $0.count == 1 ? Data() : over }
+            try checkPicksFit(over, images: [shot, Self.picked], pickCount: 1) { $0.count == 1 ? Data() : over }
+        }
+        #expect(throws: RequestTooLarge()) {
+            try checkPicksFit(over, images: [shot, Self.picked], pickCount: 1) { _ in over }
         }
     }
 
@@ -475,6 +479,100 @@ import Testing
         writes.settleAll()
         await writes.confirmDialog()
         #expect(await server.sentTo("work_task_retry").count == 1)
+    }
+
+    // MARK: Round 5 — too large with nothing to leave out, picks by source
+
+    /// A near-limit template in a fresh draft plus pasted diagnostics: there
+    /// are no picks to leave out, so nothing is sent and nothing is dropped —
+    /// the draft stays whole with the "too large" error.
+    @Test func aRequestTooLargeWithNoPicksToLeaveOutIsNotSentAndKeepsTheWholeDraft() async {
+        let writes = await writes()
+        writes.openNew(folderID: 3)
+        let shot = DescriptionBlocks.image(base64: Data(repeating: 7, count: 1_500_000).base64EncodedString(), mimeType: "image/png")
+        writes.applyTemplate(WorkTaskTemplate(id: 9, name: "Shot", title: "Shot",
+                                              config: ["prompt_blocks": .array([.object(["type": .string("text"), "text": .string("look")]), shot]),
+                                                       "display_text": .string("look")]))
+        let diagnostics = String(repeating: "trace\n", count: 120 * 1024 / 6)
+        writes.updateDraft { $0.with(description: diagnostics) }
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_create").isEmpty)
+        #expect(writes.editor?.draft.images == [shot])
+        #expect(writes.editor?.draft.description == diagnostics)
+        #expect(writes.editor?.imagesTrimmed == false)
+        #expect(writes.editor?.errorText == RequestTooLarge().errorDescription)
+        #expect(writes.editor?.saving == false)
+    }
+
+    /// A note too large even without its photos: nothing is left out or sent; the reason is shown.
+    @Test func aFollowUpTooLargeEvenWithoutItsPhotosKeepsThemAndSaysWhy() async {
+        let writes = await writes()
+        await server.set(TaskRunWritesTests.review)
+        writes.requestFollowUp(TaskRunWritesTests.review)
+        let photo = Self.inline(100, "a")
+        writes.attachDialogImages(requested: 1) { [photo] }
+        _ = await BoardTest.eventually { writes.dialog?.preparing == 0 && writes.dialog?.images.count == 1 }
+        writes.editDialog { $0.text = String(repeating: "z", count: taskRequestHardLimit) }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_return").isEmpty)
+        #expect(writes.dialog?.images == [photo])
+        #expect(writes.dialog?.imagesTrimmed == false)
+        #expect(writes.dialog?.failure == .failed(RequestTooLarge().errorDescription ?? ""))
+    }
+
+    /// The same screenshot picked here and saved to the card from another
+    /// editor: the reload keeps the saved copy, and it is no longer a pick —
+    /// a later save too large says so instead of dropping the saved image.
+    @Test func aScreenshotPickedHereAndSavedElsewhereIsTheSavedOneAfterAReloadNeverAPick() async {
+        let writes = await writes()
+        let a = Self.inline(300, "a"), shot = Self.inline(300, "s")
+        let opened = Self.withImages([a])
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.attachEditorImages(requested: 1) { [shot] }
+        _ = await BoardTest.eventually { writes.editor?.draft.images.count == 2 }
+        #expect(writes.editor?.draft.pickCount == 1)
+        let desktop = Self.withImages([a, shot])
+        await server.set(desktop)
+        await writes.saveEditor()
+        await writes.reloadEditor()
+        #expect(writes.editor?.draft.images == [a, shot])
+        #expect(writes.editor?.draft.pickCount == 0)
+        writes.updateDraft { $0.imagesReviewed().with(description: String(repeating: "q", count: 1_400 * 1024)) }
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_update").isEmpty)
+        #expect(writes.editor?.draft.images == [a, shot])
+        #expect(writes.editor?.errorText == RequestTooLarge().errorDescription)
+
+        // By place, not content: the pick of a screenshot also saved is the
+        // later copy; removing either leaves the other as what it was.
+        var draft = TaskDraft.forEdit(Self.withImages([shot])).adding(picks: [shot])
+        #expect(draft.pickedImages == [shot] && draft.images == [shot, shot])
+        #expect(draft.removingImage(at: 1).pickCount == 0)
+        #expect(draft.removingImage(at: 0).pickCount == 1)
+        draft = draft.rebased(on: Self.withImages([shot]))
+        #expect(draft.images == [shot] && draft.pickCount == 0)
+    }
+
+    /// A template — one saved from this very editor included — brings no
+    /// picks: its screenshots are never left out.
+    @Test func applyingATemplateSavedFromThisEditorClearsThePicks() async {
+        let writes = await writes()
+        writes.openNew(folderID: 3)
+        writes.updateDraft { $0.with(title: "Shot").with(description: "look") }
+        let shot = Self.inline(1_000, "s")
+        writes.attachEditorImages(requested: 1) { [shot] }
+        _ = await BoardTest.eventually { writes.editor?.draft.images.count == 1 }
+        #expect(writes.editor?.draft.pickCount == 1)
+        guard let body = writes.editor?.draft.templateBody() else { Issue.record("no editor"); return }
+        writes.applyTemplate(WorkTaskTemplate(id: 11, name: body.name, title: body.title, config: body.config))
+        #expect(writes.editor?.draft.images == [shot])
+        #expect(writes.editor?.draft.pickCount == 0)
+        writes.updateDraft { $0.with(description: String(repeating: "t", count: 1_000 * 1024)) }
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_create").isEmpty)
+        #expect(writes.editor?.draft.images == [shot])
+        #expect(writes.editor?.errorText == RequestTooLarge().errorDescription)
     }
 
     /// A note's images too: a follow-up's pick that would push its request past the limit is left out.
