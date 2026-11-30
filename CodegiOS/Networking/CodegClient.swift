@@ -291,14 +291,16 @@ struct CodegClient: Sendable {
         blocks: [PromptInputBlock],
         folderId: Int?,
         conversationId: Int?,
-        clientMessageId: String?
+        clientMessageId: String?,
+        rewind: RewindTargetBody? = nil
     ) async throws {
         _ = try await send("acp_prompt", body: PromptBody(
             connectionId: connectionId,
             blocks: blocks,
             folderId: folderId,
             conversationId: conversationId,
-            clientMessageId: clientMessageId
+            clientMessageId: clientMessageId,
+            rewind: rewind
         ))
     }
 

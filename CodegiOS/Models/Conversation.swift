@@ -242,6 +242,15 @@ struct ConversationSummary: Codable, Identifiable, Hashable, Sendable {
 
     static let personalAgentSource = "personal_agent"
 
+    /// An ask conversation (codeg 0.49): a side question asked from a passage
+    /// of the conversation it hangs off (`parentId`), listed under that one's
+    /// Session Details until converted to a normal conversation.
+    var isAsk: Bool { kind == .ask }
+
+    /// A delegated sub-agent's run (or the personal assistant's check of a
+    /// message): viewed, not written in — no edit, no ask from it.
+    var isSubsession: Bool { kind == .delegate || kind == .check }
+
     /// Whether it carries tags of its own: root rows only. A sub-session is a
     /// sub-agent's run, not a conversation the user files away (web
     /// `isSubsession`), so it gets neither tags nor a branch chip.
@@ -315,6 +324,17 @@ struct ConversationDetail: Decodable, Sendable {
     /// loaded `turns.count` alone stops growing once a tail window is saturated,
     /// and drops outright when a window resets.
     var globalEnd: Int { (turnsOffset ?? 0) + turns.count }
+}
+
+/// `create_ask_conversation`'s answer (codeg 0.49). camelCase on the wire —
+/// read with `CodegJSON.rawDecoder`.
+struct AskConversationCreated: Decodable, Equatable, Sendable {
+    let conversationId: Int
+    /// The folder the ask was filed in (the main conversation's).
+    let folderId: Int
+    /// The conversation it hangs off — the main one when it was asked from an
+    /// ask, so not always the one it was asked from.
+    let parentConversationId: Int
 }
 
 /// Where a loaded slice of `turns` sits inside the full transcript, for a server

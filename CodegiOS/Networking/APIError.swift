@@ -109,6 +109,23 @@ enum APIError: LocalizedError, Sendable {
         serverStatus == 501 && serverCode == "not_implemented"
     }
 
+    /// The agent declined an edited message's rewind (codeg 0.49): nothing
+    /// changed and nothing was sent. The server says so only in its message —
+    /// `edited message refused: <reason>` under `invalid_input` (desktop
+    /// `rewind-refused.ts`) — and the reason (`busy`, `backgroundWork`,
+    /// `beforeCompaction`, `clearedContext`, `unavailable`, …) is read back out
+    /// of it. Nil for every other failure.
+    var rewindRefusedReason: String? {
+        guard case .server(_, _, let message, _, _, _) = self else { return nil }
+        return Self.rewindRefusedReason(in: message)
+    }
+
+    static func rewindRefusedReason(in message: String) -> String? {
+        guard let range = message.range(of: "edited message refused: ") else { return nil }
+        let reason = message[range.upperBound...].prefix { $0.isASCII && ($0.isLetter || $0 == "_") }
+        return reason.isEmpty ? nil : String(reason)
+    }
+
     /// A remote git operation (push/pull/fetch) failed to authenticate — the
     /// server returns `authentication_failed`, or git's own message leaks through.
     /// Mirrors the web `isAuthError` so the credential-retry flow can decide to

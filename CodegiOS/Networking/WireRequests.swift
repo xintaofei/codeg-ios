@@ -124,6 +124,35 @@ struct PromptBody: Encodable, Sendable {
     var folderId: Int?
     var conversationId: Int?
     var clientMessageId: String?
+    /// "Edit and resend" (codeg 0.49): cut the agent's session back to just
+    /// before this message, then admit `blocks` in its place, in one step.
+    /// Omitted (not null) on every other prompt. An older server IGNORES the
+    /// key and sends the blocks as a new message — so it goes out only on a
+    /// connection that reported `rewind_supported` (``EditResend``).
+    var rewind: RewindTargetBody? = nil
+}
+
+/// `acp_prompt`'s `rewind` (Rust `RewindTarget`, camelCase).
+struct RewindTargetBody: Encodable, Equatable, Sendable {
+    /// The message's `agent_message_id`.
+    let agentMessageId: String
+    /// The ORIGINAL message's text — its text blocks joined with "\n" — which
+    /// the server checks against its own parse (whitespace runs collapsed).
+    let text: String
+}
+
+/// Body for `create_ask_conversation` (codeg 0.49).
+struct CreateAskConversationBody: Encodable, Sendable {
+    let parentConversationId: Int
+    /// The folder the ask's agent runs in: the main conversation's.
+    let folderId: Int
+    let agentType: AgentType
+    var title: String?
+}
+
+/// Body for `list_ask_conversations`.
+struct ParentConversationBody: Encodable, Sendable {
+    let parentConversationId: Int
 }
 
 struct ConnectionIdBody: Encodable, Sendable {

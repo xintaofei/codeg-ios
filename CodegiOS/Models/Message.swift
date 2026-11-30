@@ -183,6 +183,12 @@ struct MessageTurn: Identifiable, Hashable, Sendable, Decodable {
     let durationMs: Int?
     let model: String?
     let completedAt: Date?
+    /// The id the AGENT knows this turn's message by (Rust
+    /// `MessageTurn::agent_message_id`). On a user turn it names the message
+    /// as a rewind point for "edit and resend" (codeg 0.49): Claude's prompt
+    /// record uuid, Codex's turn id. A message this client just sent has none
+    /// until the post-turn read brings the server's parse of it.
+    let agentMessageId: String?
 
     init(
         id: String,
@@ -192,7 +198,8 @@ struct MessageTurn: Identifiable, Hashable, Sendable, Decodable {
         usage: TurnUsage? = nil,
         durationMs: Int? = nil,
         model: String? = nil,
-        completedAt: Date? = nil
+        completedAt: Date? = nil,
+        agentMessageId: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -202,5 +209,6 @@ struct MessageTurn: Identifiable, Hashable, Sendable, Decodable {
         self.durationMs = durationMs
         self.model = model
         self.completedAt = completedAt
+        self.agentMessageId = agentMessageId
     }
 }
