@@ -41,50 +41,148 @@ enum AgentTOML {
     /// quoted part may hold brackets, dots, `#` (`[profiles."work[1]"]`) —
     /// the whitespace around the dots dropped, the quotes kept as written.
     static func tableHeader(_ rawLine: String) -> String? {
+        tableHeaderParts(rawLine)?.raw
+    }
+
+    /// A table header line, read as TOML reads it: its decoded key segments
+    /// (bare, `"basic"` with escapes, `'literal'`; whitespace around the dots
+    /// dropped), whether it is an `[[array]]`, and the segments as written.
+    /// A trailing `# comment` is allowed. Nil for any other line.
+    static func tableHeaderParts(_ rawLine: String) -> (keys: [String], raw: String, isArray: Bool)? {
         let chars = Array(rawLine.trimmingCharacters(in: .whitespaces))
         guard chars.first == "[" else { return nil }
-        var i = 1
         let isArray = chars.count > 1 && chars[1] == "["
-        if isArray { i = 2 }
-        var name = ""
-        var sawKey = false
-        while i < chars.count {
+        var i = isArray ? 2 : 1
+        var keys: [String] = []
+        var raw = ""
+        func skipSpace() { while i < chars.count, chars[i] == " " || chars[i] == "\t" { i += 1 } }
+        while true {
+            skipSpace()
+            guard i < chars.count else { return nil }
             let ch = chars[i]
-            if ch == " " || ch == "\t" { i += 1; continue }
-            if ch == "]" { break }
-            if ch == "." {
-                guard sawKey else { return nil }
-                name.append("."); sawKey = false; i += 1; continue
-            }
             if ch == "\"" || ch == "'" {
-                var part = String(ch)
-                i += 1
+                // A quoted segment: to its closing quote (escapes in "basic").
+                var j = i + 1
                 var closed = false
-                while i < chars.count {
-                    let c = chars[i]
-                    if ch == "\"" && c == "\\" && i + 1 < chars.count {
-                        part.append(c); part.append(chars[i + 1]); i += 2; continue
-                    }
-                    part.append(c)
-                    i += 1
-                    if c == ch { closed = true; break }
+                while j < chars.count {
+                    if ch == "\"" && chars[j] == "\\" { j += 2; continue }
+                    if chars[j] == ch { closed = true; break }
+                    j += 1
                 }
-                guard closed, !sawKey else { return nil }
-                name += part; sawKey = true; continue
+                guard closed, j < chars.count else { return nil }
+                let written = String(chars[i...j])
+                guard let key = decodeTomlString(written) else { return nil }
+                keys.append(key)
+                raw += written
+                i = j + 1
+            } else {
+                var key = ""
+                while i < chars.count, chars[i].isASCII, chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "-" {
+                    key.append(chars[i]); i += 1
+                }
+                guard !key.isEmpty else { return nil }
+                keys.append(key)
+                raw += key
             }
-            guard ch.isLetter || ch.isNumber || ch == "_" || ch == "-", !sawKey || name.last.map({ $0 != "." && $0 != "\"" && $0 != "'" }) == true
-            else { return nil }
-            name.append(ch); sawKey = true; i += 1
+            skipSpace()
+            guard i < chars.count else { return nil }
+            if chars[i] == "." { raw += "."; i += 1; continue }
+            if chars[i] == "]" { break }
+            return nil
         }
-        guard sawKey, i < chars.count, chars[i] == "]" else { return nil }
         i += 1
         if isArray {
             guard i < chars.count, chars[i] == "]" else { return nil }
             i += 1
         }
-        while i < chars.count, chars[i] == " " || chars[i] == "\t" { i += 1 }
+        skipSpace()
         guard i == chars.count || chars[i] == "#" else { return nil }
-        return name
+        return (keys, raw, isArray)
+    }
+
+    /// A key segment as a header writes it: bare when it can be, else quoted.
+    static func tomlKey(_ key: String) -> String {
+        key.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil ? key : jsonQuote(key)
+    }
+
+    /// A TOML string value, decoded: `"basic"` (escapes), `'literal'`,
+    /// `"""multi-line basic"""` (escapes, a line-ending backslash, the newline
+    /// right after the opening delimiter dropped) and `'''multi-line
+    /// literal'''`. `text` starts at the value and may run over several lines
+    /// (joined with "\n"); what follows the closing delimiter is ignored. Nil
+    /// when it isn't a complete string.
+    static func decodeTomlString(_ text: String) -> String? {
+        let chars = Array(text.drop(while: { $0 == " " || $0 == "\t" }))
+        guard let first = chars.first, first == "\"" || first == "'" else { return nil }
+        let multi = chars.count >= 3 && chars[1] == first && chars[2] == first
+        let basic = first == "\""
+        var i = multi ? 3 : 1
+        if multi {
+            if i < chars.count, chars[i] == "\n" { i += 1 }
+            else if i + 1 < chars.count, chars[i] == "\r", chars[i + 1] == "\n" { i += 2 }
+        }
+        var out = ""
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == first {
+                if !multi { return out }
+                var run = 0
+                while i + run < chars.count, chars[i + run] == first { run += 1 }
+                if run >= 3 {
+                    // Up to two quotes may sit just inside the closing delimiter.
+                    out += String(repeating: first, count: min(run - 3, 2))
+                    return out
+                }
+                out += String(repeating: first, count: run)
+                i += run
+                continue
+            }
+            if !multi, ch == "\n" { return nil }
+            if basic, ch == "\\" {
+                guard i + 1 < chars.count else { return nil }
+                let next = chars[i + 1]
+                switch next {
+                case "b": out.append("\u{08}"); i += 2
+                case "t": out.append("\t"); i += 2
+                case "n": out.append("\n"); i += 2
+                case "f": out.append("\u{0C}"); i += 2
+                case "r": out.append("\r"); i += 2
+                case "e": out.append("\u{1B}"); i += 2
+                case "\"": out.append("\""); i += 2
+                case "\\": out.append("\\"); i += 2
+                case "u", "U":
+                    let count = next == "u" ? 4 : 8
+                    guard i + 2 + count <= chars.count,
+                          let code = UInt32(String(chars[(i + 2)..<(i + 2 + count)]), radix: 16),
+                          let scalar = Unicode.Scalar(code) else { return nil }
+                    out.unicodeScalars.append(scalar)
+                    i += 2 + count
+                default:
+                    // A line-ending backslash (multi-line basic only): drop it,
+                    // the newline and the whitespace up to the next character.
+                    guard multi else { return nil }
+                    var j = i + 1
+                    while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+                    guard j < chars.count, chars[j] == "\n" || chars[j] == "\r" else { return nil }
+                    while j < chars.count, chars[j].isWhitespace { j += 1 }
+                    i = j
+                }
+                continue
+            }
+            out.append(ch)
+            i += 1
+        }
+        return nil
+    }
+
+    /// The decoded string value of the assignment at `index` — the whole
+    /// value, when it runs over several lines.
+    static func stringValue(_ lines: [String], at index: Int) -> String? {
+        guard let eq = lines[index].firstIndex(of: "=") else { return nil }
+        var text = String(lines[index][lines[index].index(after: eq)...])
+        let span = assignmentSpan(lines, index)
+        if span.upperBound > index { text += "\n" + lines[(index + 1)...span.upperBound].joined(separator: "\n") }
+        return decodeTomlString(text)
     }
 
     /// For each line, whether it starts inside a multi-line string (`"""…"""`
@@ -170,35 +268,7 @@ enum AgentTOML {
     }
 
     private static func parseStringLiteral(_ raw: String) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespaces)
-        if text.isEmpty { return nil }
-        let chars = Array(text)
-        if chars[0] == "\"" {
-            var escaped = false
-            var i = 1
-            while i < chars.count {
-                let ch = chars[i]
-                if escaped { escaped = false; i += 1; continue }
-                if ch == "\\" { escaped = true; i += 1; continue }
-                if ch == "\"" {
-                    let literal = String(chars[0...i])
-                    if let data = literal.data(using: .utf8),
-                       let s = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? String {
-                        return s
-                    }
-                    return String(chars[1..<i])
-                }
-                i += 1
-            }
-            return nil
-        }
-        if chars[0] == "'" {
-            if let end = chars[1...].firstIndex(of: "'") {
-                return String(chars[1..<end])
-            }
-            return nil
-        }
-        return nil
+        decodeTomlString(raw)
     }
 
     private static func parseStringAssignment(_ rawLine: String) -> (key: String, value: String)? {
@@ -254,7 +324,8 @@ enum AgentTOML {
             if inString[lineIndex] { continue }
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
-            let header = tableHeader(line)
+            let headerParts = tableHeaderParts(line)
+            let header = headerParts?.raw
             if header != nil { inRootTable = false }
             // Root table only: the same key under `[profiles.<name>]` is that
             // profile's alone, and the writer edits the root spelling.
@@ -263,20 +334,24 @@ enum AgentTOML {
                 continue
             }
 
-            if let header, let section = capture("^model_providers\\.([A-Za-z0-9_-]+)$", header) {
+            if let keys = headerParts?.keys, headerParts?.isArray == false, keys.count == 2, keys[0] == "model_providers" {
+                let section = keys[1]
                 currentProviderSection = section
                 inFeaturesSection = false
                 if !section.trimmingCharacters(in: .whitespaces).isEmpty { providerNames.insert(section.trimmingCharacters(in: .whitespaces)) }
                 continue
             }
-            if header == "features" {
+            if headerParts?.keys == ["features"], headerParts?.isArray == false {
                 inFeaturesSection = true; currentProviderSection = nil; continue
             }
             if header != nil {
                 currentProviderSection = nil; inFeaturesSection = false; continue
             }
 
-            let assignment = parseStringAssignment(rawLine)
+            // Decoded whole, a multi-line value included.
+            let assignment = parseAssignmentKey(rawLine).flatMap { key in
+                stringValue(allLines, at: lineIndex).map { (key: key, value: $0.trimmingCharacters(in: .whitespaces)) }
+            }
             // Root table only: the same keys under `[profiles.<name>]` are that
             // profile's, and the writer edits the root spelling — a profile's
             // `model_reasoning_effort` must not replace the root one.
@@ -469,6 +544,8 @@ enum AgentTOML {
             if idx >= 0 { replaceAssignment(&ls, at: idx, with: nil) }
             return join(ls)
         }
+        // Unchanged: left exactly as written.
+        if idx >= 0, stringValue(ls, at: idx)?.trimmingCharacters(in: .whitespaces) == next { return join(ls) }
         let lineText = "\(key) = \(jsonQuote(value))"
         if idx >= 0 { replaceAssignment(&ls, at: idx, with: lineText) }
         else { ls.insert(lineText, at: max(0, preferredRootInsertion(ls, key))) }
@@ -532,7 +609,10 @@ enum AgentTOML {
         let inString = linesInsideMultilineString(lines)
         for (i, l) in lines.enumerated() where !inString[i] {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if start < 0 { if tableHeader(t) == name && !t.hasPrefix("[[") { start = i }; continue }
+            if start < 0 {
+                if let parts = tableHeaderParts(t), !parts.isArray, parts.keys == [name] { start = i }
+                continue
+            }
             if tableHeader(t) != nil { end = i; break }
         }
         return start < 0 ? nil : (start, end)
@@ -584,12 +664,17 @@ enum AgentTOML {
     }
 
     private static func providerSectionRange(_ lines: [String], _ provider: String) -> (start: Int, end: Int)? {
-        let wanted = "model_providers.\(provider)"
+        let wanted = ["model_providers", provider]
         var start = -1, end = lines.count
         let inString = linesInsideMultilineString(lines)
         for (i, l) in lines.enumerated() where !inString[i] {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if start < 0 { if tableHeader(t) == wanted && !t.hasPrefix("[[") { start = i }; continue }
+            // Matched by decoded segments: `[model_providers."mine"] # local`
+            // is the table for `mine`.
+            if start < 0 {
+                if let parts = tableHeaderParts(t), !parts.isArray, parts.keys == wanted { start = i }
+                continue
+            }
             if tableHeader(t) != nil { end = i; break }
         }
         return start < 0 ? nil : (start, end)
@@ -610,6 +695,8 @@ enum AgentTOML {
                 if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: nil) }
                 return join(ls)
             }
+            // Unchanged: left exactly as written (a multi-line value too).
+            if baseIdx >= 0, stringValue(ls, at: baseIdx)?.trimmingCharacters(in: .whitespaces) == next { return join(ls) }
             let lineText = "base_url = \(jsonQuote(next))"
             if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: lineText) } else { ls.insert(lineText, at: sec.end) }
             return join(ls)
@@ -617,7 +704,7 @@ enum AgentTOML {
         if next.isEmpty { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
         let appended = tomlText.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.subtracting(CharacterSet(charactersIn: " ")))
             .trimmingTrailingNewlines()
-        let sectionText = "[model_providers.\(provider)]\nbase_url = \(jsonQuote(next))"
+        let sectionText = "[model_providers.\(tomlKey(provider))]\nbase_url = \(jsonQuote(next))"
         if appended.isEmpty { return sectionText }
         return "\(appended)\n\n\(sectionText)".trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -639,7 +726,7 @@ enum AgentTOML {
             return join(ls)
         }
         let appended = tomlText.trimmingTrailingNewlines()
-        let sectionText = "[model_providers.\(provider)]\n\(lineText)"
+        let sectionText = "[model_providers.\(tomlKey(provider))]\n\(lineText)"
         if appended.isEmpty { return sectionText }
         return "\(appended)\n\n\(sectionText)".trimmingCharacters(in: .whitespacesAndNewlines)
     }

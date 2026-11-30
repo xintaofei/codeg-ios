@@ -191,6 +191,85 @@ import Testing
         #expect(multi == "model = \"new\"\nx = 1")
     }
 
+    // MARK: Round 3 #4 / #5
+
+    @Test func headerKeysAreDecoded() {
+        #expect(AgentTOML.tableHeaderParts(#"[a."b.c"]"#)?.keys == ["a", "b.c"])
+        #expect(AgentTOML.tableHeaderParts("[ a . b ]")?.keys == ["a", "b"])
+        #expect(AgentTOML.tableHeaderParts(#"[profiles."work[1]"] # x"#)?.keys == ["profiles", "work[1]"])
+        let array = AgentTOML.tableHeaderParts("[[arrays]]")
+        #expect(array?.keys == ["arrays"] && array?.isArray == true)
+        #expect(AgentTOML.tableHeaderParts(#"[a."b\"c"]"#)?.keys == ["a", "b\"c"])
+        #expect(AgentTOML.tableHeaderParts("[a.'x\\y']")?.keys == ["a", "x\\y"])
+        #expect(AgentTOML.tableHeaderParts("[a b]") == nil)
+        #expect(AgentTOML.tableHeaderParts("[a.]") == nil)
+    }
+
+    @Test func everyStringFormDecodes() {
+        #expect(AgentTOML.decodeTomlString(#""a\tb\u00e9" # c"#) == "a\tbé")
+        #expect(AgentTOML.decodeTomlString(#"'C:\path'"#) == #"C:\path"#)
+        #expect(AgentTOML.decodeTomlString("\"\"\"\nhttps://gw\\\n    .example/v1\"\"\"") == "https://gw.example/v1")
+        #expect(AgentTOML.decodeTomlString("'''\nraw\\n'''") == "raw\\n")
+        #expect(AgentTOML.decodeTomlString("\"\"\"a\"\"\"\"\"") == "a\"\"")
+        #expect(AgentTOML.decodeTomlString("\"open") == nil)
+    }
+
+    /// A multi-line `base_url` reads as its value, and a save that doesn't
+    /// edit it (here, only the reasoning effort) leaves it exactly as written.
+    @Test func aMultilineBaseUrlIsReadAndKept() {
+        let text = """
+        model = "gpt-5"
+        model_provider = "mine"
+
+        [model_providers.mine]
+        base_url = \"\"\"
+        https://gw.example/v1\"\"\"
+        """
+        let values = AgentTOML.extractCodex(authJsonText: "", configTomlText: text)
+        #expect(values.apiBaseUrl == "https://gw.example/v1")
+        #expect(AgentTOML.extractCodexToml(text).providerBaseUrls["mine"] == "https://gw.example/v1")
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.apiBaseUrl = values.apiBaseUrl
+        draft.codexReasoningEffort = .high
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText.contains("base_url = \"\"\"\nhttps://gw.example/v1\"\"\""))
+        draft.apiBaseUrl = "https://other.example/v1"
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText.contains("base_url = \"https://other.example/v1\""))
+        #expect(!draft.codexConfigTomlText.contains("\"\"\""))
+    }
+
+    /// `[model_providers."mine"] # local` is the table for `mine`: updated in
+    /// place, never a second `[model_providers.mine]`.
+    @Test func aQuotedProviderTableIsUpdatedInPlace() {
+        let text = """
+        model = "gpt-5"
+        model_provider = "mine"
+
+        [model_providers."mine"] # local
+        base_url = "https://old.example/v1"
+        """
+        #expect(AgentTOML.extractCodexToml(text).providerBaseUrls["mine"] == "https://old.example/v1")
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.apiBaseUrl = "https://new.example/v1"
+        draft.codexSupportsWebsockets = true
+        draft.reapply(.codex)
+        let out = draft.codexConfigTomlText
+        #expect(out.components(separatedBy: "[model_providers").count == 2, "\(out)")
+        #expect(out.contains("[model_providers.\"mine\"] # local\nbase_url = \"https://new.example/v1\""))
+        #expect(out.contains("supports_websockets = true"))
+        // A new table for a name that isn't bare-safe is quoted.
+        var other = AgentDraft()
+        other.codexConfigTomlText = "model_provider = \"my gw\"\n"
+        other.apiBaseUrl = "https://x.example"
+        other.reapply(.codex)
+        #expect(other.codexConfigTomlText.contains("[model_providers.\"my gw\"]"))
+    }
+
     /// A `[header]` or the key itself inside a multi-line string is string
     /// content, not TOML structure.
     @Test func multilineStringsAreNotStructure() {
