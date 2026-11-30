@@ -327,9 +327,9 @@ final class AgentsSettingsModel {
         case .codex:
             let normalized = JSONConfig.normalize(draft.configText)
             body.configJson = normalized.isEmpty ? nil : normalized
-            // Enforce the disable_response_storage invariant even if the user edited
-            // it out in the raw TOML editor.
-            body.codexConfigToml = AgentTOML.setRootBool(draft.codexConfigTomlText, "disable_response_storage", true)
+            // As the page holds it: `disable_response_storage` is no longer
+            // forced in (or over a value the user wrote).
+            body.codexConfigToml = draft.codexConfigTomlText
             body.codexAuthJson = draft.codexAuthJsonText
         case .openCode:
             let withNpm = AgentConfig.ensureOpenCodeProviderNpm(draft.configText)

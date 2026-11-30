@@ -444,19 +444,16 @@ extension AgentDraft {
         self.openCodeAuthJsonText = agent.opencodeAuthJson ?? ""
         self.hermesConfigYaml = agent.hermesConfigYaml ?? ""
 
-        // codex config.toml always carries disable_response_storage=true (read-side
-        // injection keeps a round-trip stable — see AgentConfigTOML).
-        let codexToml = agent.agentType == .codex
-            ? AgentTOML.setRootBool(agent.codexConfigToml ?? "", "disable_response_storage", true)
-            : (agent.codexConfigToml ?? "")
-        self.codexConfigTomlText = codexToml
+        // config.toml as the server has it — nothing injected (codex dropped
+        // `disable_response_storage` in 0.30; it isn't forced any more).
+        self.codexConfigTomlText = agent.codexConfigToml ?? ""
         self.codexAuthJsonText = agent.codexAuthJson ?? ""
 
         let important = AgentConfig.extractImportant(agent.agentType, env: env, configText: configText)
         let gemini = AgentConfig.extractGemini(env: env, configText: configText)
         let openClaw = AgentConfig.extractOpenClaw(env: env, configText: configText)
         let cline = AgentConfig.extractCline(configText: configText)
-        let codex = AgentTOML.extractCodex(authJsonText: codexAuthJsonText, configTomlText: codexToml)
+        let codex = AgentTOML.extractCodex(authJsonText: codexAuthJsonText, configTomlText: codexConfigTomlText)
 
         // Shared important (per-type source)
         switch agent.agentType {

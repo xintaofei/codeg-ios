@@ -42,6 +42,59 @@ enum AgentTOML {
         return capture(#"^\[\[?\s*([^\[\]]*?)\s*\]\]?\s*(?:#.*)?$"#, line)
     }
 
+    /// For each line, whether it starts inside a multi-line string (`"""…"""`
+    /// or `'''…'''`) — the desktop's `tomlLinesInsideMultilineString`. Such a
+    /// line is string content: never a table header, never an assignment.
+    static func linesInsideMultilineString(_ lines: [String]) -> [Bool] {
+        var inside: [Bool] = []
+        var open: [Character]? = nil
+        for line in lines {
+            inside.append(open != nil)
+            let chars = Array(line)
+            var i = 0
+            func starts(_ delimiter: [Character], at index: Int) -> Bool {
+                index + delimiter.count <= chars.count && Array(chars[index..<index + delimiter.count]) == delimiter
+            }
+            while i < chars.count {
+                if let delimiter = open {
+                    // A backslash escapes the next character in a basic string only.
+                    if delimiter.first == "\"", chars[i] == "\\" { i += 2; continue }
+                    if starts(delimiter, at: i) {
+                        var end = i + 3
+                        var extra = 0
+                        while extra < 2, end < chars.count, chars[end] == delimiter[0] { end += 1; extra += 1 }
+                        i = end
+                        open = nil
+                        continue
+                    }
+                    i += 1
+                    continue
+                }
+                let ch = chars[i]
+                if ch == "#" { break }
+                if starts(Array("\"\"\""), at: i) || starts(Array("'''"), at: i) {
+                    open = Array(String(repeating: ch, count: 3))
+                    i += 3
+                    continue
+                }
+                if ch == "\"" {
+                    i += 1
+                    while i < chars.count, chars[i] != "\"" { i += chars[i] == "\\" ? 2 : 1 }
+                    i += 1
+                    continue
+                }
+                if ch == "'" {
+                    i += 1
+                    while i < chars.count, chars[i] != "'" { i += 1 }
+                    i += 1
+                    continue
+                }
+                i += 1
+            }
+        }
+        return inside
+    }
+
     /// Minimal JSON string quoting for TOML values (matches `JSON.stringify(str)`).
     static func jsonQuote(_ s: String) -> String {
         var out = "\""
@@ -150,7 +203,10 @@ enum AgentTOML {
         var inFeaturesSection = false
         var inRootTable = true
 
-        for rawLine in lines(configTomlText) {
+        let allLines = lines(configTomlText)
+        let inString = linesInsideMultilineString(allLines)
+        for (lineIndex, rawLine) in allLines.enumerated() {
+            if inString[lineIndex] { continue }
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
             let header = tableHeader(line)
@@ -316,16 +372,17 @@ enum AgentTOML {
     // MARK: - TOML root writers
 
     private static func rootEndIndex(_ lines: [String]) -> Int {
-        for (i, l) in lines.enumerated() {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            if tableHeader(t) != nil { return i }
+        let inString = linesInsideMultilineString(lines)
+        for (i, l) in lines.enumerated() where !inString[i] {
+            if tableHeader(l) != nil { return i }
         }
         return lines.count
     }
 
     private static func rootAssignmentIndex(_ lines: [String], _ key: String) -> Int {
         let end = rootEndIndex(lines)
-        for i in 0..<end where parseAssignmentKey(lines[i]) == key { return i }
+        let inString = linesInsideMultilineString(lines)
+        for i in 0..<end where !inString[i] && parseAssignmentKey(lines[i]) == key { return i }
         return -1
     }
 
@@ -382,7 +439,8 @@ enum AgentTOML {
         let eol = tomlText.contains("\r\n") ? "\r\n" : "\n"
         var ls = tomlText.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         let end = rootEndIndex(ls)
-        let index = (0..<end).first { namedBoolean(ls[$0], key: key) != nil }
+        let inString = linesInsideMultilineString(ls)
+        let index = (0..<end).first { !inString[$0] && namedBoolean(ls[$0], key: key) != nil }
         guard let value else {
             if let index { ls.remove(at: index) }
             return ls.joined(separator: eol)
@@ -410,7 +468,8 @@ enum AgentTOML {
 
     private static func sectionRange(_ lines: [String], _ name: String) -> (start: Int, end: Int)? {
         var start = -1, end = lines.count
-        for (i, l) in lines.enumerated() {
+        let inString = linesInsideMultilineString(lines)
+        for (i, l) in lines.enumerated() where !inString[i] {
             let t = l.trimmingCharacters(in: .whitespaces)
             if start < 0 { if tableHeader(t) == name && !t.hasPrefix("[[") { start = i }; continue }
             if tableHeader(t) != nil { end = i; break }
@@ -465,7 +524,8 @@ enum AgentTOML {
     private static func providerSectionRange(_ lines: [String], _ provider: String) -> (start: Int, end: Int)? {
         let wanted = "model_providers.\(provider)"
         var start = -1, end = lines.count
-        for (i, l) in lines.enumerated() {
+        let inString = linesInsideMultilineString(lines)
+        for (i, l) in lines.enumerated() where !inString[i] {
             let t = l.trimmingCharacters(in: .whitespaces)
             if start < 0 { if tableHeader(t) == wanted && !t.hasPrefix("[[") { start = i }; continue }
             if tableHeader(t) != nil { end = i; break }
@@ -581,7 +641,9 @@ enum AgentTOML {
         next = upsertSectionBool(next, section: "features", key: "responses_websockets_v2", value: featureOn ? true : nil)
         next = upsertSectionBool(next, section: "features", key: "skills", value: d.codexSkills ? true : nil)
         next = setRootString(next, "service_tier", d.codexServiceTierFast ? "fast" : "")
-        next = setRootBool(next, "disable_response_storage", true)
+        // `disable_response_storage` is left as the user has it (absent or
+        // whatever they wrote): codex dropped the key in 0.30 and reports it
+        // as unrecognized; the desktop no longer forces it either.
 
         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "" : trimmed + "\n"

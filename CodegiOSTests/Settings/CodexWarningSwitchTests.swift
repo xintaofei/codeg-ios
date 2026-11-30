@@ -146,4 +146,45 @@ import Testing
         #expect(AgentTOML.extractCodexToml(toml).suppressUnstableFeaturesWarning)
         #expect(await backend.envWrites.count == 1)
     }
+
+    /// A `[header]` or the key itself inside a multi-line string is string
+    /// content, not TOML structure.
+    @Test func multilineStringsAreNotStructure() {
+        let text = "instructions = \"\"\"\n[not.a.table]\nsuppress_unstable_features_warning = true\n\"\"\"\nmodel = \"m\"\n[features]\nskills = true\n"
+        #expect(!AgentTOML.extractCodexToml(text).suppressUnstableFeaturesWarning)
+        let on = AgentTOML.setRootBoolOrRemove(text, key, true)
+        #expect(on == "instructions = \"\"\"\n[not.a.table]\nsuppress_unstable_features_warning = true\n\"\"\"\nmodel = \"m\"\nsuppress_unstable_features_warning = true\n[features]\nskills = true\n")
+        // Off removes the real line only, never the string's.
+        #expect(AgentTOML.setRootBoolOrRemove(on, key, nil) == text)
+        #expect(AgentTOML.linesInsideMultilineString(["a = '''", "x", "y'''", "b = 1"]) == [false, true, true, false])
+    }
+
+    /// Neither save adds `disable_response_storage` or changes a value the
+    /// user wrote (codex dropped the key; the desktop no longer forces it).
+    @MainActor @Test func savesLeaveDisableResponseStorageAlone() async throws {
+        for opened in ["model = \"gpt-5\"\n", "model = \"gpt-5\"\ndisable_response_storage = false\n"] {
+            let row = try AgentFixtures.agent(.codex, codexConfigToml: opened)
+            let backend = RecordingBackend(agents: [row])
+            let model = AgentsSettingsModel(backend: backend)
+            await model.load()
+            let start = AgentDraft(agent: row)
+            #expect(start.codexConfigTomlText == opened)
+            var warningOnly = start
+            warningOnly.codexSuppressWarningEdit = true
+            #expect(await model.saveAgentConfig(.codex, draft: warningOnly, openedDraft: start) == .saved)
+            var full = start
+            full.codexSuppressWarningEdit = true
+            full.codexSkills = true
+            full.reapply(.codex)
+            #expect(await model.saveAgentConfig(.codex, draft: full, openedDraft: start) == .saved)
+            let writes = await backend.configWrites.compactMap(\.codexConfigToml)
+            #expect(writes.count == 2)
+            // The warning-only save: that one line added at the end of the root table.
+            #expect(writes.first == opened + "suppress_unstable_features_warning = true\n")
+            for toml in writes {
+                #expect(toml.contains("disable_response_storage") == opened.contains("disable_response_storage"))
+                #expect(!toml.contains("disable_response_storage = true"))
+            }
+        }
+    }
 }
