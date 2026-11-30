@@ -105,11 +105,12 @@ final class TaskBoardModel {
 
     // MARK: Writes
 
-    /// Move `task` up or down its folder's to-do column as shown now.
-    func move(_ task: WorkTask, by: Int) async {
-        let view = self.view
+    /// Move `task` up or down its folder's to-do column — `shown`, the column
+    /// as the menu that offered the move showed it (rows read since may have
+    /// reordered it; the move is checked against what the user saw).
+    func move(_ task: WorkTask, by: Int, shown: [WorkTask]) async {
         guard view.reorderable else { return }
-        await writes.move(task, by: by, todoColumn: view.tasks(in: .todo))
+        await writes.move(task, by: by, todoColumn: shown)
     }
 
     /// Where "New to-do" starts: the fixed or filtered folder, else the first project.

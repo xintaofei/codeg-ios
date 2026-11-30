@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This to-do moved to another project elsewhere — check its base branch and agent against that project." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此待办已在别处移到另一个项目——请按该项目重新检查基准分支和智能体。"
+          }
+        }
+      }
+    },
     "To do" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1086,17 +1097,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此待办已有会话，智能体不可更改"
-          }
-        }
-      }
-    },
-    "Confirming the server version — changes are paused for now" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在确认服务器版本，暂时无法修改待办"
           }
         }
       }

@@ -272,15 +272,41 @@ final class TaskWrites {
         dialog = nil
     }
 
+    /// Whether the open dialog's confirm can go out now: a confirmed version
+    /// (while it isn't, the dialog — reason, time, checkboxes — stays as typed).
+    var canConfirmDialog: Bool { dialog.map { !$0.sending } == true && writable == .supported }
+
+    /// Whether the editor's Save can go out now.
+    var canSaveEditor: Bool { editor.map { !$0.saving } == true && writable == .supported }
+
+    /// The version check's Retry from a board screen: re-read `/health`,
+    /// then follow the reading it confirms — the open editor rebinds to it
+    /// with its draft kept, and Save comes back.
+    func retryVersionCheck() async {
+        capabilities.refresh()
+        await capabilities.fetchTask?.value
+        let now = capabilities.ticket()
+        if let open = dialog, open.reading != now, !open.sending { dialog = nil }
+        guard let open = editor else { return }
+        guard let now, open.reading.snapshot == now.snapshot else {
+            editor = nil
+            return
+        }
+        if open.reading != now, now.version != nil, !capabilities.isChecking, capabilities.failureReason == nil {
+            await rebindEditor(open.id, to: now)
+        }
+    }
+
     /// Confirm the open dialog. A second tap while it is sending does nothing.
     /// Closed whatever happens — a refusal is told as a notice and the rows are
-    /// read again.
+    /// read again — except a pause for the version check, which keeps it as
+    /// typed for a confirm once the version is back.
     func confirmDialog() async {
-        guard var open = dialog, !open.sending else { return }
+        guard var open = dialog, !open.sending, writable == .supported else { return }
         open.sending = true
         dialog = open
         let d = open
-        let ok = await guarded(d.action, d.task, d.reading) { backend, fresh in
+        let outcome = await guarded(d.action, d.task, d.reading, pauseOnVersion: true) { backend, fresh in
             switch d.kind {
             case .cancel, .cancelTask:
                 let reason = d.reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -296,8 +322,14 @@ final class TaskWrites {
                 try await backend.workTaskSchedule(id: d.task.id, at: d.scheduledAt)
             }
         }
-        if dialog?.id == d.id { dialog = nil }
-        if ok && d.kind == .delete { navigations.append(.deleted(taskID: d.task.id)) }
+        if dialog?.id == d.id {
+            if outcome == .paused {
+                dialog?.sending = false
+            } else {
+                dialog = nil
+            }
+        }
+        if outcome == .sent && d.kind == .delete { navigations.append(.deleted(taskID: d.task.id)) }
     }
 
     /// The round the dialog showed, for the routes that take it: from 0.50.0
@@ -359,14 +391,18 @@ final class TaskWrites {
         }
     }
 
+    private enum Outcome { case sent, paused, stopped }
+
     /// Read the task again, compare what `action` was decided on, then send.
-    /// Returns whether it was sent and acknowledged.
+    /// `pauseOnVersion`: a refusal because the version isn't confirmed right
+    /// now is `.paused` (nothing told) rather than a failure.
     private func guarded(
         _ action: TaskAction,
         _ shown: WorkTask,
         _ reading: TaskReading,
+        pauseOnVersion: Bool = false,
         send: (WorkTaskBackend, WorkTask) async throws -> Void
-    ) async -> Bool {
+    ) async -> Outcome {
         inFlight.insert(shown.id)
         defer { inFlight.remove(shown.id) }
         do {
@@ -381,7 +417,7 @@ final class TaskWrites {
             try await send(backend, fresh)
             markAcked(shown.id, reading)
             onWritten()
-            return true
+            return .sent
         } catch is TaskChangedElsewhere {
             if isLive(reading) {
                 tell(.changedElsewhere)
@@ -389,6 +425,7 @@ final class TaskWrites {
             }
         } catch is CancellationError {
         } catch {
+            if pauseOnVersion, (error as? CapabilityGateError) == .versionUnknown, isLive(reading) { return .paused }
             // A late failure for a reading that is gone isn't this screen's to
             // show — but a refusal because the connection changed is.
             if isLive(reading) || (error as? CapabilityGateError) == .identityChanged {
@@ -396,7 +433,7 @@ final class TaskWrites {
                 onWritten()
             }
         }
-        return false
+        return .stopped
     }
 
     // MARK: Conversation

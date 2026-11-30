@@ -27,13 +27,10 @@ struct TaskBoardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 toolbar
-                if model.writable == .unknown {
-                    Text("Confirming the server version — changes are paused for now")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 4)
-                }
+                // Unconfirmed: why, and a Retry — never a dead end.
+                ServerVersionNotice(capabilities: capabilities, scope: .all, retry: { Task { await model.writes.retryVersionCheck() } })
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
                 content
             }
         }
@@ -259,9 +256,10 @@ struct TaskBoardView: View {
                         TaskActionMenu(task: task, writes: model.writes, pending: pending.contains(task.id))
                         if reorder, let index {
                             Divider()
-                            Button("Move up", systemImage: "arrow.up") { Task { await model.move(task, by: -1) } }
+                            // The column as this menu shows it, not as it reads by the tap.
+                            Button("Move up", systemImage: "arrow.up") { Task { await model.move(task, by: -1, shown: rows) } }
                                 .disabled(index == 0 || pending.contains(task.id))
-                            Button("Move down", systemImage: "arrow.down") { Task { await model.move(task, by: 1) } }
+                            Button("Move down", systemImage: "arrow.down") { Task { await model.move(task, by: 1, shown: rows) } }
                                 .disabled(index >= folderRows.count - 1 || pending.contains(task.id))
                         }
                     }

@@ -56,11 +56,20 @@ struct TaskDraft: Equatable, Sendable {
 
     var isEdit: Bool { original != nil }
 
-    /// The description can be edited here: plain text only — attachments or
-    /// references are the desktop's.
-    var descriptionEditable: Bool {
-        templateBlocks == nil && (original.map { Self.isPlainTextBlocks($0.promptBlocks) } ?? true)
+    /// The project moved elsewhere under this draft (a reload): its
+    /// project-dependent fields were rebuilt on the new project's values, for
+    /// the user to look at again.
+    var projectChangedElsewhere = false
+
+    /// The stored description holds attachments or references: only the
+    /// desktop edits it — not this editor's typing, nor a template.
+    var descriptionLocked: Bool {
+        original.map { !Self.isPlainTextBlocks($0.promptBlocks) } ?? false
     }
+
+    /// The description can be typed here: plain text only — attachments or
+    /// references are the desktop's.
+    var descriptionEditable: Bool { templateBlocks == nil && !descriptionLocked }
 
     /// Moving to another folder: a new task, or a pristine to-do without forge provenance.
     var folderEditable: Bool {
@@ -85,6 +94,7 @@ struct TaskDraft: Equatable, Sendable {
     }
 
     func with(description value: String) -> TaskDraft {
+        guard !descriptionLocked else { return self }
         var next = self; next.description = value; next.touched.insert(.description); return next
     }
 
@@ -100,10 +110,14 @@ struct TaskDraft: Equatable, Sendable {
         var next = self; next.agent = value; next.touched.insert(.agent); return next
     }
 
-    /// A template brings its title and description only (never an agent or a folder).
+    /// A template brings its title and description only (never an agent or
+    /// a folder) — and over a locked description, its title only: the stored
+    /// attachments are never replaced.
     func with(template: WorkTaskTemplate) -> TaskDraft {
         var next = self
         next.title = template.title.trimmingCharacters(in: .whitespaces).isEmpty ? title : template.title
+        next.touched.insert(.title)
+        guard !descriptionLocked else { return next }
         next.description = template.displayText
         let blocks = template.promptBlocks
         next.templateBlocks = (blocks.map { Self.isPlainTextBlocks($0) } ?? true) ? nil : blocks
@@ -138,13 +152,19 @@ struct TaskDraft: Equatable, Sendable {
     func rebased(on fresh: WorkTask, replacesConversation: Bool = false) -> TaskDraft {
         var next = TaskDraft.forEdit(fresh)
         if touched.contains(.title) { next = next.with(title: title) }
-        if touched.contains(.description) && next.descriptionEditable {
+        if touched.contains(.description) && !next.descriptionLocked {
             next = next.with(description: description)
             next.templateBlocks = templateBlocks
         }
         if touched.contains(.folder), next.folderEditable, let folderID { next = next.with(folderID: folderID) }
-        if touched.contains(.baseBranch) && next.baseBranchEditable { next = next.with(baseBranch: baseBranch) }
-        if touched.contains(.agent) && !next.agentLocked(replacesConversation: replacesConversation) {
+        // Moved to another project elsewhere: what was picked for the old one
+        // (a branch of its repo, its inherited settings) isn't carried over —
+        // the fields show the new project's, and the editor says so.
+        let moved = !touched.contains(.folder) && original.map { $0.folderId != fresh.folderId } == true
+        next.projectChangedElsewhere = moved || projectChangedElsewhere
+        if touched.contains(.baseBranch) && next.baseBranchEditable && !moved { next = next.with(baseBranch: baseBranch) }
+        if touched.contains(.agent) && !next.agentLocked(replacesConversation: replacesConversation)
+            && !(moved && agent == .inherit) {
             next = next.with(agent: agent)
         }
         return next
@@ -176,7 +196,10 @@ struct TaskDraft: Equatable, Sendable {
         if !changed.isEmpty { throw TaskChangedElsewhere(fields: changed) }
 
         var config = fresh.config
-        if touched.contains(.description) { putDescription(&config) }
+        // A locked description is the desktop's: never replaced from here.
+        if touched.contains(.description) && !descriptionLocked && Self.isPlainTextBlocks(fresh.promptBlocks) {
+            putDescription(&config)
+        }
         if touched.contains(.baseBranch) {
             config["base_branch"] = trimmedBaseBranch.map(JSONValue.string) ?? .null
         }
@@ -238,9 +261,15 @@ struct TaskDraft: Equatable, Sendable {
             case .title: fresh.title != opened.title
             case .description: fresh.promptBlocks != opened.promptBlocks || fresh.displayText != opened.displayText
             case .folder: fresh.folderId != opened.folderId || fresh.worktreeFolderId != nil
-            case .baseBranch: fresh.requestedBaseBranch != opened.requestedBaseBranch
+            // A branch names one project's repo: a task moved to another
+            // project elsewhere needs it picked again there.
+            case .baseBranch:
+                fresh.requestedBaseBranch != opened.requestedBaseBranch
+                    || (!touched.contains(.folder) && fresh.folderId != opened.folderId)
             case .agent:
                 fresh.configAgentType != opened.configAgentType
+                    // "Inherit project settings" means the project shown.
+                    || (agent == .inherit && !touched.contains(.folder) && fresh.folderId != opened.folderId)
                     || (fresh.conversationId != nil && !replacesConversation && effectiveAgent(fresh) != .untouched)
             }
         }

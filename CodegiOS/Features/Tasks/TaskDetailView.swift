@@ -172,11 +172,7 @@ struct TaskDetailView: View {
         let buttons = (set.primary.map { [$0] } ?? []) + set.secondaries
         if !buttons.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                if model.writes.writable == .unknown {
-                    Text("Confirming the server version — changes are paused for now")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                }
+                ServerVersionNotice(capabilities: capabilities, scope: .all, retry: { Task { await model.writes.retryVersionCheck() } })
                 FlowRow {
                     ForEach(buttons, id: \.self) { action in
                         let enabled = canWrite || action.isRead

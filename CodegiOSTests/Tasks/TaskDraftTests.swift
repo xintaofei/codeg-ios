@@ -200,4 +200,59 @@ import Testing
         plain.title = "Desktop title"
         #expect(try draft.rebased(on: plain).updateBody(fresh: plain, selectionFlags: true).draft.config["display_text"] == .string("phone text"))
     }
+
+    /// Review fix 1: a template over a locked description brings its title
+    /// only — the stored attachments are never replaced.
+    @Test func aTemplateOverAnAttachmentOnlyDescriptionKeepsTheAttachments() throws {
+        var shot = try opened
+        shot.config["prompt_blocks"] = .array(Self.imageOnly)
+        shot.config["display_text"] = .string("")
+        let template = WorkTaskTemplate(id: 1, name: "Lint", title: "Run lint", config: ["display_text": .string("pnpm lint")])
+        let draft = TaskDraft.forEdit(shot).with(template: template)
+        #expect(draft.descriptionLocked)
+        #expect(draft.title == "Run lint")
+        #expect(draft.description == "")
+        #expect(!draft.touched.contains(.description))
+        #expect(draft.with(description: "typed") == draft)
+        let body = try draft.updateBody(fresh: shot, selectionFlags: true)
+        #expect(body.draft.config["prompt_blocks"] == .array(Self.imageOnly))
+        #expect(body.draft.config["display_text"] == .string(""))
+        // Even a draft that claims a description edit can't replace locked blocks.
+        var forced = TaskDraft.forEdit(shot)
+        forced.description = "plain"
+        forced.touched.insert(.description)
+        let forcedBody = try forced.updateBody(fresh: shot, selectionFlags: true)
+        #expect(forcedBody.draft.config["prompt_blocks"] == .array(Self.imageOnly))
+    }
+
+    /// Review fix 4: a branch (or "inherit project settings") picked for one
+    /// project doesn't follow the to-do into another one moved to elsewhere.
+    @Test func aBaseBranchOrInheritEditStopsWhenTheToDoMovedToAnotherProject() throws {
+        let opened = try WorkTaskFixtures.v046
+        var moved = opened
+        moved.folderId = 4
+        do {
+            _ = try TaskDraft.forEdit(opened).with(baseBranch: "release-a").updateBody(fresh: moved, selectionFlags: true)
+            Issue.record("expected a conflict")
+        } catch let error as TaskChangedElsewhere {
+            #expect(error.fields.contains(.editedFields))
+        }
+        #expect(throws: TaskChangedElsewhere.self) {
+            try TaskDraft.forEdit(opened).with(agent: .inherit).updateBody(fresh: moved, selectionFlags: true)
+        }
+        // A title edit isn't project-bound, and goes over the move.
+        let title = try TaskDraft.forEdit(opened).with(title: "Renamed").updateBody(fresh: moved, selectionFlags: true)
+        #expect(title.draft.folderID == 4)
+        // Reload: the fields show the new project's, and the editor says why.
+        let rebased = TaskDraft.forEdit(opened).with(baseBranch: "release-a").with(agent: .inherit).with(title: "T").rebased(on: moved)
+        #expect(rebased.projectChangedElsewhere)
+        #expect(rebased.baseBranch == "")
+        #expect(!rebased.touched.contains(.baseBranch))
+        #expect(rebased.agent == .untouched)
+        #expect(rebased.title == "T")
+        let body = try rebased.updateBody(fresh: moved, selectionFlags: true)
+        #expect(body.draft.folderID == 4)
+        #expect(body.draft.config["base_branch"] == nil)
+        #expect(body.selectionUntouched == true)
+    }
 }

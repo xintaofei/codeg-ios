@@ -11,6 +11,7 @@ struct TaskEditorView: View {
     let fallbackFolders: [FolderDetail]
 
     @State private var showTemplates = false
+    @Environment(ServerCapabilities.self) private var capabilities
 
     var body: some View {
         NavigationStack {
@@ -42,7 +43,7 @@ struct TaskEditorView: View {
                 } label: {
                     Text("Save").fontWeight(.semibold)
                 }
-                .disabled(writes.writable != .supported)
+                .disabled(!writes.canSaveEditor)
             }
         }
     }
@@ -84,17 +85,20 @@ struct TaskEditorView: View {
                             }
                         }
                     }
-                    Divider().padding(.leading, 16)
-                    Button {
-                        showTemplates = true
-                        Task { await writes.loadTemplates() }
-                    } label: {
-                        Label("Templates", systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                    // A template replaces the description, which a locked one never is.
+                    if !draft.descriptionLocked {
+                        Divider().padding(.leading, 16)
+                        Button {
+                            showTemplates = true
+                            Task { await writes.loadTemplates() }
+                        } label: {
+                            Label("Templates", systemImage: "doc.on.doc")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                        }
+                        .tint(Theme.accent)
                     }
-                    .tint(Theme.accent)
                 }
 
                 EditorSection(title: "Project") {
@@ -161,11 +165,8 @@ struct TaskEditorView: View {
 
     @ViewBuilder
     private func notices(_ state: TaskEditorState) -> some View {
-        if writes.writable == .unknown {
-            Text("Confirming the server version — changes are paused for now")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-        }
+        // The draft waits as typed; Retry brings Save back once the version is.
+        ServerVersionNotice(capabilities: capabilities, scope: .all, retry: { Task { await writes.retryVersionCheck() } })
         if state.conflict {
             VStack(alignment: .leading, spacing: 8) {
                 Text("This to-do changed elsewhere since you opened it. Your edits are kept — reload to apply them over the latest version.")
@@ -183,6 +184,11 @@ struct TaskEditorView: View {
             Text(verbatim: error)
                 .font(.subheadline)
                 .foregroundStyle(Theme.danger)
+        }
+        if state.draft.projectChangedElsewhere {
+            Text("This to-do moved to another project elsewhere — check its base branch and agent against that project.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.warning)
         }
         if let problem = state.problem {
             Text(problem.text)

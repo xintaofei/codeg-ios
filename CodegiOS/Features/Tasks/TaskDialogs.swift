@@ -39,6 +39,7 @@ private struct TaskWriteSheets: ViewModifier {
 private struct TaskDialogSheet: View {
     let writes: TaskWrites
     let dialog: TaskDialog
+    @Environment(ServerCapabilities.self) private var capabilities
 
     /// The open dialog as it is now (the sheet's `dialog` is the one it opened on).
     private var current: TaskDialog { writes.dialog?.id == dialog.id ? (writes.dialog ?? dialog) : dialog }
@@ -47,6 +48,9 @@ private struct TaskDialogSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    // While the version is unconfirmed the confirm waits; what
+                    // was typed here stays.
+                    ServerVersionNotice(capabilities: capabilities, scope: .all, retry: { Task { await writes.retryVersionCheck() } })
                     content
                 }
                 .padding(Theme.Layout.screenHMargin)
@@ -72,6 +76,7 @@ private struct TaskDialogSheet: View {
                         } label: {
                             Text(confirmLabel).fontWeight(.semibold)
                         }
+                        .disabled(!writes.canConfirmDialog)
                     }
                 }
             }

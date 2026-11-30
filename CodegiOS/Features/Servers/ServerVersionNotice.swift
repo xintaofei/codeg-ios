@@ -19,6 +19,10 @@ struct ServerVersionNotice: View {
 
     let capabilities: ServerCapabilities
     var scope: Scope = .upgradeOnly
+    /// What Retry does; re-reads `/health` when not given. A screen holding
+    /// work bound to the version (an open editor) passes its own, which also
+    /// moves that work onto the version confirmed.
+    var retry: (() -> Void)?
 
     var body: some View {
         if capabilities.isBelowMinimum {
@@ -43,7 +47,7 @@ struct ServerVersionNotice: View {
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Retry") { capabilities.refresh() }
+                Button("Retry") { runRetry() }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
@@ -57,13 +61,17 @@ struct ServerVersionNotice: View {
                 Spacer(minLength: 0)
                 // A read that hangs (or a socket that won't come back) must
                 // not be a dead end: Retry re-reads /health only.
-                Button("Retry") { capabilities.refresh() }
+                Button("Retry") { runRetry() }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
             }
             .padding(.horizontal, 4)
         }
+    }
+
+    private func runRetry() {
+        if let retry { retry() } else { capabilities.refresh() }
     }
 
     private func strip(icon: String, tint: Color, @ViewBuilder content: () -> some View) -> some View {

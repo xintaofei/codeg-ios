@@ -464,4 +464,119 @@ import Testing
         #expect(conversationToOpen(t, selection: .unknown) == 9)
         #expect(conversationToOpen(t, selection: .supported) == nil)
     }
+
+    // MARK: Review fixes
+
+    /// Review fix 1, end to end: applying a template in the editor of an
+    /// attachment-only to-do sends its attachments back untouched.
+    @Test func aTemplateAppliedToAnAttachmentOnlyToDoSavesItsAttachments() async throws {
+        let caps = await BoardTest.capabilities("0.50.1")
+        let writes = writes(caps)
+        var shot = try editable
+        let image = JSONValue.object(["type": .string("image"), "uri": .string("upload://1")])
+        shot.config["prompt_blocks"] = .array([image])
+        shot.config["display_text"] = .string("")
+        await server.set(shot)
+        writes.openEdit(shot)
+        writes.applyTemplate(WorkTaskTemplate(id: 1, name: "Lint", title: "Run lint", config: ["display_text": .string("pnpm lint")]))
+        await writes.saveEditor()
+        let body = try #require(await server.sentTo("work_task_update").first)
+        #expect(body.contains(#""prompt_blocks":[{"type":"image","uri":"upload://1"}]"#))
+        #expect(body.contains(#""title":"Run lint""#))
+        #expect(!body.contains("pnpm lint"))
+    }
+
+    /// Review fix 2: `/health` fails while the socket stays up (so no
+    /// reconnect will re-check it). The editor keeps its draft with Save off,
+    /// a dialog keeps its typed reason with its confirm off — and the notice's
+    /// Retry (`retryVersionCheck`, what it runs on these screens) brings both
+    /// back once the endpoint answers again.
+    @Test func aFailedVersionCheckLeavesTheOpenEditorAndDialogRecoverableByRetry() async throws {
+        let health = HealthBox("0.50.1")
+        let caps = await BoardTest.capabilities(health)
+        let writes = writes(caps)
+        let opened = try editable
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.updateDraft { $0.with(title: "Kept") }
+        #expect(writes.canSaveEditor)
+        // Back from the background: the re-check fails.
+        await health.set(nil)
+        caps.refresh()
+        await caps.fetchTask?.value
+        writes.readingChanged()
+        #expect(caps.failureReason != nil)
+        #expect(!writes.canSaveEditor)
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_update").isEmpty)
+        #expect(writes.editor?.draft.title == "Kept")
+        // The endpoint recovers; nothing re-checks it by itself.
+        await health.set("0.50.1")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(!writes.canSaveEditor)
+        await writes.retryVersionCheck()
+        #expect(writes.canSaveEditor)
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_update").first?.contains(#""title":"Kept""#) == true)
+
+        // A confirmation keeps what was typed while the version is out.
+        await server.set(running(3))
+        await health.set(nil)
+        caps.refresh()
+        await caps.fetchTask?.value
+        writes.requestCancel(running(3))
+        writes.editDialog { $0.reason = "typed" }
+        #expect(!writes.canConfirmDialog)
+        await writes.confirmDialog()
+        #expect(writes.dialog?.reason == "typed")
+        #expect(await server.sentTo("work_task_cancel").isEmpty)
+        await health.set("0.50.1")
+        await writes.retryVersionCheck()
+        #expect(writes.canConfirmDialog)
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_cancel").first?.contains(#""reason":"typed""#) == true)
+    }
+
+    /// Review fix 2, the version moved while it was out: Retry rebinds the
+    /// open editor to the version confirmed, and the save speaks it.
+    @Test func aRetryThatConfirmsAnotherVersionRebindsTheEditor() async throws {
+        let health = HealthBox("0.50.1")
+        let caps = await BoardTest.capabilities(health)
+        let writes = writes(caps)
+        let opened = try editable
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.updateDraft { $0.with(title: "Kept") }
+        await health.set(nil)
+        caps.refresh()
+        await caps.fetchTask?.value
+        await health.set("0.47.0")
+        await writes.retryVersionCheck()
+        #expect(writes.editor?.reading == caps.ticket())
+        #expect(writes.canSaveEditor)
+        await writes.saveEditor()
+        let body = try #require(await server.sentTo("work_task_update").first)
+        #expect(body.contains(#""title":"Kept""#))
+        #expect(!body.contains("selection"))
+    }
+
+    /// Review fix 4 through the editor: the desktop moved the to-do to
+    /// another project before Save; the branch typed for the first isn't sent.
+    @Test func aBaseBranchTypedForOneProjectIsNotSavedOntoAnother() async throws {
+        let caps = await BoardTest.capabilities("0.50.1")
+        let writes = writes(caps)
+        let opened = try WorkTaskFixtures.v046
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.updateDraft { $0.with(baseBranch: "release-a") }
+        var moved = opened
+        moved.folderId = 4
+        await server.set(moved)
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_update").isEmpty)
+        #expect(writes.editor?.conflict == true)
+        await writes.reloadEditor()
+        #expect(writes.editor?.draft.projectChangedElsewhere == true)
+        #expect(writes.editor?.draft.baseBranch == "")
+    }
 }
