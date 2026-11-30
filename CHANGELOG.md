@@ -81,6 +81,28 @@ the text as the git tag message and the GitHub Release notes.
   schedule, apply a template, start and cancel — each checked against the
   to-do as it is now, and stopped with "This to-do changed elsewhere" when
   it moved.
+- **To-do board: run, accept and deliver** — retry with a note, requeue
+  (continuing the canceled session by default on codeg 0.50.1), follow up
+  with one of four intents, stop waiting for background work, merge (into
+  the project's merge queue when another merge is running), leave the
+  queue, complete, put aside and back, archive, start all and archive all,
+  and delete a worktree or retry its cleanup — from a card's swipe, its
+  long-press menu or the to-do's page, notes and follow-ups with images.
+  A reviewed to-do can be delivered as a pull (merge) request — pushed back
+  onto a pull request's branch, opened with its title, draft flag, the
+  issues it closes and a commit of what the worktree left uncommitted (every
+  file listed), or updating the one it opened — with the issue's thread
+  comment stored first. Every action re-reads the to-do and stops, showing
+  what changed, when the desktop moved it, queued its merge, archived it,
+  recorded a pull request or changed the comment in the meantime.
+- **To-do settings, templates and sources** — a project's (or the global)
+  task settings: follow the global defaults or keep its own, the default
+  agent, auto-processing and its concurrency, compaction, merge strategy,
+  auto-merge, the worktree default, location and commands, and per-stage
+  instructions, saved with only the keys changed here. Save the editor's
+  to-do as a template or delete one; edit a description's images; create a
+  to-do from a project's GitHub, GitLab or Gitea issue or pull request, or
+  from a chat message's long-press menu or a reply's footer.
 
 ### Changed
 
