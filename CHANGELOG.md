@@ -68,6 +68,19 @@ the text as the git tag message and the GitHub Release notes.
 - **Waiting for you** — while the agent waits on a permission, an answer or
   a plan approval, the session's title bar says so, and so does its row in
   a list shown beside it (iPad).
+- **To-do board** — the desktop's to-dos, under Activity's new
+  Sessions | To-dos switch (with how many need you), a project's To-dos tab
+  and an iPad sidebar row: To do / In progress / Needs you / Done (paged on
+  a phone, side by side on iPad), searchable and filtered by project, update
+  time, canceled and archived, kept live from the server's task events and
+  a 30 s / 60 s check. A to-do's page shows its progress, problem, result,
+  changed files with their diff, timeline and details, and opens its
+  conversation, which says the to-do drives it; `codeg://task/<id>` opens
+  it. New, edit (only the fields you changed; the agent choice left as the
+  desktop has it on codeg 0.48+), delete, reorder a project's to-dos,
+  schedule, apply a template, start and cancel — each checked against the
+  to-do as it is now, and stopped with "This to-do changed elsewhere" when
+  it moved.
 
 ### Changed
 
