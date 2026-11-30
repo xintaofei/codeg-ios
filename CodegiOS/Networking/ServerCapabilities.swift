@@ -306,6 +306,17 @@ final class ServerCapabilities {
 
     func isSupported(_ feature: ServerFeature) -> Bool { state(feature) == .supported }
 
+    /// For DISPLAY only: whether the version last known for the current
+    /// identity has `feature`. Unlike `state`, it stays true while a re-check
+    /// is in flight (every socket reconnect starts one), so a panel being
+    /// edited isn't torn down and rebuilt each time; writes still go through
+    /// `gate` / `verify(_:for:endpoint:)`, which wait for the re-check.
+    func shows(_ feature: ServerFeature) -> Bool {
+        if feature.routes.contains(where: unsupportedRoutes.contains) { return false }
+        guard let version, version >= Self.minimumVersion else { return false }
+        return version >= feature.minimumVersion
+    }
+
     func isUnsupported(route: String) -> Bool { unsupportedRoutes.contains(route) }
 
     // MARK: Gated writes
@@ -413,6 +424,21 @@ final class ServerCapabilities {
     /// The current reading, for a request to carry.
     func ticket() -> ReadingTicket? {
         snapshot().map { ReadingTicket(snapshot: $0, version: version) }
+    }
+
+    /// A write decided on a screen loaded under `ticket` may go out now:
+    /// the selected server is still that identity at that version, the
+    /// screen's own client (`endpoint`, when known) talks to it, and every
+    /// one of `features` is supported (an unknown version — a re-check in
+    /// flight — throws `.versionUnknown`, as `gate` does). Call right before
+    /// sending.
+    func verify(_ ticket: ReadingTicket, for features: [ServerFeature], endpoint: ServerEndpoint?) throws {
+        try verify(ticket.snapshot)
+        guard ticket.version == version else { throw CapabilityGateError.identityChanged }
+        if let endpoint, endpoint != ServerEndpoint(ticket.snapshot.identity) {
+            throw CapabilityGateError.identityChanged
+        }
+        for feature in features { _ = try gate(feature) }
     }
 
     /// Record the provider shape the server was seen to speak — by a response

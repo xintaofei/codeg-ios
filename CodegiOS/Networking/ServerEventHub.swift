@@ -7,6 +7,8 @@ enum ServerChannel {
     static let mcpChanged = "mcp://changed"
     static let skillsChanged = "skills://changed"
     static let taskChanged = "task://changed"
+    /// An install / update's progress, by `task_id` (`AgentInstallEvent`).
+    static let agentInstall = "app://agent-install"
 }
 
 /// What a hub subscriber receives.
@@ -111,10 +113,11 @@ final class ServerEventHub {
 
     /// Events on `channels`, plus every `.refresh`, until the consuming task
     /// ends. Bursts beyond a small buffer keep only the newest — a refetch
-    /// covers whatever an older one said.
-    func events(_ channels: Set<String>) -> AsyncStream<ServerHubEvent> {
+    /// covers whatever an older one said. A subscriber that reads every frame
+    /// (an install's streamed log) asks for a deeper `buffer`.
+    func events(_ channels: Set<String>, buffer: Int = 8) -> AsyncStream<ServerHubEvent> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream<ServerHubEvent>.makeStream(bufferingPolicy: .bufferingNewest(8))
+        let (stream, continuation) = AsyncStream<ServerHubEvent>.makeStream(bufferingPolicy: .bufferingNewest(max(buffer, 1)))
         subscribers[id] = Subscriber(channels: channels, continuation: continuation)
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor in self?.subscribers[id] = nil }

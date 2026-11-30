@@ -737,6 +737,12 @@ struct AcpAgentInfo: Decodable, Identifiable, Hashable, Sendable {
     /// `"binary" | "npx" | "uvx" | "system"`. Optional + leniently handled:
     /// absent/unknown → no managed-version row (see ``AgentVersion/check(_:uvReady:)``).
     let distributionType: String?
+    /// For a `system` agent (one codeg launches but never installs): where to
+    /// get it (`install_url`). Nil for every agent codeg installs.
+    let installUrl: String?
+    /// For a `system` agent: whether its own updater can upgrade it
+    /// (`acp_update_system_agent`). Absent on an older server → no Upgrade.
+    let supportsSelfUpdate: Bool?
 
     // MARK: Native config files (per-type; most are nil for a given agent)
     /// The agent's `config.json` as a raw JSON string (claude/gemini/openclaw use
