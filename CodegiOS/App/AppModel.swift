@@ -22,6 +22,10 @@ final class AppModel {
     /// connected in the foreground; screens subscribe by channel.
     let events = ServerEventHub()
 
+    /// The selected server's to-do board rows (appendix E §E.3.3), shared by
+    /// every board view and task page; follows `capabilities`' reading.
+    let taskBoard: WorkTaskStore
+
     // MARK: - Server selection
 
     private static let lastServerKey = "codeg.lastSelectedServerID"
@@ -41,8 +45,11 @@ final class AppModel {
     /// A "new task" occupying the detail column before its conversation exists.
     var pendingNewSession: NewSessionRequest?
     var sidebarSection: SidebarSection? = .chats
-    /// Pushes within the content column (currently: project detail).
+    /// Pushes within the content column (project detail, a to-do's page).
     var contentPath: [Route] = []
+    /// The to-do driving the conversation in the detail column, when it was
+    /// opened from that to-do.
+    var conversationDriver: (conversationID: Int, taskID: Int)?
 
     // MARK: - Compact-width (iPhone) navigation
 
@@ -76,6 +83,7 @@ final class AppModel {
     init(serverStore: ServerStore? = nil) {
         let store = serverStore ?? ServerStore()
         self.serverStore = store
+        taskBoard = WorkTaskStore(capabilities: capabilities)
         // Restore the last-used server, falling back to the first. With servers
         // demoted out of the tab bar there is no "pick a server" landing screen
         // anymore — the app must come up already pointed at a server.
@@ -85,6 +93,7 @@ final class AppModel {
         let capabilities = self.capabilities
         events.onReconnect = { capabilities.refresh() }
         events.onDisconnect = { capabilities.connectionLost(identity: $0) }
+        taskBoard.attach(hub: events)
     }
 
     var selectedServer: ServerProfile? {
@@ -121,6 +130,13 @@ final class AppModel {
         case .conversation(let id):
             pendingNewSession = nil
             selectedConversationID = id
+            conversationDriver = nil
+        case .taskConversation(let id, let taskID):
+            pendingNewSession = nil
+            selectedConversationID = id
+            conversationDriver = (id, taskID)
+        case .workTask:
+            if contentPath.last != route { contentPath.append(route) }
         case .newSession(let request):
             selectedConversationID = nil
             pendingNewSession = request
@@ -171,11 +187,22 @@ final class AppModel {
         guard let route = Route.from(url: url) else { return }
         linkArrivals += 1
         if isCompact {
-            let owner: AppTab = if case .project = route { .projects } else { .chats }
+            let owner: AppTab = switch route {
+            case .project: .projects
+            // The board lives under Activity's 待办 segment.
+            case .workTask: .activity
+            default: .chats
+            }
             selectedTab = owner
             paths[owner] = [route]
         } else {
-            if case .project = route { contentPath = [] }
+            switch route {
+            case .project: contentPath = []
+            case .workTask:
+                sidebarSection = .tasks
+                contentPath = []
+            default: break
+            }
             open(route)
         }
     }
@@ -204,7 +231,9 @@ final class AppModel {
         paths = [:]
         settingsPath = []
         contentPath = []
+        conversationDriver = nil
         activity.reset()
+        taskBoard.reset()
         // Custom-agent identity is endpoint-local: an agent registered on one
         // server doesn't exist on another, and showing the old server's name
         // under a new server's rows would be worse than the slug fallback.

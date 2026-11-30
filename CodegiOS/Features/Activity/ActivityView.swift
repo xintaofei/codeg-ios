@@ -20,6 +20,15 @@ struct ActivityView: View {
     @State private var pullTick = 0
     /// The server's tag definitions, for the rows' chips.
     @State private var tagDefinitions = TagDefinitionsModel()
+    /// 会话｜待办: the sessions feed or the to-do board (plan U13).
+    @State private var segment: ActivitySegment = .sessions
+    /// Keeps the board's rows fresh for the 待办 segment's count while the
+    /// sessions feed shows.
+    @State private var countToken = UUID()
+    @Environment(WorkTaskStore.self) private var taskBoard
+    @Environment(ServerCapabilities.self) private var capabilities
+
+    enum ActivitySegment: Hashable { case sessions, tasks }
 
     /// Who the tag definitions are read from — a token edit re-reads them too.
     private var tagSource: String {
@@ -29,9 +38,19 @@ struct ActivityView: View {
     var body: some View {
         ZStack {
             CodegBackground()
-            content
+            VStack(spacing: 0) {
+                segmentPicker
+                switch segment {
+                case .sessions: content
+                case .tasks:
+                    TaskBoardView(store: taskBoard, capabilities: capabilities)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .screenTitle("Activity", compact: horizontalSizeClass == .compact)
+        .onAppear { taskBoard.setVisible(countToken, true) }
+        .onDisappear { taskBoard.setVisible(countToken, false) }
         // No explicit refresh button — pull-to-refresh and the background
         // activity pulse keep this current.
         .task {
@@ -62,6 +81,26 @@ struct ActivityView: View {
         } else {
             tagDefinitions.reset()
         }
+    }
+
+    // MARK: - Segments
+
+    /// 会话｜待办. Only the 待办 segment carries a count: the to-dos waiting
+    /// on the user (plan U15) — never added to the tab's running badge.
+    private var segmentPicker: some View {
+        let needsYou = attentionCount(taskBoard.tasks ?? [])
+        return Picker("View", selection: $segment) {
+            Text("Sessions").tag(ActivitySegment.sessions)
+            if needsYou > 0 {
+                Text("To-dos (\(needsYou))").tag(ActivitySegment.tasks)
+            } else {
+                Text("To-dos").tag(ActivitySegment.tasks)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Content states

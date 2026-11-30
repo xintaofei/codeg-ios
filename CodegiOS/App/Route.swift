@@ -19,6 +19,8 @@ enum SidebarSection: String, Hashable {
     case chats
     case projects
     case activity
+    /// The to-do board (an extra sidebar row, not a sixth tab).
+    case tasks
 }
 
 /// A pushable destination. Every entry point (list rows, search results,
@@ -32,6 +34,11 @@ enum Route: Hashable {
     /// first send connects + prompts before a server conversation id exists
     /// (it adopts one on `conversation_linked`).
     case newSession(NewSessionRequest)
+    /// A to-do's page (`codeg://task/<id>`).
+    case workTask(Int)
+    /// A to-do's conversation, opened from the to-do: the conversation page
+    /// says the to-do drives it.
+    case taskConversation(conversationID: Int, taskID: Int)
 }
 
 /// A draft new-task token. Carries only an optional preselected folder (e.g.
@@ -71,7 +78,8 @@ struct AskDraft: Hashable, Sendable {
 extension Route {
     /// Parse a `codeg://` deep link: `codeg://conversation/<id>` (also spelled
     /// `codeg://session/<id>` — the mention link the desktop writes into a
-    /// transcript, an ask's included) and `codeg://project/<id>`.
+    /// transcript, an ask's included), `codeg://project/<id>` and
+    /// `codeg://task/<id>` (a to-do).
     /// (`codeg://tab/<name>` switches tabs rather than pushing, so
     /// `AppModel.handle(url:)` deals with it before calling this.) The ids are
     /// the selected server's: a link carries no server of its own.
@@ -81,6 +89,7 @@ extension Route {
         switch url.host?.lowercased() {
         case "conversation", "session": return id.map { .conversation($0) }
         case "project": return id.map { .project($0) }
+        case "task": return id.map { .workTask($0) }
         default: return nil
         }
     }

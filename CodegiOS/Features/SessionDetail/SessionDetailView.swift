@@ -17,6 +17,8 @@ struct SessionDetailView: View {
     /// Open a new draft session (used when the branch switcher resolves a branch
     /// to another worktree folder). `nil` where the host can't navigate.
     let onOpenSession: ((NewSessionRequest) -> Void)?
+    /// The to-do this conversation was opened from (it drives it), if any.
+    private var drivingTaskID: Int?
 
     @State private var model: SessionDetailViewModel
 
@@ -40,9 +42,11 @@ struct SessionDetailView: View {
     @State private var tagDefinitions = TagDefinitionsModel()
 
     init(server: ServerProfile, client: CodegClient, conversationID: Int,
+         drivingTaskID: Int? = nil,
          onOpenSession: ((NewSessionRequest) -> Void)? = nil) {
         self.server = server
         self.client = client
+        self.drivingTaskID = drivingTaskID
         self.onOpenSession = onOpenSession
         _model = State(initialValue: SessionDetailViewModel(client: client, conversationID: conversationID))
     }
@@ -108,6 +112,9 @@ struct SessionDetailView: View {
         }
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let drivingTaskID { TaskDrivenStrip(taskID: drivingTaskID) }
+        }
         .toolbar {
             // A tagged conversation's title carries its chips beneath it (web
             // `ConversationHeaderTags`); an untagged one keeps the system title.

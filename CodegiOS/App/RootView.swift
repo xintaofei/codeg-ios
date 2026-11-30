@@ -55,9 +55,12 @@ struct RootView: View {
         // Lets a screen open another conversation the same way every entry
         // point does (a fork's "open the original").
         .environment(\.openCodegConversation, OpenConversationAction { model.open(.conversation($0)) })
+        // A to-do's conversation, opened from the to-do.
+        .environment(\.openTaskConversation, OpenTaskConversationAction { model.open(.taskConversation(conversationID: $0, taskID: $1)) })
         // The selected server's capabilities, for every screen and sheet.
         .environment(model.capabilities)
         .environment(model.events)
+        .environment(model.taskBoard)
         .preferredColorScheme(appearance.mode.colorScheme)
         .onOpenURL { model.handle(url: $0) }
         .onChange(of: horizontalSizeClass, initial: true) { _, size in
@@ -74,6 +77,11 @@ struct RootView: View {
         // `/health`. Coming back to the foreground re-reads it too.
         .onChange(of: model.serverIdentity, initial: true) { _, identity in
             model.capabilities.setIdentity(identity)
+        }
+        // The board's rows follow the capabilities' reading: another server
+        // starts over, a newly confirmed version reads them again.
+        .onChange(of: model.capabilities.ticket(), initial: true) { _, _ in
+            model.taskBoard.readingChanged()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -191,6 +199,11 @@ struct RootView: View {
                 client: model.selectedClient(),
                 onOpen: { model.open(.conversation($0)) }
             )
+        case .tasks:
+            TaskBoardView(store: model.taskBoard, capabilities: model.capabilities)
+                .background(CodegBackground())
+                .navigationTitle("To-dos")
+                .id(model.selectedServerID)
         case nil:
             ColumnPlaceholder(
                 icon: "sidebar.left",
@@ -212,6 +225,7 @@ struct RootView: View {
                   let client = model.serverStore.client(for: server),
                   let conversationID = model.selectedConversationID {
             SessionDetailView(server: server, client: client, conversationID: conversationID,
+                              drivingTaskID: model.conversationDriver.flatMap { $0.conversationID == conversationID ? $0.taskID : nil },
                               onOpenSession: { model.open(.newSession($0)) })
                 // Recreate the stateful detail model when the conversation, the
                 // server, or its token changes — so it never streams against a
@@ -479,11 +493,19 @@ private struct RouteDestination: View {
                                   onOpenSession: { open(.newSession($0)) })
                     .id("\(server.id)|\(id)|\(client.token.hashValue)")
                     .toolbar(.hidden, for: .tabBar)
+            case .taskConversation(let id, let taskID):
+                SessionDetailView(server: server, client: client, conversationID: id, drivingTaskID: taskID,
+                                  onOpenSession: { open(.newSession($0)) })
+                    .id("\(server.id)|\(id)|\(client.token.hashValue)")
+                    .toolbar(.hidden, for: .tabBar)
             case .newSession(let request):
                 SessionDetailView(server: server, client: client, newSession: request,
                                   onOpenSession: { open(.newSession($0)) })
                     .id(request.id)
                     .toolbar(.hidden, for: .tabBar)
+            case .workTask(let id):
+                TaskDetailView(taskID: id, store: model.taskBoard, capabilities: model.capabilities)
+                    .id("\(server.id)|task-\(id)")
             case .project(let id):
                 ProjectDetailView(
                     client: client,
@@ -520,6 +542,9 @@ private struct SplitSidebar: View {
             Label("Activity", systemImage: "waveform")
                 .tag(SidebarSection.activity)
                 .badge(model.activity.runningCount)
+            // The board's own row; its "needs you" count shows on the board, not here.
+            Label("To-dos", systemImage: "checklist")
+                .tag(SidebarSection.tasks)
         }
         .navigationTitle(model.selectedServer?.name ?? "Codeg")
         .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
