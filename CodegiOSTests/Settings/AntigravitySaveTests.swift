@@ -73,9 +73,9 @@ import Testing
         let (backend, model) = await setUp([opened])
         await backend.set(agents: [try AgentFixtures.agent(.antigravity, env: ["AGY_AUTH_METHOD": "oauth-personal"])])
         let save = request(opened, { $0.geminiApiKey = "b" }, binding: .google)
-        #expect(await model.saveAntigravity(save, ticket: nil) == .fieldsChangedElsewhere)
+        #expect(await model.saveAntigravity(save, ticket: nil) == .changedElsewhere([.googleSignIn]))
         #expect(await backend.envWrites.isEmpty)
-        #expect(await model.saveAntigravity(save, ticket: nil, overwriteFields: true) == .saved)
+        #expect(await model.saveAntigravity(save, ticket: nil, approved: [.googleSignIn]) == .saved)
         let sent = try #require(await backend.envWrites.last)
         #expect(sent.env["AGY_AUTH_METHOD"] == "gemini-api-key")
         #expect(sent.env["GEMINI_API_KEY"] == "b")
@@ -84,6 +84,24 @@ import Testing
         let opened2 = try AgentFixtures.agent(.antigravity, env: ["AGY_AUTH_METHOD": "oauth-personal"])
         #expect(await model.saveAntigravity(request(opened2) { $0.disableTelemetry = true }, ticket: nil) == .saved)
         #expect(await backend.envWrites.last?.env["AGY_SANDBOX"] == "1")
+    }
+
+    /// The desktop bound a provider AND changed the Google method while the
+    /// phone edited its Google key: both overwrites are asked about at once.
+    @Test func listsTheBindingAndTheGoogleSettingsInOnePrompt() async throws {
+        let opened = try AgentFixtures.agent(.antigravity, env: ["AGY_AUTH_METHOD": "gemini-api-key", "GEMINI_API_KEY": "a"])
+        let (backend, model) = await setUp([opened])
+        await backend.set(agents: [try AgentFixtures.agent(.antigravity, providerId: 7, protocol: "openai_chat",
+                                                           env: ["AGY_AUTH_METHOD": "oauth-personal"])])
+        let save = request(opened, { $0.geminiApiKey = "b" }, binding: .google)
+        #expect(await model.saveAntigravity(save, ticket: nil) == .changedElsewhere([.binding, .googleSignIn]))
+        #expect(await model.saveAntigravity(save, ticket: nil, approved: [.googleSignIn]) == .changedElsewhere([.binding]))
+        #expect(await backend.envWrites.isEmpty)
+        #expect(await model.saveAntigravity(save, ticket: nil, approved: [.binding, .googleSignIn]) == .saved)
+        let sent = try #require(await backend.envWrites.last)
+        #expect(sent.binding == nil)
+        #expect(sent.env["GEMINI_API_KEY"] == "b")
+        #expect(PanelConflict.summary([.googleSignIn, .binding]).components(separatedBy: "\n").count == 2)
     }
 
     /// Unbinding makes the Google block active again: it must be complete.
@@ -100,7 +118,7 @@ import Testing
     @Test func refusesAnUnboundSaveWhoseMethodLacksItsCredential() async throws {
         let opened = try AgentFixtures.agent(.antigravity)
         let (backend, model) = await setUp([opened])
-        let outcome = await model.saveAntigravity(request(opened) { $0.method = .geminiApiKey }, ticket: nil, overwriteBinding: false)
+        let outcome = await model.saveAntigravity(request(opened) { $0.method = .geminiApiKey }, ticket: nil)
         guard case .failed = outcome else { Issue.record("saved: \(outcome)"); return }
         #expect(await backend.envWrites.isEmpty)
     }
@@ -207,9 +225,9 @@ import Testing
                                              model: #"{"models":[{"id":"b","levels":["max"],"defaultLevel":"max"}]}"#)
         await backend.set(agents: [latest])
         let save = request(opened, binding: .provider(id: 7, protocolChoice: "gemini", levels: nil))
-        #expect(await model.saveAntigravity(save, ticket: nil) == .bindingChangedElsewhere)
+        #expect(await model.saveAntigravity(save, ticket: nil) == .changedElsewhere([.binding]))
         #expect(await backend.envWrites.isEmpty)
-        #expect(await model.saveAntigravity(save, ticket: nil, overwriteBinding: true) == .saved)
+        #expect(await model.saveAntigravity(save, ticket: nil, approved: [.binding]) == .saved)
         #expect(await backend.envWrites.last?.modelProviderModel == #"{"models":[{"id":"b","levels":["max"],"defaultLevel":"max"}]}"#)
     }
 
@@ -240,13 +258,13 @@ import Testing
         let (backend, model) = await setUp([opened], providers: [Self.gateway, Self.chatOnly])
         await backend.set(agents: [try AgentFixtures.agent(.antigravity, providerId: 8, protocol: "openai_chat")])
         let save = request(opened, binding: .provider(id: 7, protocolChoice: nil, levels: nil))
-        #expect(await model.saveAntigravity(save, ticket: nil) == .bindingChangedElsewhere)
+        #expect(await model.saveAntigravity(save, ticket: nil) == .changedElsewhere([.binding]))
         #expect(await backend.envWrites.isEmpty)
         // Google edits are binding intent too: no silent loss under a new binding.
         #expect(await model.saveAntigravity(request(opened, { $0.method = .oauthBusiness; $0.gcpProject = "p"; $0.gcpLocation = "l" },
-                                                    binding: .google), ticket: nil) == .bindingChangedElsewhere)
+                                                    binding: .google), ticket: nil) == .changedElsewhere([.binding]))
         #expect(await backend.envWrites.isEmpty)
-        #expect(await model.saveAntigravity(save, ticket: nil, overwriteBinding: true) == .saved)
+        #expect(await model.saveAntigravity(save, ticket: nil, approved: [.binding]) == .saved)
         #expect(await backend.envWrites.last?.modelProviderId == 7)
     }
 

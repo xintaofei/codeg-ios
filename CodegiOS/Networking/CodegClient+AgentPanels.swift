@@ -138,6 +138,9 @@ protocol DeepSeekRoutesBackend: Sendable {
     func loadDeepSeekProviderRoutes() async throws -> DeepSeekProviderRoutes
     /// nil (or empty) clears the routes.
     func updateDeepSeekProviderRoutes(_ routes: [DeepSeekProviderRoute]?) async throws
+    /// The deepseek-acp release the server has now (installed, else pinned),
+    /// read fresh for a write.
+    func deepSeekAgentVersion() async throws -> String?
 }
 
 extension CodegClient: DeepSeekRoutesBackend {
@@ -147,6 +150,10 @@ extension CodegClient: DeepSeekRoutesBackend {
 
     func updateDeepSeekProviderRoutes(_ routes: [DeepSeekProviderRoute]?) async throws {
         _ = try await send("acp_update_deepseek_provider_routes", body: UpdateDeepSeekProviderRoutesBody(routes: routes))
+    }
+
+    func deepSeekAgentVersion() async throws -> String? {
+        try await listAgents().first { $0.agentType == .deepSeek }.flatMap(DeepSeekConfig.agentVersion)
     }
 }
 

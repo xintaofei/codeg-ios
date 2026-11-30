@@ -1,6 +1,83 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "These were changed on another device after you opened this page. Overwrite them with yours, or load what is saved now:\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开此页面后，以下内容已在另一台设备上被修改。用你的修改覆盖，或载入当前已保存的内容：\n%@"
+          }
+        }
+      }
+    },
+    "The model provider binding" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型供应商绑定"
+          }
+        }
+      }
+    },
+    "The Google sign-in settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google 登录设置"
+          }
+        }
+      }
+    },
+    "The endpoint and API key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端点与 API 密钥"
+          }
+        }
+      }
+    },
+    "Remove all anyway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然全部移除"
+          }
+        }
+      }
+    },
+    "The provider routes were changed elsewhere since they were loaded. Load them, or remove them all anyway." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提供方路由在加载后已在别处被修改。载入最新的路由，或仍然全部移除。"
+          }
+        }
+      }
+    },
+    "The DeepSeek bridge on the server doesn't read provider routes (it needs deepseek-acp 0.10.0 or later)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器上的 DeepSeek 桥接器不读取提供方路由（需要 deepseek-acp 0.10.0 或更高版本）。"
+          }
+        }
+      }
+    },
     "These settings were changed elsewhere. Reopen this page and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19,28 +96,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "载入对方的版本"
-          }
-        }
-      }
-    },
-    "The Google sign-in settings were changed on another device after you opened this page. Overwrite them with yours, or load the ones saved now." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开此页面后，Google 登录设置已在另一台设备上被修改。用你的修改覆盖，或载入当前已保存的设置。"
-          }
-        }
-      }
-    },
-    "The endpoint or API key was changed on another device after you opened this page. Overwrite both with yours, or load the ones saved now." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开此页面后，端点或 API 密钥已在另一台设备上被修改。用你的两项修改覆盖，或载入当前已保存的设置。"
           }
         }
       }

@@ -35,6 +35,9 @@ final class DeepSeekRoutesModel {
     private(set) var saving = false
     /// The routes as stored now, found changed since `stored` by a save.
     private(set) var conflict: DeepSeekProviderRoutes?
+    /// The conflict was found by "Remove all routes": resolving it by
+    /// overwriting clears them, never writes the draft.
+    private(set) var conflictClears = false
     /// The reading `stored` was loaded under.
     private(set) var ticket: ServerCapabilities.ReadingTicket?
 
@@ -107,10 +110,16 @@ final class DeepSeekRoutesModel {
                     adopt(fresh, ticket: self.ticket, keepDraft: false)
                 } else {
                     conflict = fresh
+                    conflictClears = clearing
                 }
                 return .changedElsewhere
             }
             if let error = fresh.error { return .failed(error) }
+            // The bridge as the server has it now: a downgrade to a release
+            // that reads no routes since the editor opened stops the write.
+            guard DeepSeekConfig.readsProviderRoutes(try await backend.deepSeekAgentVersion()) else {
+                return .failed(Self.noRoutesMessage)
+            }
             let routes = clearing ? nil : draft.map(DeepSeekRoutes.prune)
             try verify()
             try await backend.updateDeepSeekProviderRoutes(routes)
@@ -136,15 +145,24 @@ final class DeepSeekRoutesModel {
         guard let conflict else { return }
         adopt(conflict, ticket: ticket, keepDraft: false)
         self.conflict = nil
+        conflictClears = false
     }
 
-    /// Overwrite the routes stored now (shown in `conflict`) with the draft —
-    /// the user's explicit choice. Checked again against them before writing.
+    /// Overwrite the routes stored now (shown in `conflict`) — the user's
+    /// explicit choice — with what was asked for when the conflict was found:
+    /// the draft, or (from "Remove all routes") no routes at all. Re-read and
+    /// checked against them again before writing.
     func overwriteTheirs() async -> SaveOutcome {
         guard let conflict else { return .failed(String(localized: "Nothing to save.")) }
+        let clearing = conflictClears
         stored = conflict
         self.conflict = nil
-        return await save()
+        conflictClears = false
+        return await save(clearing: clearing)
+    }
+
+    static var noRoutesMessage: String {
+        String(localized: "The DeepSeek bridge on the server doesn't read provider routes (it needs deepseek-acp 0.10.0 or later).")
     }
 
     // MARK: Draft edits

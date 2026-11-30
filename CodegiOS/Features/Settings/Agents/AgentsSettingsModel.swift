@@ -93,11 +93,10 @@ final class AgentsSettingsModel {
         /// changed elsewhere: nothing was written. Saving again with
         /// `overwriteBinding` replaces it with the user's.
         case bindingChangedElsewhere
-        /// The user edited settings that were changed elsewhere since the
-        /// panel opened, and that go out as one unit (Antigravity's Google
-        /// sign-in block; DeepSeek's key and endpoint): nothing was written.
-        /// Saving again with `overwriteFields` writes the user's unit.
-        case fieldsChangedElsewhere
+        /// A panel save would overwrite these, each edited here and changed
+        /// elsewhere since the panel opened: nothing was written. Saving
+        /// again with them all `approved` writes the user's.
+        case changedElsewhere(Set<PanelConflict>)
     }
 
     func load() async {
@@ -610,27 +609,24 @@ final class AgentsSettingsModel {
     }
 
     /// Save the Antigravity panel (codeg ≥ 0.50.0): one `acp_update_agent_env`
-    /// over the row as re-read now — the fields the user changed, the rest
-    /// as the server has them (`AntigravityFormValues.merged`) — with the
-    /// binding `planAntigravity` decides. Verified against the panel's
-    /// reading before the first request and again right before the write.
+    /// over the row as re-read now, planned by `planAntigravity`. Verified
+    /// against the panel's reading before the first request and again right
+    /// before the write.
     func saveAntigravity(_ save: AntigravitySave, ticket: ServerCapabilities.ReadingTicket?,
-                         overwriteBinding: Bool = false, overwriteFields: Bool = false) async -> SaveOutcome {
+                         approved: Set<PanelConflict> = []) async -> SaveOutcome {
         var features: [ServerFeature] = [.antigravityPanel]
         if case .provider = save.binding { features.append(.antigravityProviderBinding) }
         return await serializedSave(.antigravity, ticket: ticket, features: features) { latest, backend in
-            try await Self.planAntigravity(save, latest: latest, overwriteBinding: overwriteBinding,
-                                           overwriteFields: overwriteFields, backend: backend)
+            try await Self.planAntigravity(save, latest: latest, approved: approved, backend: backend)
         }
     }
 
     /// Save the DeepSeek panel's key / endpoint / binding: one
     /// `acp_update_agent_env` over the row as re-read now (see `planDeepSeek`).
     func saveDeepSeek(_ save: DeepSeekSave, ticket: ServerCapabilities.ReadingTicket?,
-                      overwriteBinding: Bool = false, overwriteFields: Bool = false) async -> SaveOutcome {
+                      approved: Set<PanelConflict> = []) async -> SaveOutcome {
         await serializedSave(.deepSeek, ticket: ticket, features: []) { latest, backend in
-            try await Self.planDeepSeek(save, latest: latest, overwriteBinding: overwriteBinding,
-                                        overwriteFields: overwriteFields, backend: backend)
+            try await Self.planDeepSeek(save, latest: latest, approved: approved, backend: backend)
         }
     }
 
@@ -651,8 +647,7 @@ final class AgentsSettingsModel {
                 let write: PanelWrite
                 switch try await plan(latest, backend) {
                 case .write(let planned): write = planned
-                case .bindingConflict: return .bindingChangedElsewhere
-                case .fieldsConflict: return .fieldsChangedElsewhere
+                case .conflicts(let found): return .changedElsewhere(found)
                 }
                 try self.checkTicket(ticket, features)
                 let affected = try await backend.updateAgentEnv(UpdateAgentEnvBody(
@@ -677,34 +672,38 @@ final class AgentsSettingsModel {
     /// A panel save decided against the latest row.
     enum PanelPlan: Equatable, Sendable {
         case write(PanelWrite)
-        /// The user's binding edit collides with a binding change made elsewhere.
-        case bindingConflict
-        /// The user's edit to a unit of settings collides with a change made
-        /// elsewhere to that unit.
-        case fieldsConflict
+        /// Edits that would overwrite changes made elsewhere and aren't
+        /// approved yet — every one of them, so a single prompt lists all.
+        case conflicts(Set<PanelConflict>)
+    }
+
+    /// The pieces a save edited here would overwrite, unapproved: `found`
+    /// minus `approved`, or nil when there's nothing left to ask about.
+    private static func unapproved(_ found: Set<PanelConflict>, _ approved: Set<PanelConflict>) -> PanelPlan? {
+        let open = found.subtracting(approved)
+        return open.isEmpty ? nil : .conflicts(open)
     }
 
     /// Decide an Antigravity save against `latest` (the row re-read for it).
     /// - The switches: each one the user flipped, the rest as the server has
     ///   them now.
     /// - The Google sign-in block (method and credentials) is one unit: left
-    ///   alone → the server's now; edited → the user's whole block — unless
-    ///   the server's changed since the panel opened, which stops for review
-    ///   (`overwriteFields` writes the user's). A save that leaves it active
-    ///   (nothing bound) must be complete for its method.
+    ///   alone → the server's now; edited → the user's whole block. A save
+    ///   that leaves it active (nothing bound) must be complete for its method.
     /// - Binding untouched: the row's binding as it is now; bound → the
     ///   Google block and the gateway keys stay as stored.
-    /// - Back to Google (or Google fields edited) / a provider picked: a
-    ///   binding conflict when it changed elsewhere since the panel opened
-    ///   (unless `overwriteBinding`). Unbinding drops the gateway keys;
-    ///   binding reads the providers NOW — the format is the one picked while
-    ///   the provider still serves it, else its first one Antigravity talks —
-    ///   and a new provider or format writes its endpoint and drops the
-    ///   stored key.
+    /// - Back to Google (or Google fields edited) / a provider picked.
+    ///   Unbinding drops the gateway keys; binding reads the providers NOW —
+    ///   the format is the one picked while the provider still serves it,
+    ///   else its first one Antigravity talks — and a new provider or format
+    ///   writes its endpoint and drops the stored key.
     /// - The levels: the user's edited rows, else the rows `latest` stores
     ///   for that provider, else its models.
-    static func planAntigravity(_ save: AntigravitySave, latest: AcpAgentInfo, overwriteBinding: Bool,
-                                overwriteFields: Bool, backend: AgentSettingsBackend) async throws -> PanelPlan {
+    /// Conflicts — all found, listed together, written only once all are
+    /// `approved`: the binding edited here and changed elsewhere; the Google
+    /// block edited here and changed elsewhere, when the save makes it active.
+    static func planAntigravity(_ save: AntigravitySave, latest: AcpAgentInfo, approved: Set<PanelConflict>,
+                                backend: AgentSettingsBackend) async throws -> PanelPlan {
         let latestEnv = latest.env ?? [:]
         let latestValues = AntigravityFormValues(env: latestEnv)
         var values = AntigravityFormValues.merged(opened: save.opened, draft: save.draft, latest: latestValues)
@@ -712,28 +711,31 @@ final class AgentsSettingsModel {
         if googleEdited { values.takeGoogle(from: save.draft) }
         let saved = latest.savedBinding
 
-        /// The Google block this save makes active: checked for a conflict
-        /// with a change made elsewhere, and for completeness.
-        func activeGoogle() throws -> PanelPlan? {
-            if googleEdited, latestValues.googleDiffers(from: save.opened), !overwriteFields { return .fieldsConflict }
-            if let reason = AntigravityConfig.incompleteReason(values) { throw OpError(message: reason.message) }
-            return nil
+        var found = Set<PanelConflict>()
+        if save.binding != .untouched, saved != save.bindingOrigin { found.insert(.binding) }
+        let googleActive: Bool
+        switch save.binding {
+        case .untouched: googleActive = saved == nil
+        case .google: googleActive = true
+        case .provider: googleActive = false
         }
+        if googleActive, googleEdited, latestValues.googleDiffers(from: save.opened) { found.insert(.googleSignIn) }
+        if let stop = unapproved(found, approved) { return stop }
+        if googleActive, let reason = AntigravityConfig.incompleteReason(values) {
+            throw OpError(message: reason.message)
+        }
+
         switch save.binding {
         case .untouched:
             if saved != nil {
                 return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: .bound(rewriteUrl: nil)),
                                          binding: saved))
             }
-            if let stop = try activeGoogle() { return stop }
             return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: .keep), binding: nil))
         case .google:
-            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
-            if let stop = try activeGoogle() { return stop }
             return .write(PanelWrite(env: AntigravityConfig.buildEnv(latestEnv, values, gateway: saved != nil ? .clear : .keep),
                                      binding: nil))
         case .provider(let id, let choice, let levels):
-            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
             let providers = try await backend.listModelProviders()
             guard let provider = providers.first(where: { $0.id == id }), provider.schema == .v2 else {
                 throw OpError(message: String(localized: "The selected model provider no longer exists. Pick another one."))
@@ -755,53 +757,49 @@ final class AgentsSettingsModel {
     }
 
     /// Decide a DeepSeek save against `latest`.
-    /// - Binding untouched and bound: the row's binding and env as they are
-    ///   now (the fields aren't shown), minus a URL left in
-    ///   `DEEPSEEK_ACP_PROVIDER`.
-    /// - Custom (or nothing bound): the key and endpoint are one unit —
-    ///   left alone → the server's now; edited → the user's pair, unless the
-    ///   server's pair changed since the panel opened, which stops for review
-    ///   (never a key rotated elsewhere beside an endpoint typed here;
-    ///   `overwriteFields` writes the user's). Unbinding writes only what was
-    ///   typed: the stored pair is the provider's copy.
+    /// - Untouched: the row as re-read — its binding, key and endpoint as
+    ///   they are now (minus a URL left in `DEEPSEEK_ACP_PROVIDER`), whatever
+    ///   the panel showed; nothing of the phone's is written.
+    /// - Custom: the phone's key + endpoint pair, as one unit — unbinding
+    ///   writes only what was typed (a bound row's pair is the provider's
+    ///   copy, shown blank).
     /// - A provider: its Anthropic Messages endpoint (checked as a typed one
-    ///   is); a new provider writes that endpoint and drops the stored key
-    ///   (the launch resolves the provider's own); the model is the raw
-    ///   env's `DEEPSEEK_ACP_MODEL`.
-    /// Custom or provider: a binding conflict when the binding changed
-    /// elsewhere since the panel opened (unless `overwriteBinding`).
-    static func planDeepSeek(_ save: DeepSeekSave, latest: AcpAgentInfo, overwriteBinding: Bool,
-                             overwriteFields: Bool, backend: AgentSettingsBackend) async throws -> PanelPlan {
+    ///   is), only for a bridge that talks it by the row re-read NOW; a new
+    ///   provider writes that endpoint and drops the stored key (the launch
+    ///   resolves the provider's own); the model is the raw env's
+    ///   `DEEPSEEK_ACP_MODEL`.
+    /// Conflicts — all found, listed together, written only once all are
+    /// `approved`: the binding edited here and changed elsewhere; the pair
+    /// edited here while the pair the row shows now (blank while bound)
+    /// differs from the one the panel showed.
+    static func planDeepSeek(_ save: DeepSeekSave, latest: AcpAgentInfo, approved: Set<PanelConflict>,
+                             backend: AgentSettingsBackend) async throws -> PanelPlan {
         let latestEnv = latest.env ?? [:]
         let saved = latest.savedBinding
-        func custom() throws -> PanelPlan {
-            let unbinding = saved != nil || save.bindingOrigin != nil
-            let edited = !save.draftApiKey.sameBytes(save.openedApiKey) || !save.draftBaseUrl.sameBytes(save.openedBaseUrl)
-            let latestKey = latestEnv[DeepSeekEnvKeys.apiKey] ?? ""
-            let latestUrl = latestEnv[DeepSeekEnvKeys.baseUrl] ?? ""
-            let key: String, url: String
-            if unbinding || edited {
-                if !unbinding, !overwriteFields,
-                   !latestKey.sameBytes(save.openedApiKey) || !latestUrl.sameBytes(save.openedBaseUrl) {
-                    return .fieldsConflict
-                }
-                (key, url) = (save.draftApiKey, save.draftBaseUrl)
-            } else {
-                (key, url) = (latestKey, latestUrl)
-            }
-            guard DeepSeekConfig.isValidBaseUrl(url) else { throw OpError(message: DeepSeekSave.invalidUrlMessage) }
-            return .write(PanelWrite(env: DeepSeekConfig.buildEnv(latestEnv, apiKey: key, baseUrl: url), binding: nil))
+        if save.binding == .untouched {
+            return .write(PanelWrite(env: DeepSeekConfig.dropLegacyProvider(latestEnv), binding: saved))
         }
+
+        var found = Set<PanelConflict>()
+        if saved != save.bindingOrigin { found.insert(.binding) }
+        if case .custom = save.binding {
+            let edited = !save.draftApiKey.sameBytes(save.openedApiKey) || !save.draftBaseUrl.sameBytes(save.openedBaseUrl)
+            let now = DeepSeekConfig.shownPair(latest)
+            if edited, !now.key.sameBytes(save.openedApiKey) || !now.url.sameBytes(save.openedBaseUrl) {
+                found.insert(.deepSeekCredentials)
+            }
+        }
+        if let stop = unapproved(found, approved) { return stop }
+
         switch save.binding {
         case .untouched:
-            if let saved { return .write(PanelWrite(env: DeepSeekConfig.dropLegacyProvider(latestEnv), binding: saved)) }
-            return try custom()
+            preconditionFailure("handled above")
         case .custom:
-            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
-            return try custom()
+            guard DeepSeekConfig.isValidBaseUrl(save.draftBaseUrl) else { throw OpError(message: DeepSeekSave.invalidUrlMessage) }
+            return .write(PanelWrite(env: DeepSeekConfig.buildEnv(latestEnv, apiKey: save.draftApiKey, baseUrl: save.draftBaseUrl),
+                                     binding: nil))
         case .provider(let id):
-            if saved != save.bindingOrigin, !overwriteBinding { return .bindingConflict }
-            guard DeepSeekConfig.speaksAnthropicMessages(save.agentVersion) else {
+            guard DeepSeekConfig.speaksAnthropicMessages(DeepSeekConfig.agentVersion(latest)) else {
                 throw OpError(message: DeepSeekSave.oldAdapterMessage)
             }
             let providers = try await backend.listModelProviders()
@@ -1024,9 +1022,8 @@ struct AntigravitySave: Sendable, Equatable {
 
 /// What a DeepSeek panel save asks for.
 struct DeepSeekSave: Sendable, Equatable {
-    /// The deepseek-acp release the panel judged (installed, else pinned):
-    /// only 0.10.0 on talks a provider's Anthropic Messages endpoint.
-    var agentVersion: String? = nil
+    /// The key and endpoint the panel opened with (blank while bound — see
+    /// `DeepSeekConfig.shownPair`), and as they are now.
     var openedApiKey: String
     var openedBaseUrl: String
     var draftApiKey: String
@@ -1068,5 +1065,33 @@ struct ToggleFailure: Equatable, Sendable {
     static func isStaleBinding(_ message: String) -> Bool {
         message.range(of: #"model provider \d+ has no \S+ endpoint"#, options: .regularExpression) != nil
             || message.range(of: #"cannot talk \S+ to model provider \d+"#, options: .regularExpression) != nil
+    }
+}
+
+/// A piece of a panel save that was edited here and changed elsewhere since
+/// the panel opened — listed together in one prompt.
+enum PanelConflict: String, Hashable, Sendable, CaseIterable, Comparable {
+    /// The model-provider binding.
+    case binding
+    /// Antigravity's Google sign-in block (method and credentials).
+    case googleSignIn
+    /// DeepSeek's API key and endpoint.
+    case deepSeekCredentials
+
+    var label: String {
+        switch self {
+        case .binding: String(localized: "The model provider binding")
+        case .googleSignIn: String(localized: "The Google sign-in settings")
+        case .deepSeekCredentials: String(localized: "The endpoint and API key")
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
+    }
+
+    /// The prompt's text for `conflicts`, one per line.
+    static func summary(_ conflicts: Set<PanelConflict>) -> String {
+        conflicts.sorted().map { "• \($0.label)" }.joined(separator: "\n")
     }
 }

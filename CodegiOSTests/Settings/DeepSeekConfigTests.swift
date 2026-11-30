@@ -65,8 +65,10 @@ import Testing
         #expect(DeepSeekConfig.readsProviderRoutes("0.10.0"))
         #expect(DeepSeekConfig.readsProviderRoutes("v0.12.3"))
         #expect(!DeepSeekConfig.readsProviderRoutes("0.9.2"))
-        #expect(DeepSeekConfig.readsProviderRoutes(nil))
-        #expect(DeepSeekConfig.readsProviderRoutes("nightly"))
+        // Routes need positive evidence: an unreadable version hides them.
+        #expect(!DeepSeekConfig.readsProviderRoutes(nil))
+        #expect(!DeepSeekConfig.readsProviderRoutes("nightly"))
+        #expect(DeepSeekConfig.speaksAnthropicMessages(nil))
         #expect(DeepSeekConfig.basePlaceholder("0.9.0") == "https://api.deepseek.com")
         #expect(DeepSeekConfig.basePlaceholder("0.10.1") == "https://api.deepseek.com/anthropic")
     }
@@ -166,6 +168,10 @@ import Testing
 actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
     nonisolated let serverEndpoint: ServerEndpoint? = nil
     var document: DeepSeekProviderRoutes
+    var adapterVersion: String? = "0.10.1"
+
+    func set(adapter: String?) { adapterVersion = adapter }
+    func deepSeekAgentVersion() async throws -> String? { adapterVersion }
     private(set) var updates: [[DeepSeekProviderRoute]?] = []
 
     init(_ document: DeepSeekProviderRoutes) { self.document = document }
@@ -243,6 +249,40 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         #expect(await fake.updates == [[DeepSeekProviderRoute(id: "a"), DeepSeekProviderRoute(id: "anthropic")]])
     }
 
+    /// "Remove all routes" found the routes changed elsewhere: resolving it
+    /// removes them all (re-read, then `null`) — never writes the draft, and
+    /// neither a draft save nor another clear goes out while it is open.
+    @Test func aConflictedClearResolvesByClearing() async {
+        let fake = FakeDeepSeekRoutes(DeepSeekProviderRoutes(path: Self.path, configured: true,
+                                                             routes: [DeepSeekProviderRoute(id: "a")]))
+        let model = DeepSeekRoutesModel(backend: fake, capabilities: await capabilities("0.50.1"))
+        await model.load()
+        await fake.set(DeepSeekProviderRoutes(path: Self.path, configured: true,
+                                              routes: [DeepSeekProviderRoute(id: "a"), DeepSeekProviderRoute(id: "desktop")]))
+        #expect(await model.save(clearing: true) == .changedElsewhere)
+        #expect(model.conflictClears)
+        #expect(await model.save(clearing: true) == .changedElsewhere)
+        #expect(await model.save() == .changedElsewhere)
+        #expect(await fake.updates.isEmpty)
+        #expect(await model.overwriteTheirs() == .saved)
+        #expect(await fake.updates.count == 1)
+        #expect(await fake.updates.first! == nil)
+    }
+
+    /// The bridge on the server was downgraded to a release that reads no
+    /// routes while the editor was open: the write is refused.
+    @Test func writesNoRoutesForABridgeThatNoLongerReadsThem() async {
+        let fake = FakeDeepSeekRoutes(DeepSeekProviderRoutes(path: Self.path, routes: [DeepSeekProviderRoute(id: "a")]))
+        let model = DeepSeekRoutesModel(backend: fake, capabilities: await capabilities("0.50.1"))
+        await model.load()
+        model.draft[0].apiKeyEnv = "K"
+        for adapter in ["0.9.4", nil] as [String?] {
+            await fake.set(adapter: adapter)
+            guard case .failed = await model.save() else { Issue.record("saved for \(adapter ?? "nil")"); return }
+        }
+        #expect(await fake.updates.isEmpty)
+    }
+
     @Test func clearsEveryRouteWithNull() async {
         let fake = FakeDeepSeekRoutes(DeepSeekProviderRoutes(path: Self.path, configured: true,
                                                              routes: [DeepSeekProviderRoute(id: "a")]))
@@ -310,9 +350,9 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
 
     private func save(_ opened: AcpAgentInfo, key: String? = nil, url: String? = nil,
                       binding: DeepSeekSave.Binding) -> DeepSeekSave {
-        let env = opened.env ?? [:]
-        return DeepSeekSave(openedApiKey: env["DEEPSEEK_API_KEY"] ?? "", openedBaseUrl: env["DEEPSEEK_BASE_URL"] ?? "",
-                            draftApiKey: key ?? env["DEEPSEEK_API_KEY"] ?? "", draftBaseUrl: url ?? env["DEEPSEEK_BASE_URL"] ?? "",
+        let shown = DeepSeekConfig.shownPair(opened)
+        return DeepSeekSave(openedApiKey: shown.key, openedBaseUrl: shown.url,
+                            draftApiKey: key ?? shown.key, draftBaseUrl: url ?? shown.url,
                             bindingOrigin: opened.savedBinding, binding: binding)
     }
 
@@ -332,9 +372,11 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         let (backend, model) = await setUp(opened)
         await backend.set(agents: [try AgentFixtures.agent(.deepSeek, env: ["DEEPSEEK_API_KEY": "old", "DEEPSEEK_BASE_URL": "https://b/",
                                                                             "DEEPSEEK_ACP_MODEL": "m"])])
-        #expect(await model.saveDeepSeek(save(opened, key: "new", binding: .custom), ticket: nil) == .fieldsChangedElsewhere)
+        #expect(await model.saveDeepSeek(save(opened, key: "new", binding: .custom), ticket: nil)
+            == .changedElsewhere([.deepSeekCredentials]))
         #expect(await backend.envWrites.isEmpty)
-        #expect(await model.saveDeepSeek(save(opened, key: "new", binding: .custom), ticket: nil, overwriteFields: true) == .saved)
+        #expect(await model.saveDeepSeek(save(opened, key: "new", binding: .custom), ticket: nil,
+                                         approved: [.deepSeekCredentials]) == .saved)
         let sent = try #require(await backend.envWrites.last)
         #expect(sent.env == ["DEEPSEEK_API_KEY": "new", "DEEPSEEK_BASE_URL": "https://a", "DEEPSEEK_ACP_MODEL": "m"])
         #expect(sent.binding == nil)
@@ -349,18 +391,53 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         #expect(await backend.envWrites.last?.env == ["DEEPSEEK_API_KEY": "rotated", "DEEPSEEK_BASE_URL": "https://b"])
     }
 
-    /// deepseek-acp 0.9.x sends OpenAI Chat: no Anthropic Messages binding.
-    @Test func bindsNoProviderForAnOldAdapter() async throws {
-        let opened = try AgentFixtures.agent(.deepSeek)
+    /// deepseek-acp 0.9.x sends OpenAI Chat: no Anthropic Messages binding
+    /// — judged on the row re-read for the save, so a bridge downgraded
+    /// while the panel was open is caught.
+    @Test func bindsNoProviderForAnAdapterDowngradedSinceThePanelOpened() async throws {
+        let opened = try AgentFixtures.agent(.deepSeek, installedVersion: "0.10.2")
         let (backend, model) = await setUp(opened)
-        var request = save(opened, binding: .provider(id: 3))
-        request.agentVersion = "0.9.4"
+        await backend.set(agents: [try AgentFixtures.agent(.deepSeek, installedVersion: "0.9.4")])
+        let request = save(opened, binding: .provider(id: 3))
         guard case .failed = await model.saveDeepSeek(request, ticket: nil) else { Issue.record("saved"); return }
         #expect(await backend.envWrites.isEmpty)
         #expect(!DeepSeekConfig.speaksAnthropicMessages("0.9.4"))
         #expect(DeepSeekConfig.speaksAnthropicMessages("0.10.0"))
-        request.agentVersion = "0.10.0"
+        await backend.set(agents: [try AgentFixtures.agent(.deepSeek, installedVersion: "0.10.0")])
         #expect(await model.saveDeepSeek(request, ticket: nil) == .saved)
+    }
+
+    /// Opened while bound; the desktop then switched to its own endpoint and
+    /// key. A save with nothing touched keeps the desktop's pair — the blank
+    /// fields a bound row showed are not an unbind.
+    @Test func anUntouchedSaveKeepsCredentialsTheDesktopSetSince() async throws {
+        let opened = try AgentFixtures.agent(.deepSeek, providerId: 3, protocol: "anthropic_messages",
+                                             env: ["DEEPSEEK_BASE_URL": "https://gw/anthropic", "DEEPSEEK_API_KEY": "sk-gw"])
+        let (backend, model) = await setUp(opened)
+        let desktop = try AgentFixtures.agent(.deepSeek, env: ["DEEPSEEK_BASE_URL": "https://desk", "DEEPSEEK_API_KEY": "sk-desk"])
+        await backend.set(agents: [desktop])
+        #expect(await model.saveDeepSeek(save(opened, binding: .untouched), ticket: nil) == .saved)
+        let sent = try #require(await backend.envWrites.last)
+        #expect(sent.binding == nil)
+        #expect(sent.env == ["DEEPSEEK_BASE_URL": "https://desk", "DEEPSEEK_API_KEY": "sk-desk"])
+    }
+
+    /// Everything a save would overwrite is asked about in one prompt, and
+    /// nothing is written until every listed item is approved.
+    @Test func listsEveryOverwriteInOnePrompt() async throws {
+        let opened = try AgentFixtures.agent(.deepSeek, env: ["DEEPSEEK_BASE_URL": "https://a"])
+        let (backend, model) = await setUp(opened)
+        await backend.set(agents: [try AgentFixtures.agent(.deepSeek, providerId: 3, protocol: "anthropic_messages",
+                                                           env: ["DEEPSEEK_BASE_URL": "https://gw/anthropic"])])
+        // Bound since: the binding changed, and the pair it shows (blank) too.
+        let request = save(opened, key: "typed", binding: .custom)
+        #expect(await model.saveDeepSeek(request, ticket: nil) == .changedElsewhere([.binding, .deepSeekCredentials]))
+        #expect(await model.saveDeepSeek(request, ticket: nil, approved: [.binding]) == .changedElsewhere([.deepSeekCredentials]))
+        #expect(await backend.envWrites.isEmpty)
+        #expect(await model.saveDeepSeek(request, ticket: nil, approved: [.binding, .deepSeekCredentials]) == .saved)
+        let sent = try #require(await backend.envWrites.last)
+        #expect(sent.binding == nil)
+        #expect(sent.env == ["DEEPSEEK_BASE_URL": "https://a", "DEEPSEEK_API_KEY": "typed"])
     }
 
     @Test func refusesAnInvalidEndpoint() async throws {
@@ -411,9 +488,9 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         let opened = try AgentFixtures.agent(.deepSeek)
         let (backend, model) = await setUp(opened)
         await backend.set(agents: [try AgentFixtures.agent(.deepSeek, providerId: 3, protocol: "anthropic_messages")])
-        #expect(await model.saveDeepSeek(save(opened, key: "typed", binding: .custom), ticket: nil) == .bindingChangedElsewhere)
+        #expect(await model.saveDeepSeek(save(opened, key: "typed", binding: .custom), ticket: nil) == .changedElsewhere([.binding]))
         #expect(await backend.envWrites.isEmpty)
-        #expect(await model.saveDeepSeek(save(opened, key: "typed", binding: .custom), ticket: nil, overwriteBinding: true) == .saved)
+        #expect(await model.saveDeepSeek(save(opened, key: "typed", binding: .custom), ticket: nil, approved: [.binding]) == .saved)
         #expect(await backend.envWrites.last?.binding == nil)
     }
 }
@@ -426,7 +503,7 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
     @Test func unbindingNeverCarriesTheProvidersKey() async throws {
         let bound = try AgentFixtures.agent(.deepSeek, providerId: 3, protocol: "anthropic_messages",
                                             env: ["DEEPSEEK_API_KEY": "sk-provider", "DEEPSEEK_BASE_URL": "https://gw/anthropic"])
-        #expect(DeepSeekConfigSection.fields(bound) == ("", ""))
+        #expect(DeepSeekConfig.shownPair(bound) == ("", ""))
         let backend = RecordingBackend(agents: [bound], providers: [DeepSeekSaveTests.provider])
         let model = AgentsSettingsModel(backend: backend)
         await model.load()
@@ -437,6 +514,6 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         #expect(sent.binding == nil)
         #expect(sent.env == ["DEEPSEEK_BASE_URL": "https://mine"])
         let unbound = try AgentFixtures.agent(.deepSeek, env: ["DEEPSEEK_API_KEY": "k", "DEEPSEEK_BASE_URL": "https://u"])
-        #expect(DeepSeekConfigSection.fields(unbound) == ("k", "https://u"))
+        #expect(DeepSeekConfig.shownPair(unbound) == ("k", "https://u"))
     }
 }

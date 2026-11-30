@@ -54,10 +54,10 @@ struct AntigravityConfigSection: View {
 
     @State private var saving = false
     @State private var banner: Banner?
-    @State private var bindingConflict = false
-    @State private var fieldsConflict = false
-    /// The binding overwrite the user already confirmed for this save.
-    @State private var overwroteBinding = false
+    /// What the last save found changed elsewhere, still to approve.
+    @State private var conflicts: Set<PanelConflict> = []
+    /// What the user already approved overwriting in this round of saves.
+    @State private var approved: Set<PanelConflict> = []
     @State private var confirmSignOut = false
     @State private var login: AntigravityLoginModel
 
@@ -188,21 +188,10 @@ struct AntigravityConfigSection: View {
             Text("This ends running Antigravity sessions.")
         }
         .closesOnServerIdentityChange($confirmSignOut)
-        .confirmationDialog("The binding was changed elsewhere", isPresented: $bindingConflict, titleVisibility: .visible) {
-            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This agent’s model provider binding was changed on another device after you opened this page. Overwrite it with your changes, or cancel and leave it as it is.")
-        }
-        .closesOnServerIdentityChange($bindingConflict)
-        .confirmationDialog("Changed elsewhere", isPresented: $fieldsConflict, titleVisibility: .visible) {
-            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: overwroteBinding, overwriteFields: true) }
-            Button("Load Theirs") { if let row = model.agent(.antigravity) { reseed(row) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The Google sign-in settings were changed on another device after you opened this page. Overwrite them with yours, or load the ones saved now.")
-        }
-        .closesOnServerIdentityChange($fieldsConflict)
+        .panelConflictPrompt($conflicts, overwrite: {
+            approved.formUnion(conflicts)
+            save(approved: approved)
+        }, loadTheirs: { if let row = model.agent(.antigravity) { reseed(row) } })
     }
 
     private func reseed(_ row: AcpAgentInfo) {
@@ -691,14 +680,15 @@ struct AntigravityConfigSection: View {
         }
     }
 
-    private func save(overwriteBinding: Bool = false, overwriteFields: Bool = false) {
-        overwroteBinding = overwriteBinding
+    /// Save; `approved` = the overwrites the user confirmed (none for a
+    /// fresh tap of Save).
+    private func save(approved: Set<PanelConflict> = []) {
+        self.approved = approved
         let request = AntigravitySave(opened: opened, draft: values, bindingOrigin: openedBinding, binding: bindingEdit)
         let submitted = (values, source, providerId, protocolChoice, levelEdit)
         saving = true
         Task {
-            let outcome = await model.saveAntigravity(request, ticket: ticket, overwriteBinding: overwriteBinding,
-                                                  overwriteFields: overwriteFields)
+            let outcome = await model.saveAntigravity(request, ticket: ticket, approved: approved)
             saving = false
             switch outcome {
             case .saved:
@@ -711,10 +701,10 @@ struct AntigravityConfigSection: View {
                 }
             case .failed(let message):
                 banner = Banner(text: String(localized: "Failed to save Antigravity config: \(message)"), isError: true)
+            case .changedElsewhere(let found):
+                conflicts = found
             case .bindingChangedElsewhere:
-                bindingConflict = true
-            case .fieldsChangedElsewhere:
-                fieldsConflict = true
+                conflicts = [.binding]
             }
         }
     }
@@ -803,5 +793,28 @@ struct AntigravityConfigSection: View {
         } else {
             label.codegGlassButtonStyle().tint(Theme.accent).disabled(disabled)
         }
+    }
+}
+
+// MARK: - The panels' conflict prompt
+
+extension View {
+    /// One prompt for everything a panel save would overwrite that was
+    /// changed elsewhere since the panel opened (`conflicts`): overwrite all
+    /// of it with the user's, load what is saved now, or cancel. Closed on a
+    /// server identity change — it was decided against the old server.
+    func panelConflictPrompt(_ conflicts: Binding<Set<PanelConflict>>, overwrite: @escaping () -> Void,
+                             loadTheirs: @escaping () -> Void) -> some View {
+        let shown = Binding<Bool>(get: { !conflicts.wrappedValue.isEmpty },
+                                  set: { if !$0 { conflicts.wrappedValue = [] } })
+        let summary = PanelConflict.summary(conflicts.wrappedValue)
+        return confirmationDialog("Changed elsewhere", isPresented: shown, titleVisibility: .visible) {
+            Button("Overwrite with Mine", role: .destructive, action: overwrite)
+            Button("Load Theirs", action: loadTheirs)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("These were changed on another device after you opened this page. Overwrite them with yours, or load what is saved now:\n\(summary)")
+        }
+        .closesOnServerIdentityChange(shown)
     }
 }

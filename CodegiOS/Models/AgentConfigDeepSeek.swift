@@ -32,22 +32,36 @@ enum DeepSeekConfig {
         agent.installedVersion ?? agent.registryVersion
     }
 
-    /// Whether the deepseek-acp `version` reads provider routes: 0.10.0 on, or
-    /// a version that can't be read (treated as the pinned release).
+    /// Whether the deepseek-acp `version` reads provider routes: only on
+    /// positive evidence — a version that reads as 0.10.0 or later (plan
+    /// §2.1). An unreadable one hides the editor.
     static func readsProviderRoutes(_ version: String?) -> Bool {
-        guard let version, let parsed = SemVer(lenient: version) else { return true }
+        guard let version, let parsed = SemVer(lenient: version) else { return false }
         return parsed >= routesSince
+    }
+
+    /// The key and endpoint a row's panel shows. A bound row's env holds the
+    /// PROVIDER's endpoint and key (the server copies them in), so it shows
+    /// them blank: unbinding must never carry the provider's key to an
+    /// endpoint typed here.
+    static func shownPair(_ row: AcpAgentInfo) -> (key: String, url: String) {
+        guard row.modelProviderId == nil else { return ("", "") }
+        let env = row.env ?? [:]
+        return (env[DeepSeekEnvKeys.apiKey] ?? "", env[DeepSeekEnvKeys.baseUrl] ?? "")
     }
 
     /// Whether the deepseek-acp `version` talks Anthropic Messages (0.10.0
     /// on, or unreadable — the pinned release): through 0.9.x it sends OpenAI
     /// Chat Completions, so a provider's Anthropic Messages endpoint would
     /// get requests it can't serve.
-    static func speaksAnthropicMessages(_ version: String?) -> Bool { readsProviderRoutes(version) }
+    static func speaksAnthropicMessages(_ version: String?) -> Bool {
+        guard let version, let parsed = SemVer(lenient: version) else { return true }
+        return parsed >= routesSince
+    }
 
     /// The endpoint field's placeholder: the adapter's own default for its version.
     static func basePlaceholder(_ version: String?) -> String {
-        readsProviderRoutes(version) ? defaultBaseUrl : legacyBaseUrl
+        speaksAnthropicMessages(version) ? defaultBaseUrl : legacyBaseUrl
     }
 
     /// The env to persist (desktop `buildDeepSeekEnv`): an emptied field

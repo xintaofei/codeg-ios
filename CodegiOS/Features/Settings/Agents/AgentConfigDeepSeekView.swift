@@ -33,17 +33,17 @@ struct DeepSeekConfigSection: View {
 
     @State private var saving = false
     @State private var banner: Banner?
-    @State private var bindingConflict = false
-    @State private var fieldsConflict = false
-    /// The binding overwrite the user already confirmed for this save.
-    @State private var overwroteBinding = false
+    /// What the last save found changed elsewhere, still to approve.
+    @State private var conflicts: Set<PanelConflict> = []
+    /// What the user already approved overwriting in this round of saves.
+    @State private var approved: Set<PanelConflict> = []
 
     init(model: AgentsSettingsModel, agent: AcpAgentInfo, client: CodegClient?, providers: [ModelProviderInfo]) {
         self.model = model
         self.agent = agent
         self.client = client
         self.providers = providers
-        let fields = Self.fields(agent)
+        let fields = DeepSeekConfig.shownPair(agent)
         _openedApiKey = State(initialValue: fields.key)
         _openedBaseUrl = State(initialValue: fields.url)
         _apiKey = State(initialValue: fields.key)
@@ -142,35 +142,14 @@ struct DeepSeekConfigSection: View {
         .onChange(of: agent) { _, row in
             if !dirty, !saving { reseed(row) }
         }
-        .confirmationDialog("The binding was changed elsewhere", isPresented: $bindingConflict, titleVisibility: .visible) {
-            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This agent’s model provider binding was changed on another device after you opened this page. Overwrite it with your changes, or cancel and leave it as it is.")
-        }
-        .closesOnServerIdentityChange($bindingConflict)
-        .confirmationDialog("Changed elsewhere", isPresented: $fieldsConflict, titleVisibility: .visible) {
-            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: overwroteBinding, overwriteFields: true) }
-            Button("Load Theirs") { if let row = model.agent(.deepSeek) { reseed(row) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The endpoint or API key was changed on another device after you opened this page. Overwrite both with yours, or load the ones saved now.")
-        }
-        .closesOnServerIdentityChange($fieldsConflict)
-    }
-
-    /// The key and endpoint fields as a row opens them. A bound row's env
-    /// holds the PROVIDER's endpoint and key (the server copies them in), so
-    /// its fields open empty: unbinding must never carry the provider's key
-    /// to an endpoint typed here.
-    static func fields(_ row: AcpAgentInfo) -> (key: String, url: String) {
-        guard row.modelProviderId == nil else { return ("", "") }
-        let env = row.env ?? [:]
-        return (env[DeepSeekEnvKeys.apiKey] ?? "", env[DeepSeekEnvKeys.baseUrl] ?? "")
+        .panelConflictPrompt($conflicts, overwrite: {
+            approved.formUnion(conflicts)
+            save(approved: approved)
+        }, loadTheirs: { if let row = model.agent(.deepSeek) { reseed(row) } })
     }
 
     private func reseed(_ row: AcpAgentInfo) {
-        let fields = Self.fields(row)
+        let fields = DeepSeekConfig.shownPair(row)
         openedApiKey = fields.key
         openedBaseUrl = fields.url
         apiKey = openedApiKey
@@ -242,15 +221,16 @@ struct DeepSeekConfigSection: View {
         caption("Passed as DEEPSEEK_API_KEY. A key saved by deepseek-acp --setup takes precedence; to change it, sign in again there.")
     }
 
-    private func save(overwriteBinding: Bool = false, overwriteFields: Bool = false) {
-        overwroteBinding = overwriteBinding
-        let request = DeepSeekSave(agentVersion: version, openedApiKey: openedApiKey, openedBaseUrl: openedBaseUrl, draftApiKey: apiKey,
+    /// Save; `approved` = the overwrites the user confirmed (none for a
+    /// fresh tap of Save).
+    private func save(approved: Set<PanelConflict> = []) {
+        self.approved = approved
+        let request = DeepSeekSave(openedApiKey: openedApiKey, openedBaseUrl: openedBaseUrl, draftApiKey: apiKey,
                                    draftBaseUrl: baseUrl, bindingOrigin: openedBinding, binding: bindingEdit)
         let submitted = (apiKey, baseUrl, source, providerId)
         saving = true
         Task {
-            let outcome = await model.saveDeepSeek(request, ticket: ticket, overwriteBinding: overwriteBinding,
-                                                  overwriteFields: overwriteFields)
+            let outcome = await model.saveDeepSeek(request, ticket: ticket, approved: approved)
             saving = false
             switch outcome {
             case .saved:
@@ -258,10 +238,10 @@ struct DeepSeekConfigSection: View {
                 if let row = model.agent(.deepSeek), submitted == (apiKey, baseUrl, source, providerId) { reseed(row) }
             case .failed(let message):
                 banner = Banner(text: String(localized: "Failed to save DeepSeek config: \(message)"), isError: true)
+            case .changedElsewhere(let found):
+                conflicts = found
             case .bindingChangedElsewhere:
-                bindingConflict = true
-            case .fieldsChangedElsewhere:
-                fieldsConflict = true
+                conflicts = [.binding]
             }
         }
     }
@@ -430,7 +410,7 @@ private struct DeepSeekRoutesEditor: View {
                 Spacer(minLength: 0)
                 if stored.configured {
                     Button("Remove all routes", role: .destructive) { confirmClear = true }
-                        .font(.subheadline).disabled(routes.saving)
+                        .font(.subheadline).disabled(routes.saving || routes.conflict != nil)
                 }
                 Button {
                     Task { await run(clearing: false) }
@@ -452,14 +432,18 @@ private struct DeepSeekRoutesEditor: View {
     /// now, and the two ways on — nothing is saved until one is picked.
     private func conflictBox(_ now: DeepSeekProviderRoutes) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("The provider routes were changed elsewhere since they were loaded. Load them, or overwrite them with yours.")
+            Text(routes.conflictClears
+                 ? "The provider routes were changed elsewhere since they were loaded. Load them, or remove them all anyway."
+                 : "The provider routes were changed elsewhere since they were loaded. Load them, or overwrite them with yours.")
                 .font(.caption).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: now.routes.isEmpty ? "—" : now.routes.map(\.id).joined(separator: ", "))
                 .font(.mono(11)).foregroundStyle(Theme.textSecondary)
             HStack(spacing: 16) {
                 Button("Load Theirs") { routes.loadTheirs(); expanded = nil }
                     .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-                Button("Overwrite with Mine", role: .destructive) { Task { await overwrite() } }
+                Button(routes.conflictClears ? "Remove all anyway" : "Overwrite with Mine", role: .destructive) {
+                    Task { await overwrite() }
+                }
                     .font(.caption.weight(.semibold)).foregroundStyle(Theme.danger)
             }
             .buttonStyle(.plain)

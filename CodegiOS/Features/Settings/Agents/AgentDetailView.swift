@@ -644,7 +644,7 @@ struct AgentDetailView: View {
                         bindingConflict = true
                         isSaving = false
                         return
-                    case .fieldsChangedElsewhere:
+                    case .changedElsewhere:
                         // Only the self-contained panels' saves report this.
                         saveError = String(localized: "These settings were changed elsewhere. Reopen this page and try again.")
                         isSaving = false
