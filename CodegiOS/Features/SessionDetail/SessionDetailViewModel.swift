@@ -5366,17 +5366,10 @@ final class SessionDetailViewModel {
         if recoveredAsks.contains(id) {
             claimedAsk = id
             selectionOverride = (entry.agentType, entry.selection)
-            // Another screen saved a newer draft while this one was away:
-            // take it — over a composer left as it was, else above it.
-            switch entry.reclaim(seenRevision: askSeen?.revision, composerThen: askSeen?.composer,
-                                 composerNow: composerPayload) {
-            case .keep:
-                break
-            case .replace(let payload):
-                draft = composer.restore(payload.text)
-                attachments = payload.attachments.map { Attachment(name: $0.name, mimeType: $0.mimeType, data: $0.data) }
-                restoredAsk = nil
-            case .merge(let payload):
+            // Another screen saved a newer draft while this one was away: it
+            // goes above the composer (skipped when already there) — never
+            // in place of what is typed.
+            if case .merge(let payload) = entry.reclaim(seenRevision: askSeen?.revision) {
                 putBackIntoComposer(payload.text, payload.attachments)
                 restoredAsk = nil
             }

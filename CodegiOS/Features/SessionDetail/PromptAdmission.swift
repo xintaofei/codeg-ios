@@ -376,19 +376,23 @@ struct PendingAsk: Sendable {
     }
 
     /// A screen re-taking the question it recovered earlier: what to do with
-    /// its composer, given the revision it last saw and the composer as it
-    /// was then. Nothing when the store holds no newer save; a newer one
-    /// replaces the composer when that is unchanged since, else goes above
-    /// it.
+    /// its composer, given the revision it last saw. Nothing when the store
+    /// holds no newer save; a newer one goes ABOVE the composer (an idempotent
+    /// put-back, skipped when already there) — the composer is never
+    /// replaced, so nothing typed in it can be lost.
     enum Reclaim: Equatable, Sendable {
         case keep
-        case replace(Payload)
         case merge(Payload)
     }
 
-    func reclaim(seenRevision: Int?, composerThen: Payload?, composerNow: Payload) -> Reclaim {
+    func reclaim(seenRevision: Int?) -> Reclaim {
         guard let seenRevision, revision != seenRevision, let payload else { return .keep }
-        return composerNow == composerThen ? .replace(payload) : .merge(payload)
+        return .merge(payload)
+    }
+
+    /// Whether two saves say the same (revision aside).
+    func sameContent(as other: PendingAsk) -> Bool {
+        unsent == other.unsent && attempt == other.attempt && autoSend == other.autoSend
     }
 
     /// Whether a transcript read shows a user message (the ask starts empty,
@@ -432,7 +436,13 @@ final class PendingAskStore {
     func park(_ ask: PendingAsk, baseURL: URL, token: String) -> Int {
         let key = Key(baseURL: baseURL, token: token, conversationID: ask.conversationID)
         var stored = ask
-        stored.revision = (entries[key]?.revision ?? 0) + 1
+        // A new revision only when what is saved changed: a screen saving
+        // the same draft again is no news to the others.
+        if let previous = entries[key], previous.sameContent(as: ask) {
+            stored.revision = previous.revision
+        } else {
+            stored.revision = (entries[key]?.revision ?? 0) + 1
+        }
         entries[key] = stored
         claims[key] = nil
         return stored.revision

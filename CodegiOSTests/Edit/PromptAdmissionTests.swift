@@ -444,29 +444,28 @@ import Testing
                    unsent: .init(text: text, attachments: []))
     }
 
-    @Test func everySaveIsANewRevision() {
+    @Test func onlyAChangedSaveIsANewRevision() {
         let store = PendingAskStore()
         let first = store.park(entry(unsent: "v1"), baseURL: server, token: "t")
+        // The same draft saved again (a second screen leaving without edits):
+        // no news.
+        #expect(store.park(entry(unsent: "v1"), baseURL: server, token: "t") == first)
         let second = store.park(entry(unsent: "v2"), baseURL: server, token: "t")
         #expect(second == first + 1)
         #expect(store.entry(conversationID: 31, baseURL: server, token: "t")?.revision == second)
     }
 
-    @Test func aReturningScreenAdoptsANewerDraft() {
+    @Test func aReturningScreenMergesANewerDraftAndNeverReplaces() {
         var stored = entry(unsent: "newer, from the second screen")
         stored.revision = 5
-        let old = PendingAsk.Payload(text: "older", attachments: [])
-        // Nothing newer: keep the composer.
-        #expect(stored.reclaim(seenRevision: 5, composerThen: old, composerNow: old) == .keep)
-        // Newer, composer untouched since this screen saved: replace.
-        #expect(stored.reclaim(seenRevision: 3, composerThen: old, composerNow: old)
-                == .replace(.init(text: "newer, from the second screen", attachments: [])))
-        // Newer, and the user typed here since: the newer goes above.
-        #expect(stored.reclaim(seenRevision: 3, composerThen: old,
-                               composerNow: .init(text: "older, plus more", attachments: []))
-                == .merge(.init(text: "newer, from the second screen", attachments: [])))
-        // Never saw it: nothing to compare (first recovery handles it).
-        #expect(stored.reclaim(seenRevision: nil, composerThen: nil, composerNow: old) == .keep)
+        #expect(stored.reclaim(seenRevision: 5) == .keep)
+        #expect(stored.reclaim(seenRevision: nil) == .keep)
+        #expect(stored.reclaim(seenRevision: 3) == .merge(.init(text: "newer, from the second screen", attachments: [])))
+        // A follow-up typed on the first screen survives the merge…
+        let merged = PromptAdmission.putBack("newer, from the second screen", [], into: "my follow-up", [])
+        #expect(merged.draft == "newer, from the second screen\n\nmy follow-up")
+        // …and merging the same again (an unchanged save) adds nothing.
+        #expect(PromptAdmission.putBack("newer, from the second screen", [], into: merged.draft, []).draft == merged.draft)
     }
 
     @Test func putBackMatchesTheWholeMessageNotASubstring() {
