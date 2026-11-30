@@ -24,7 +24,8 @@ the text as the git tag message and the GitHub Release notes.
   provider can start from one of the desktop's 15 vendor templates (its
   endpoints filled in, with a link to the vendor's key page), and "Fetch
   models" lists the provider's models — on an edit with the saved key, no
-  retyping. The list shows each provider's template and the agents using
+  retyping, at the provider's saved address only (the older editor gets
+  the same). The list shows each provider's template and the agents using
   it, and filters by message format; an agent's model fields suggest the
   bound provider's models.
 - **Claude Code cache mode** — switches for a 1-hour prompt cache for the
@@ -51,7 +52,9 @@ the text as the git tag message and the GitHub Release notes.
   every change shows what each agent's file would get before it's saved,
   is checked again if a file changed meanwhile, and the result says per
   agent what was written — and, for a save that failed part-way, where the
-  copy from before is.
+  copy from before is. A change made elsewhere to a server you're editing
+  stops the save until you choose to keep your version, and MCP keeps
+  working behind a proxy that blocks the server's version check.
 - **Each conversation keeps its own options** — on codeg 0.48 and later,
   opening a conversation restores that conversation's own model, mode and
   options, and a choice made in it no longer becomes the default for new
