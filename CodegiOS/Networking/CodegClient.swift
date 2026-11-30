@@ -399,6 +399,16 @@ struct CodegClient: Sendable {
         return try Self.decodeSnapshot(data)
     }
 
+    /// A connection's live state as its stream's attach would give it (nil when
+    /// the connection is gone) — what tells whether a prompt whose answer was
+    /// lost is the one it is running (`pending_user_message`).
+    func liveSnapshot(connectionId: String) async throws -> LiveSessionSnapshot? {
+        let data = try await send("acp_get_session_snapshot", body: ConnectionIdBody(connectionId: connectionId))
+        if Self.isJSONNull(data) { return nil }
+        do { return try CodegJSON.decoder.decode(LiveSessionSnapshot.self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
+    }
+
     /// The goal-control vocabulary `connectionId`'s adapter advertises, read
     /// off its live snapshot: nil while still undecided (or the connection is
     /// gone). See ``GoalActions``.

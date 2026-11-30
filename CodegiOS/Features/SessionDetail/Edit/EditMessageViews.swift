@@ -72,42 +72,28 @@ struct EditMessageMenuItem: View {
 
 // MARK: - Editor sheet
 
-/// What the editor is open on: the message, as it was when the editor opened,
-/// and the conversation it belongs to.
-struct EditMessageTarget: Identifiable, Equatable {
-    let turn: MessageTurn
-    let conversationID: Int?
-    var id: String { turn.id }
-}
-
-/// The edit sheet: the message's text to change, a warning that everything
-/// after it is replaced, Cancel and Send. Only a sent edit closes it — a
-/// refusal, a running turn or a failure leaves the text where it is.
+/// The edit sheet over the screen's ``EditDraft``: the message's text to
+/// change, a warning that everything after it is replaced, Cancel and Send.
+/// Only a sent (or admitted) edit closes it on its own — a refusal or a
+/// failure leaves the text where it is; an edit whose answer was lost waits
+/// to be settled, with no Send until it is.
 struct EditMessageSheet: View {
-    let target: EditMessageTarget
     let model: SessionDetailViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var text: String
-    @State private var sending = false
-    @State private var failure: String?
     @FocusState private var focused: Bool
 
-    init(target: EditMessageTarget, model: SessionDetailViewModel) {
-        self.target = target
-        self.model = model
-        _text = State(initialValue: EditResend.originalText(of: target.turn))
+    private var draft: EditDraft? { model.editDraft }
+
+    private var text: Binding<String> {
+        Binding(get: { model.editDraft?.text ?? "" }, set: { model.setEditText($0) })
     }
 
-    private var imageCount: Int { EditResend.images(of: target.turn).count }
-
-    private var canSend: Bool {
-        !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var isEditing: Bool { draft?.phase == .editing }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
-                TextEditor(text: $text)
+                TextEditor(text: text)
                     .focused($focused)
                     .font(Theme.Typography.messageBody)
                     .scrollContentBackground(.hidden)
@@ -115,16 +101,16 @@ struct EditMessageSheet: View {
                     .background(Color.primary.opacity(0.05),
                                 in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                     .frame(minHeight: 140)
-                    .disabled(sending)
+                    .disabled(!isEditing || draft?.gone == true)
                 Label("Everything after this message is replaced", systemImage: "arrow.uturn.backward")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
-                if imageCount > 0 {
+                if let count = draft?.images.count, count > 0 {
                     Label {
-                        if imageCount == 1 {
+                        if count == 1 {
                             Text("Its image is sent again with it")
                         } else {
-                            Text("Its \(imageCount) images are sent again with it")
+                            Text("Its \(count) images are sent again with it")
                         }
                     } icon: {
                         Image(systemName: "photo")
@@ -132,13 +118,7 @@ struct EditMessageSheet: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
                 }
-                if let failure {
-                    Text(verbatim: failure)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+                status
                 Spacer(minLength: 0)
             }
             .padding(16)
@@ -147,40 +127,48 @@ struct EditMessageSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(sending)
+                    Button(isEditing ? "Cancel" : "Close") {
+                        model.cancelEdit()
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if sending {
+                    if case .sending? = draft?.phase {
                         ProgressView()
                     } else {
-                        Button("Send") { send() }
-                            .disabled(!canSend)
+                        Button("Send") { model.submitEdit() }
+                            .disabled(draft?.canSend != true)
                     }
                 }
             }
         }
         .presentationDetents([.medium, .large])
-        .interactiveDismissDisabled(sending)
-        .onAppear { focused = true }
-        // The editor belongs to the conversation it opened on.
-        .onChange(of: model.conversationID) { _, id in
-            if id != target.conversationID { dismiss() }
-        }
+        .interactiveDismissDisabled(!isEditing)
+        .onAppear { focused = isEditing }
     }
 
-    private func send() {
-        guard canSend else { return }
-        sending = true
-        failure = nil
-        Task {
-            let outcome = await model.editUserTurn(turnID: target.turn.id, text: text)
-            sending = false
-            if outcome == .sent {
-                dismiss()
-            } else {
-                failure = outcome.message
+    @ViewBuilder
+    private var status: some View {
+        if case .uncertain(_, let checking)? = draft?.phase {
+            HStack(spacing: 8) {
+                if checking {
+                    ProgressView().controlSize(.small)
+                    Text("Checking whether the edit went through…")
+                } else {
+                    Text(verbatim: draft?.failure ?? "")
+                    Spacer(minLength: 4)
+                    Button("Check again") { model.recheckEdit() }
+                        .font(.footnote.weight(.semibold))
+                }
             }
+            .font(.footnote)
+            .foregroundStyle(Theme.textSecondary)
+        } else if let failure = draft?.failure {
+            Text(verbatim: failure)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
         }
     }
 }

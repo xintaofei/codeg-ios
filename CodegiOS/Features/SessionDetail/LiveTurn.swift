@@ -292,6 +292,11 @@ final class LiveTurn: Identifiable {
     /// `pending_user_message`), which is what tells this prompt's turn from
     /// another client's or the agent's own.
     @ObservationIgnored var clientMessageId: String?
+    /// The prompt request went out (its answer may still be lost).
+    @ObservationIgnored var promptIssued = false
+    /// The server admitted THIS prompt: its echo (`user_message` with
+    /// `clientMessageId`), or a snapshot running it.
+    @ObservationIgnored var admitted = false
 
     init(id: String = "live-\(UUID().uuidString)") {
         self.id = id

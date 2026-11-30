@@ -159,6 +159,9 @@ enum EditResend {
         case queued
         /// Anything else, in words.
         case failed(String)
+        /// Its answer was lost: it may have gone in. Nothing is undone or
+        /// retried until its echo or a check settles it.
+        case uncertain
 
         var message: String? {
             switch self {
@@ -167,6 +170,7 @@ enum EditResend {
             case .busy: String(localized: "Couldn't edit the message: a turn is running")
             case .queued: String(localized: "Couldn't edit the message: send or remove the queued messages first")
             case .failed(let error): String(localized: "Couldn't edit the message: \(error)")
+            case .uncertain: String(localized: "Checking whether the edit went through…")
             }
         }
     }

@@ -80,6 +80,31 @@ final class AgentOptionsModel {
         !keepsOwnSelection && picksStayLocal?() != true
     }
 
+    /// The picks made here that stay local (``picksStayLocal``), by agent: what
+    /// every connection the draft opens carries as its preferred selection —
+    /// the first, and any fresh one after a restart — since the saved
+    /// defaults don't hold them. Outlives the sheet and a teardown.
+    private(set) var localPicks: [AgentType: SelectorPrefs] = [:]
+
+    private func noteLocalPick(_ selector: Selector, value: String?, agent: AgentType) {
+        guard picksStayLocal?() == true else { return }
+        localPicks[agent] = Self.applying(selector, value: value, to: localPicks[agent] ?? SelectorPrefs())
+    }
+
+    /// `prefs` with one selection set (or cleared, for nil).
+    static func applying(_ selector: Selector, value: String?, to prefs: SelectorPrefs) -> SelectorPrefs {
+        var next = prefs
+        switch selector {
+        case .mode:
+            next.modeId = value
+        case .config(let id):
+            var values = next.configValues ?? [:]
+            values[id] = value
+            next.configValues = values.isEmpty ? nil : values
+        }
+        return next
+    }
+
     /// An existing conversation on a server that keeps each conversation's own
     /// mode / model / options (codeg ≥ 0.48, `acp_connect.conversationId`).
     /// Then a pick here is this conversation's alone: it is not written into
@@ -523,6 +548,7 @@ final class AgentOptionsModel {
         // its own (the desktop's `saveAsDefault` only for a draft).
         let remembers = remembersPicks
         if remembers { remember(.mode, value: modeId, agent: agent) }
+        noteLocalPick(.mode, value: modeId, agent: agent)
         run(selector: .mode, desired: modeId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setMode(connectionId: conn, modeId: modeId)
         }
@@ -537,6 +563,7 @@ final class AgentOptionsModel {
         syncModeSelectors(after: selector)
         let remembers = remembersPicks
         if remembers { remember(selector, value: valueId, agent: agent) }
+        noteLocalPick(selector, value: valueId, agent: agent)
         run(selector: selector, desired: valueId, previous: previous, agent: agent, remembers: remembers) { client, conn in
             try await client.setConfigOption(connectionId: conn, configId: optionId, valueId: valueId)
         }
@@ -642,6 +669,7 @@ final class AgentOptionsModel {
     private func revert(_ selector: Selector, to previous: String?, agent: AgentType, remembers: Bool) {
         // A pick that wasn't remembered left the store alone; nothing to undo.
         if remembers { remember(selector, value: previous, agent: agent) }
+        noteLocalPick(selector, value: previous, agent: agent)
         guard agentType == agent else { return }
         let reverted: String?
         switch selector {

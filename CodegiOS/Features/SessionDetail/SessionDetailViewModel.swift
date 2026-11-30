@@ -209,6 +209,27 @@ final class SessionDetailViewModel {
     private(set) var rewindReading: RewindReading?
     /// An edit is on its way (from its checks to the server's answer).
     private(set) var isEditing = false
+    /// The editor's draft (``EditDraft``): kept here so the sheet finds it
+    /// again, and so an edit whose answer was lost holds its place until its
+    /// echo or a check settles it.
+    private(set) var editDraft: EditDraft?
+    @ObservationIgnored private var editSettleTask: Task<Void, Never>?
+    /// The connection an edit with a lost answer went to.
+    @ObservationIgnored private var uncertainEditConnection: String?
+    /// A prompt of this screen whose answer was lost, and where its text went
+    /// back to — its echo admits it, and takes the text back out.
+    @ObservationIgnored private var lastUncertainPrompt: (id: String, text: String, attachments: [Attachment], queued: UUID?)?
+
+    // MARK: Ask questions
+
+    /// The ask conversation whose parked first question this screen holds
+    /// (``PendingAskStore``).
+    @ObservationIgnored private var claimedAsk: Int?
+    /// The selection an ask was set up with, for every connect this screen
+    /// makes for it (the agent's defaults don't hold it).
+    @ObservationIgnored private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
+    /// Bumped by every send: a reattach lookup begun before one gives up.
+    @ObservationIgnored private var sendEpoch = 0
 
     // MARK: Server capabilities
 
@@ -1103,6 +1124,10 @@ final class SessionDetailViewModel {
                 // discovery miss; the snapshot then decides what's actually running.
                 let serverSaysLive = detail.inFlightUserTurnId != nil
                     || detail.summary.status == .inProgress
+                // An ask's first question parked by a screen that left — sent
+                // now when it never went out (a send owns the connection, so
+                // the reattach below stands down).
+                if !stale { claimParkedAsk(detail) }
                 await reattachIfLive(serverSaysLive: serverSaysLive, lifetime: lifetime)
             } catch {
                 // A CANCELLED load lands here too — both `teardown` and a retry
@@ -1623,6 +1648,7 @@ final class SessionDetailViewModel {
     @discardableResult
     private func startSend(text: String, attachments sending: [Attachment], origin: SendOrigin) -> Bool {
         guard !isInFlight, !isForking, !isReapplyingConfig, !isMoving else { return false }
+        sendEpoch &+= 1
         // A draft (no linked summary yet) needs a folder + agent before it can
         // connect; lock the pickers the moment its first send begins.
         if summary == nil {
@@ -1708,7 +1734,7 @@ final class SessionDetailViewModel {
             // For a brand-new draft, create the conversation row server-side BEFORE
             // prompting so every client (desktop / web) sees it immediately. No-op
             // for an existing or already-created conversation.
-            try await ensureConversationCreated(firstPromptText: text)
+            try await ensureConversationCreated(firstPromptText: text, attachments: sending)
 
             // Resolve a connection (reuse → existing live conn → fresh spawn).
             let conn = try await resolveConnection()
@@ -1727,7 +1753,7 @@ final class SessionDetailViewModel {
             // returns, the server has accepted the turn — past this point a
             // failure is a *stream* failure (handled by the consumer loop), not a
             // send failure, so the optimistic turn must stay on screen.
-            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID)
+            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID, live: live)
             // Prompt accepted — the created conversation is now legitimately in use,
             // so it must not be rolled back by a later stream failure.
             draftCreatedConversationID = nil
@@ -1745,6 +1771,8 @@ final class SessionDetailViewModel {
             // attach wait, the capability check), so the message would sit in
             // a placeholder that nothing sends — put it back where it came from.
             if isTornDown { restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin) }
+        } catch let uncertain as UncertainAdmission {
+            settleUncertainSend(uncertain, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         } catch {
             // Reaching here means the prompt was never accepted (resolve/attach/
             // prompt threw), so the optimistic user turn never made it to the
@@ -1773,11 +1801,13 @@ final class SessionDetailViewModel {
             try Task.checkCancellation()
             isTurnActive = true
             if case .connecting = sendState { sendState = .thinking }
-            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID)
+            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID, live: live)
             draftCreatedConversationID = nil
             if liveTurn === live, isTurnActive { turnEndUnconfirmed = false }
         } catch is CancellationError {
             if isTornDown { restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin) }
+        } catch let uncertain as UncertainAdmission {
+            settleUncertainSend(uncertain, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         } catch {
             // A resume whose connection was gone before the stream could
             // attach — the second time running: the server ends a connection
@@ -1797,6 +1827,12 @@ final class SessionDetailViewModel {
     /// queued message returns to the front of the queue (the flush resumes on
     /// `activate`), anything else to the composer.
     private func restoreUnsent(text: String, attachments sent: [Attachment], live: LiveTurn, userTurnID: String, origin: SendOrigin) {
+        // An ask's question outlives this screen (it is parked, the row kept):
+        // reopening the ask brings it back, or sends it.
+        if parkClaimedAsk(text: text, attachments: sent, issued: live.promptIssued) {
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            return
+        }
         if case .queue(let queued) = origin {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
@@ -2215,8 +2251,16 @@ final class SessionDetailViewModel {
     /// The user's last-used mode/config for the active agent, sent on every
     /// `connect` so a fresh session starts with their saved selections (mirrors
     /// the web client). Empty/nil values are omitted by the request encoder.
-    private var preferredSelectors: SelectorPrefs {
-        SelectorPrefsStore.prefs(for: agentTypeForUI)
+    private var preferredSelectors: SelectorPrefs { preferredSelectors(for: agentTypeForUI) }
+
+    /// What a connection for `agent` asks for: the agent's saved defaults —
+    /// or, for an ask, the selection it was set up with — with this draft's
+    /// own picks on top. Every connect carries it, a fresh one after a
+    /// restart included, so an ask set to Plan never runs in another mode.
+    private func preferredSelectors(for agent: AgentType) -> SelectorPrefs {
+        let base = selectionOverride.flatMap { $0.agent == agent ? $0.prefs : nil }
+            ?? SelectorPrefsStore.prefs(for: agent)
+        return base.overlaid(with: agentOptions.localPicks[agent])
     }
 
     private func resolveConnection() async throws -> String {
@@ -2333,7 +2377,7 @@ final class SessionDetailViewModel {
             // the "never spawns a second one" this resolver exists to keep.
             return existing
         }
-        let prefs = SelectorPrefsStore.prefs(for: context.agentType)
+        let prefs = preferredSelectors(for: context.agentType)
         let conn = try await client.connect(
             agentType: context.agentType,
             workingDir: context.workingDir,
@@ -2433,7 +2477,8 @@ final class SessionDetailViewModel {
         promptCapabilities = caps
     }
 
-    private func sendPrompt(conn: String, text: String, attachments sending: [Attachment], clientMessageID: String) async throws {
+    private func sendPrompt(conn: String, text: String, attachments sending: [Attachment], clientMessageID: String,
+                            live: LiveTurn) async throws {
         // Text first, then images — matches the web client's block order.
         var blocks: [PromptInputBlock] = []
         if !text.isEmpty { blocks.append(.text(text)) }
@@ -2446,16 +2491,27 @@ final class SessionDetailViewModel {
             // nothing listening; `runSend` treats this throw as the no-op it is.
             try Task.checkCancellation()
         }
-        // A new task sends a nil conversationId + the target folderId; the
-        // server creates the conversation and announces it via
-        // `conversation_linked` on the stream.
-        try await client.prompt(
-            connectionId: conn,
-            blocks: blocks,
-            folderId: summary?.folderId ?? folder?.id,
-            conversationId: conversationID,
-            clientMessageId: clientMessageID
-        )
+        // From here a failure may come after the server took it.
+        live.promptIssued = true
+        notePromptTried(clientMessageID: clientMessageID)
+        do {
+            // A new task sends a nil conversationId + the target folderId; the
+            // server creates the conversation and announces it via
+            // `conversation_linked` on the stream.
+            try await client.prompt(
+                connectionId: conn,
+                blocks: blocks,
+                folderId: summary?.folderId ?? folder?.id,
+                conversationId: conversationID,
+                clientMessageId: clientMessageID
+            )
+        } catch where PromptAdmission.isUncertain(error) {
+            // The answer was lost, not the prompt necessarily: its echo on the
+            // open stream (or the connection itself) says whether it went in.
+            guard await checkAdmission(live: live, connection: conn, clientMessageID: clientMessageID) == .admitted
+            else { throw UncertainAdmission(underlying: error) }
+        }
+        noteAdmitted(live)
     }
 
     /// Create the server-side conversation row up front for a brand-new draft's
@@ -2468,12 +2524,18 @@ final class SessionDetailViewModel {
     /// No-op once a conversation exists (existing session, or a retry after the
     /// row was already created). On failure it throws into `runSend`'s `catch`,
     /// which rolls the optimistic send back.
-    private func ensureConversationCreated(firstPromptText text: String) async throws {
+    private func ensureConversationCreated(firstPromptText text: String, attachments sending: [Attachment] = []) async throws {
         guard conversationID == nil, let folderId = folder?.id, let agent = selectedAgent else { return }
         let id: Int
         if let ask = newRequest?.ask {
-            id = try await createAskConversation(ask, folderId: folderId, agent: agent,
-                                                 title: Self.draftTitle(from: text))
+            // Not cancelled by leaving the screen: an ask the server creates
+            // must be known here, so its question can be parked with it.
+            let creation = Task { [self] in
+                try await createAskConversation(ask, folderId: folderId, agent: agent,
+                                                title: Self.draftTitle(from: text))
+            }
+            id = try await creation.value
+            parkNewAsk(conversationID: id, text: text, attachments: sending, agent: agent)
         } else {
             id = try await client.createConversation(
                 folderId: folderId,
@@ -2729,10 +2791,14 @@ final class SessionDetailViewModel {
         // claim a live turn, one best-effort probe is enough.
         let attempts = serverSaysLive ? 4 : 1
         var conn: String?
+        // A send started since — even one already over — owns whatever
+        // connection this would find (an empty row reads `in_progress`
+        // from creation, so this runs for a brand-new ask too).
+        let epoch = sendEpoch
         for attempt in 0..<attempts {
             // Bail if a send (or another reattach) started while we awaited — or
             // if the screen this discovery belongs to is over.
-            guard lifetime == lifecycle, liveTurn == nil, !isInFlight, stream == nil else { return }
+            guard lifetime == lifecycle, epoch == sendEpoch, liveTurn == nil, !isInFlight, stream == nil else { return }
             if let found = try? await client.findConnection(
                 conversationId: id,
                 sessionId: summary?.externalId,
@@ -2758,7 +2824,7 @@ final class SessionDetailViewModel {
         // Re-check: a send may have started while we awaited — or the screen may
         // have gone. The whole point of `teardown` closing the stream is undone
         // by opening a new one after it.
-        guard lifetime == lifecycle, liveTurn == nil, !isInFlight, stream == nil else { return }
+        guard lifetime == lifecycle, epoch == sendEpoch, liveTurn == nil, !isInFlight, stream == nil else { return }
 
         openReattachStream(connection: conn, serverSaysLive: serverSaysLive, lifetime: lifetime)
     }
@@ -2943,6 +3009,7 @@ final class SessionDetailViewModel {
                 rewindReading = EditResend.reading(from: snap, connection: conn)
                 composer.adoptSnapshotCommands(snap.availableCommands)
                 adoptToolApprovals(snap.toolApprovals)
+                if let running = snap.pendingUserMessageId { noteWatchedEcho(running) }
                 if let rebuilt = buildLiveTurn(from: snap) {
                     // A reattach owns the running turn from the start: what
                     // streams from here IS that turn.
@@ -3019,6 +3086,7 @@ final class SessionDetailViewModel {
             case .event(let envelope):
                 runs.apply(envelope.event, seq: envelope.seq)
                 noteRewind(envelope.event, connection: conn)
+                if case .userMessage(let messageID, _) = envelope.event { noteWatchedEcho(messageID) }
                 // The attach snapshot always precedes events, so `live` is set by now.
                 if let live { handle(event: envelope.event, live: live) }
             case .detached(let reason):
@@ -3159,19 +3227,21 @@ final class SessionDetailViewModel {
     }
 
     private func restorePending(from snap: LiveSessionSnapshot) {
+        // Set OR clear, all three: the attach snapshot is the connection's
+        // authoritative pending state, so a prompt another client answered (or
+        // that was withdrawn) while we were reconnecting must not leave a
+        // stale, still-actionable card — or a "waiting for you" mark — behind.
         if let p = snap.pendingPermission {
             pendingPermission = admitPermission(requestId: p.requestId, toolCall: p.toolCall, options: p.options,
                                                 queued: p.queued, live: liveTurn)
+        } else {
+            pendingPermission = nil
         }
         if let q = snap.pendingQuestion {
             pendingQuestion = PendingQuestion(questionId: q.questionId, questions: q.questions)
+        } else {
+            pendingQuestion = nil
         }
-        // Set OR clear: the attach snapshot is the connection's authoritative
-        // pending state, so an approval that another client resolved while we were
-        // reconnecting must not leave a stale, still-actionable card behind
-        // (answering it would post a decision for an approval that no longer
-        // exists). The permission/question restores above deliberately keep their
-        // existing set-only behavior — changing those is out of scope here.
         if let p = snap.pendingPlanApproval {
             pendingPlanApproval = PendingPlanApproval(
                 approvalId: p.approvalId, toolCallId: p.toolCallId, planMarkdown: p.planMarkdown)
@@ -3243,6 +3313,8 @@ final class SessionDetailViewModel {
             if live.clientMessageId == nil || messageId == live.clientMessageId {
                 live.serverTurnStarted = true
             }
+            // The prompt's own echo: admitted, whatever its request answers.
+            if let own = live.clientMessageId, messageId == own { noteAdmitted(live) }
         default:
             break
         }
@@ -3589,6 +3661,10 @@ final class SessionDetailViewModel {
         // adopted identity, returning the screen to a clean, editable draft.
         if let createdID = draftCreatedConversationID {
             draftCreatedConversationID = nil
+            // Confirmed never admitted: the row goes, and its question with it
+            // (it is back in the composer).
+            PendingAskStore.shared.drop(conversationID: createdID, baseURL: client.baseURL, token: client.token)
+            claimedAsk = nil
             conversationID = nil
             summary = nil
             sessionStats = nil
@@ -4397,6 +4473,11 @@ final class SessionDetailViewModel {
         // no longer hears whether the agent still waits on the user (U11).
         rewindReading = nil
         AttentionRegistry.shared.clear(owner: attentionOwner)
+        // A parked ask question stays for whichever screen opens it next.
+        PendingAskStore.shared.release(owner: attentionOwner)
+        claimedAsk = nil
+        editSettleTask?.cancel()
+        editSettleTask = nil
     }
 
     /// Follow the children of the delegations the connection has running —
@@ -4572,14 +4653,164 @@ final class SessionDetailViewModel {
         return nil
     }
 
+    /// Open the editor on `turn` — only a message of this conversation's own
+    /// loaded transcript (same position AND same agent id: a sub-agent's turn
+    /// can share the position), and only while edits are offered. An edit
+    /// whose outcome is still open keeps the editor whatever is asked; the
+    /// same message's draft comes back as it was left. Returns whether there
+    /// is an editor to show.
+    @discardableResult
+    func beginEdit(_ turn: MessageTurn) -> Bool {
+        if let open = editDraft, open.openAttempt != nil { return true }
+        guard offersEdit, let id = conversationID,
+              let own = EditDraft.ownTurn(turn, in: turns),
+              let agentID = own.agentMessageId,
+              EditResend.blocker(for: own, firstUserTurnID: firstUserTurnID) == nil
+        else { return false }
+        if let open = editDraft, open.conversationID == id, open.agentMessageID == agentID, !open.gone {
+            return true
+        }
+        editDraft = EditDraft(turn: own, conversationID: id, agentMessageID: agentID)
+        return true
+    }
+
+    func setEditText(_ text: String) {
+        guard editDraft?.phase == .editing else { return }
+        editDraft?.text = text
+    }
+
+    /// Cancel: an idle draft goes; one whose outcome is open stays (its
+    /// answer still has to be heard).
+    func cancelEdit() {
+        if editDraft?.openAttempt == nil { editDraft = nil }
+    }
+
+    /// The sheet closed without Cancel: keep the draft to come back to,
+    /// unless there is nothing left to edit.
+    func editorClosed() {
+        if editDraft?.gone == true, editDraft?.openAttempt == nil { editDraft = nil }
+    }
+
+    /// Send the draft. The message is looked up by the agent's id for it —
+    /// gone (replaced by an edit whose answer was lost, say) means nothing
+    /// is sent.
+    func submitEdit() {
+        guard var draft = editDraft, draft.canSend, draft.conversationID == conversationID else { return }
+        guard let turn = EditDraft.target(in: turns, agentMessageID: draft.agentMessageID),
+              EditResend.originalText(of: turn) == draft.originalText else {
+            draft.gone = true
+            draft.failure = String(localized: "This message is no longer in the conversation.")
+            editDraft = draft
+            return
+        }
+        let clientMessageID = UUID().uuidString
+        draft.phase = .sending(clientMessageID: clientMessageID)
+        draft.failure = nil
+        editDraft = draft
+        let text = draft.text
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.editUserTurn(turnID: turn.id, text: text, clientMessageID: clientMessageID)
+            self.adoptEditOutcome(outcome, clientMessageID: clientMessageID)
+        }
+    }
+
+    /// Check again whether an edit whose answer was lost went in.
+    func recheckEdit() {
+        guard case .uncertain(let id, false)? = editDraft?.phase else { return }
+        settleUncertainEdit(clientMessageID: id)
+    }
+
+    private func adoptEditOutcome(_ outcome: EditResend.Outcome, clientMessageID: String) {
+        guard var draft = editDraft, draft.openAttempt == clientMessageID else { return }
+        switch outcome {
+        case .sent:
+            editDraft = nil
+        case .uncertain:
+            draft.phase = .uncertain(clientMessageID: clientMessageID, checking: true)
+            draft.failure = outcome.message
+            editDraft = draft
+            settleUncertainEdit(clientMessageID: clientMessageID)
+        default:
+            draft.phase = .editing
+            draft.failure = outcome.message
+            editDraft = draft
+        }
+    }
+
+    /// The edit sent as `clientMessageID` was admitted (its echo, or the
+    /// connection running it): the editor closes, the view is cut once —
+    /// never undone.
+    private func acceptEditEcho(_ clientMessageID: String) {
+        guard let draft = editDraft, draft.openAttempt == clientMessageID else { return }
+        editDraft = nil
+        editSettleTask?.cancel()
+        editSettleTask = nil
+        if let turn = EditDraft.target(in: turns, agentMessageID: draft.agentMessageID) {
+            cutTranscript(at: turn.id)
+        } else {
+            windowNeedsReanchor = true
+        }
+    }
+
+    /// Settle an edit whose answer was lost: the connection says whether it is
+    /// running that prompt; the transcript whether the message is still there.
+    /// No retry until one of them answers.
+    private func settleUncertainEdit(clientMessageID: String) {
+        guard let draft = editDraft, draft.openAttempt == clientMessageID, let id = conversationID else { return }
+        editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: true)
+        let connection = uncertainEditConnection
+        let fromIndex = window?.offset
+        let lifetime = lifecycle
+        editSettleTask?.cancel()
+        editSettleTask = Task { [weak self] in
+            guard let self else { return }
+            var running: String?? = nil
+            if let connection {
+                do { running = .some(try await self.client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+                catch { running = nil }
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.editDraft?.openAttempt == clientMessageID else { return }
+            let verdict = PromptAdmission.verdict(echoed: false, snapshotPrompt: running, clientMessageID: clientMessageID)
+            if verdict == .admitted {
+                self.acceptEditEcho(clientMessageID)
+                return
+            }
+            let detail = try? await self.client.conversationDetail(id: id, fromIndex: fromIndex)
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.editDraft?.openAttempt == clientMessageID else { return }
+            guard let detail else {
+                self.editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: false)
+                self.editDraft?.failure = String(localized: "Couldn't check whether the edit went through.")
+                return
+            }
+            if EditDraft.target(in: detail.turns, agentMessageID: draft.agentMessageID) == nil {
+                // Replaced (by this edit, most likely): nothing left to resend.
+                self.editDraft = nil
+                self.windowNeedsReanchor = true
+                self.notice = String(localized: "The message was already replaced.")
+                return
+            }
+            if verdict == .notAdmitted {
+                self.editDraft?.phase = .editing
+                self.editDraft?.failure = String(localized: "The edit didn't reach the agent. You can send it again.")
+            } else {
+                self.editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: false)
+                self.editDraft?.failure = String(localized: "Couldn't check whether the edit went through.")
+            }
+        }
+    }
+
     /// Replace the sent user message `turnID` with `text` (plus its images)
     /// and everything after it with the new reply. Answers once the server
-    /// has taken the edit or turned it away; only `.sent` changed anything.
+    /// has taken the edit or turned it away; only `.sent` changed anything,
+    /// and `.uncertain` may have.
     ///
     /// `rewind` reaches only the connection that reported it rewinds, and
     /// that is checked again right before the request — an older server
     /// would ignore the key and send the edit as a new message.
-    func editUserTurn(turnID: String, text newText: String) async -> EditResend.Outcome {
+    func editUserTurn(turnID: String, text newText: String, clientMessageID: String = UUID().uuidString) async -> EditResend.Outcome {
         let text = newText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failed(String(localized: "The message is empty.")) }
         if let hold = editHold { return hold }
@@ -4592,7 +4823,9 @@ final class SessionDetailViewModel {
         }
         return await withCheckedContinuation { continuation in
             let edit = EditSend(turnID: turnID, conversationID: id, connection: conn, rewind: rewind,
-                                images: EditResend.images(of: turn)) { continuation.resume(returning: $0) }
+                                images: EditResend.images(of: turn), clientMessageID: clientMessageID) {
+                continuation.resume(returning: $0)
+            }
             if !startSend(text: text, attachments: [], origin: .edit(edit)) { edit.finish(.busy) }
         }
     }
@@ -4601,7 +4834,7 @@ final class SessionDetailViewModel {
     /// (never another — no fresh connection, no retry elsewhere), re-check its
     /// word, then one `acp_prompt` carrying `rewind`.
     private func runEdit(_ edit: EditSend, text: String, live: LiveTurn, userTurnID: String) async {
-        let clientMessageID = UUID().uuidString
+        let clientMessageID = edit.clientMessageID
         live.clientMessageId = clientMessageID
         defer {
             isEditing = false
@@ -4624,9 +4857,19 @@ final class SessionDetailViewModel {
             else { throw EditGateError.connectionChanged }
             isTurnActive = true
             if case .connecting = sendState { sendState = .thinking }
-            try await client.prompt(connectionId: body.connectionId, blocks: body.blocks,
-                                    folderId: body.folderId, conversationId: body.conversationId,
-                                    clientMessageId: body.clientMessageId, rewind: body.rewind)
+            live.promptIssued = true
+            do {
+                try await client.prompt(connectionId: body.connectionId, blocks: body.blocks,
+                                        folderId: body.folderId, conversationId: body.conversationId,
+                                        clientMessageId: body.clientMessageId, rewind: body.rewind)
+            } catch where PromptAdmission.isUncertain(error) {
+                // Lost answer: the echo on the open stream (or the connection
+                // running it) is what says the edit went in.
+                guard await checkAdmission(live: live, connection: edit.connection,
+                                           clientMessageID: clientMessageID) == .admitted
+                else { throw UncertainAdmission(underlying: error) }
+            }
+            noteAdmitted(live)
             if liveTurn === live, isTurnActive { turnEndUnconfirmed = false }
             // The agent's session is cut back and the edited message is its
             // turn: cut the view the same way.
@@ -4638,6 +4881,14 @@ final class SessionDetailViewModel {
                 if connectionID == edit.connection { connectionID = nil }
             }
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            if error is UncertainAdmission {
+                // Nothing undone, nothing retried: settled by its echo (the
+                // watch resumed on the connection) or the check that follows.
+                uncertainEditConnection = edit.connection
+                windowNeedsReanchor = true
+                edit.finish(.uncertain)
+                return
+            }
             let outcome: EditResend.Outcome = error is CancellationError
                 ? .failed(String(localized: "The edit was stopped."))
                 : EditResend.outcome(for: error)
@@ -4652,6 +4903,161 @@ final class SessionDetailViewModel {
         }
     }
 
+    // MARK: - Admission
+
+    /// After a prompt's answer was lost: wait briefly for its echo on the
+    /// stream still open, then ask the connection what it is running.
+    private func checkAdmission(live: LiveTurn, connection: String, clientMessageID: String) async -> PromptAdmission.Verdict {
+        for _ in 0..<30 where !live.admitted && !Task.isCancelled && liveTurn === live {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if live.admitted { return .admitted }
+        guard !Task.isCancelled else { return .unknown }
+        var running: String?? = nil
+        do { running = .some(try await client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+        catch { running = nil }
+        let verdict = PromptAdmission.verdict(echoed: live.admitted, snapshotPrompt: running,
+                                              clientMessageID: clientMessageID)
+        if verdict == .admitted { live.admitted = true }
+        return verdict
+    }
+
+    /// The server took this screen's prompt: nothing may undo it now — not
+    /// the created row's rollback, nor a parked question resending it.
+    private func noteAdmitted(_ live: LiveTurn) {
+        live.admitted = true
+        draftCreatedConversationID = nil
+        if let id = conversationID {
+            PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+        }
+        claimedAsk = nil
+    }
+
+    /// The prompt's answer was lost and its check couldn't tell: keep
+    /// everything as the server may have it — the row (no rollback), the
+    /// queue held (no automatic resend) — and put the text back to look at,
+    /// with the transcript re-read once idle.
+    private func settleUncertainSend(_ uncertain: UncertainAdmission, text: String, attachments sent: [Attachment],
+                                     live: LiveTurn, userTurnID: String, origin: SendOrigin) {
+        draftCreatedConversationID = nil
+        var queuedID: UUID?
+        if case .queue(let queued) = origin { queuedID = queued.id }
+        lastUncertainPrompt = live.clientMessageId.map { ($0, text, sent, queuedID) }
+        if isTornDown {
+            restoreUnsent(text: text, attachments: sent, live: live, userTurnID: userTurnID, origin: origin)
+            return
+        }
+        switch origin {
+        case .queue(let queued):
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            queue.requeueFront(queued)
+            queueHeld = true
+        case .edit:
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+        case .composer, .generated:
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
+        }
+        windowNeedsReanchor = true
+        notice = uncertain.errorDescription
+    }
+
+    /// Between turns, the watched connection echoed a prompt of this screen
+    /// whose answer was lost.
+    private func noteWatchedEcho(_ messageID: String) {
+        acceptEditEcho(messageID)
+        guard let id = conversationID else { return }
+        if let lost = lastUncertainPrompt, lost.id == messageID {
+            lastUncertainPrompt = nil
+            PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+            claimedAsk = nil
+            // It went in after all: what was put back to look at goes, so it
+            // isn't sent twice.
+            if let queued = lost.queued {
+                removeQueued(queued)
+            } else {
+                if draft == composer.restore(lost.text) { draft = "" }
+                if attachments == lost.attachments { attachments = [] }
+            }
+            notice = String(localized: "Your message reached the agent after all.")
+        }
+        // A parked ask question put back in the composer arrived after all:
+        // take it back out rather than let it be sent twice.
+        if claimedAsk == id,
+           let entry = PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token),
+           entry.lastAttempt == messageID {
+            if draft == composer.restore(entry.text) { draft = "" }
+            if attachments == entry.attachments { attachments = [] }
+            PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+            claimedAsk = nil
+        }
+    }
+
+    // MARK: - Ask questions that outlive the screen
+
+    /// A new ask's row exists: its question waits in the store, held by this
+    /// screen, until the server admits it.
+    private func parkNewAsk(conversationID id: Int, text: String, attachments sending: [Attachment], agent: AgentType) {
+        let store = PendingAskStore.shared
+        store.park(PendingAsk(conversationID: id, text: text, attachments: sending,
+                              phase: .notTried, agentType: agent, selection: preferredSelectors(for: agent)),
+                   baseURL: client.baseURL, token: client.token)
+        // A screen already gone (the creation outlives it) leaves it unheld.
+        guard !isTornDown else { return }
+        _ = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token, owner: attentionOwner)
+        claimedAsk = id
+    }
+
+    /// The prompt is going out: a question cut short from here on may have
+    /// arrived.
+    private func notePromptTried(clientMessageID: String) {
+        guard let id = claimedAsk,
+              var entry = PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token)
+        else { return }
+        entry.phase = .cutShort
+        entry.lastAttempt = clientMessageID
+        PendingAskStore.shared.park(entry, baseURL: client.baseURL, token: client.token)
+        _ = PendingAskStore.shared.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
+                                         owner: attentionOwner)
+    }
+
+    /// Leaving with an ask's question not admitted: it stays parked (the row
+    /// kept) for the next screen on the conversation. False when this
+    /// screen holds no ask question.
+    private func parkClaimedAsk(text: String, attachments sent: [Attachment], issued: Bool) -> Bool {
+        guard let id = claimedAsk ?? (newRequest?.ask != nil ? conversationID : nil),
+              let agent = summary?.agentType ?? selectedAgent else { return false }
+        draftCreatedConversationID = nil
+        let previous = PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token)
+        PendingAskStore.shared.park(
+            PendingAsk(conversationID: id, text: text, attachments: sent,
+                       phase: issued || previous?.phase == .cutShort ? .cutShort : .notTried,
+                       agentType: agent, selection: previous?.selection ?? preferredSelectors(for: agent),
+                       lastAttempt: previous?.lastAttempt),
+            baseURL: client.baseURL, token: client.token)
+        claimedAsk = nil
+        return true
+    }
+
+    /// Opening a conversation: take its parked ask question, if any, and act
+    /// on what the read shows — drop it when a user message is there (never
+    /// on the row's status: an ask is created `in_progress`), put it back in
+    /// the composer when its send was cut short, send it when never tried.
+    private func claimParkedAsk(_ detail: ConversationDetail) {
+        let store = PendingAskStore.shared
+        guard let id = conversationID,
+              let entry = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
+                                      owner: attentionOwner) else { return }
+        switch entry.resolution(promptArrived: PendingAsk.promptArrived(in: detail)) {
+        case .drop:
+            store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+        case .restore, .send:
+            claimedAsk = id
+            selectionOverride = (entry.agentType, entry.selection)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = composer.restore(entry.text) }
+            if attachments.isEmpty { attachments = entry.attachments }
+            if entry.resolution(promptArrived: false) == .send { send() }
+        }
+    }
     /// Drop the edited message and everything after it from what is shown,
     /// keeping the coordinates: `turns` stays the suffix `full[offset...]` of
     /// a transcript that now ends just before it — where the server puts the
@@ -4826,7 +5232,10 @@ extension SessionDetailViewModel {
             case .sessionLoadFailed(let sessionId, let message, let code):
                 self.adoptSessionLoadFailure(sessionId: sessionId, message: message, code: code)
             // A turn this screen didn't send: followed as it happens.
-            case .statusChanged(.prompting), .userMessage: self.followForeignTurn()
+            case .userMessage(let messageID, _):
+                self.noteWatchedEcho(messageID)
+                self.followForeignTurn()
+            case .statusChanged(.prompting): self.followForeignTurn()
             case .backgroundActivity(_, let outOfTurn): self.noteOutOfTurn(outOfTurn)
             // Between turns an error is the verdict on something the user just
             // did (a goal control, a mode or option change): told.
@@ -5487,15 +5896,18 @@ final class EditSend {
     let connection: String
     let rewind: RewindTargetBody
     let images: [ImageData]
+    /// The prompt id it goes out as — what its echo carries.
+    let clientMessageID: String
     private var onFinish: ((EditResend.Outcome) -> Void)?
 
     init(turnID: String, conversationID: Int, connection: String, rewind: RewindTargetBody,
-         images: [ImageData], onFinish: @escaping (EditResend.Outcome) -> Void) {
+         images: [ImageData], clientMessageID: String, onFinish: @escaping (EditResend.Outcome) -> Void) {
         self.turnID = turnID
         self.conversationID = conversationID
         self.connection = connection
         self.rewind = rewind
         self.images = images
+        self.clientMessageID = clientMessageID
         self.onFinish = onFinish
     }
 

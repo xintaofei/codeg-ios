@@ -16,7 +16,9 @@ struct EditAndAskChrome: ViewModifier {
     let onOpenSession: ((NewSessionRequest) -> Void)?
     @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
     @Environment(\.openCodegConversation) private var openConversation
-    @State private var editing: EditMessageTarget?
+    /// The editor is up (its draft lives in the view model, so closing and
+    /// reopening the sheet finds it as it was).
+    @State private var editorShown = false
     @State private var asking: AskSelectionTarget?
     /// The ask picked in the selection sheet, opened once the sheet is gone
     /// (a push under a closing sheet is not reliable) — and only on the
@@ -28,7 +30,7 @@ struct EditAndAskChrome: ViewModifier {
         return TranscriptEditAction(
             firstUserTurnID: model.firstUserTurnID,
             hold: model.editHold,
-            request: { turn in editing = EditMessageTarget(turn: turn, conversationID: model.conversationID) }
+            request: { turn in if model.beginEdit(turn) { editorShown = true } }
         )
     }
 
@@ -54,8 +56,8 @@ struct EditAndAskChrome: ViewModifier {
                 }
                 return .systemAction
             })
-            .sheet(item: $editing) { target in
-                EditMessageSheet(target: target, model: model)
+            .sheet(isPresented: editorPresented, onDismiss: { model.editorClosed() }) {
+                EditMessageSheet(model: model)
             }
             .sheet(item: $asking, onDismiss: openPickedAsk) { target in
                 AskSelectionSheet(target: target) { passage in
@@ -65,10 +67,16 @@ struct EditAndAskChrome: ViewModifier {
                     pickedAsk = (draft, capabilities?.identityEpoch)
                 }
             }
-            .closesOnServerIdentityChange($editing)
+            .closesOnServerIdentityChange($editorShown)
             .closesOnServerIdentityChange($asking)
             .onAppear { model.capabilities = capabilities }
             .onChange(of: capabilities?.identityEpoch) { _, _ in model.capabilities = capabilities }
+    }
+
+    /// Up while asked for AND there is a draft: an edit the server admitted
+    /// closes it.
+    private var editorPresented: Binding<Bool> {
+        Binding(get: { editorShown && model.editDraft != nil }, set: { editorShown = $0 })
     }
 
     private func openPickedAsk() {

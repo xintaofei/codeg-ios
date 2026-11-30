@@ -1,6 +1,83 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Couldn't tell whether the message reached the agent. Check the conversation before sending it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确定消息是否已送达智能体。再次发送前请先查看会话。"
+          }
+        }
+      }
+    },
+    "This message is no longer in the conversation." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息已不在会话中。"
+          }
+        }
+      }
+    },
+    "Couldn't check whether the edit went through." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认编辑是否已生效。"
+          }
+        }
+      }
+    },
+    "The message was already replaced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息已被替换。"
+          }
+        }
+      }
+    },
+    "The edit didn't reach the agent. You can send it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑没有送达智能体，可以再次发送。"
+          }
+        }
+      }
+    },
+    "Checking whether the edit went through…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在确认编辑是否已生效…"
+          }
+        }
+      }
+    },
+    "Your message reached the agent after all." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的消息其实已送达智能体。"
+          }
+        }
+      }
+    },
     "Couldn't edit the message: a turn is running" : {
       "extractionState" : "manual",
       "localizations" : {
