@@ -29,13 +29,30 @@ enum ProviderEditing {
         endpoints.first { !$0.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.protocol.isKnown }
     }
 
-    /// Whose key lists the models: the key typed here, else — on an edit —
-    /// the saved provider's own (`kind: provider`), so it needn't be typed
-    /// again. Nil when there is no key at all (a new provider, nothing typed).
-    static func keySource(editing providerId: Int?, typedKey: String) -> ListProviderModelsBody.KeySource? {
+    /// A base URL as compared with a saved one: trimmed, without trailing
+    /// slashes, case-insensitive.
+    static func normalizedUrl(_ url: String) -> String {
+        var text = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        return text.lowercased()
+    }
+
+    /// Whose key lists the models at `url`:
+    /// - a key typed here, sent inline;
+    /// - else, on an edit, the provider's SAVED key (`kind: provider`) — but
+    ///   only when `url` is one of the provider's saved endpoint URLs. The
+    ///   server sends the stored key to whatever URL it's given, so a
+    ///   template or address changed in the form (another vendor) must never
+    ///   get it: then the key has to be typed.
+    /// Nil when there's no key to use.
+    static func keySource(editing providerId: Int?, savedUrls: [String], url: String,
+                          typedKey: String) -> ListProviderModelsBody.KeySource? {
         let key = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let providerId { return .provider(id: providerId, apiKey: key.isEmpty ? nil : key) }
-        return key.isEmpty ? nil : .inline(apiKey: key)
+        if !key.isEmpty { return .inline(apiKey: key) }
+        guard let providerId else { return nil }
+        let target = normalizedUrl(url)
+        guard !target.isEmpty, savedUrls.contains(where: { normalizedUrl($0) == target }) else { return nil }
+        return .provider(id: providerId, apiKey: nil)
     }
 
     static func modelsBody(endpoint: ProviderEndpoint, keySource: ListProviderModelsBody.KeySource) -> ListProviderModelsBody {

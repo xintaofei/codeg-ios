@@ -1,6 +1,39 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The saved key is only used at the provider's saved addresses. Enter the API key to fetch models from this one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存的密钥只会发往该供应商已保存的地址。要从这个地址获取模型，请填写 API 密钥。"
+          }
+        }
+      }
+    },
+    "Provider models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供应商的模型"
+          }
+        }
+      }
+    },
+    "Enter the API URL to fetch its models." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填写 API URL 后才能获取它的模型。"
+          }
+        }
+      }
+    },
     "A file changed after it was read. This is what would be written now." : {
       "extractionState" : "manual",
       "localizations" : {

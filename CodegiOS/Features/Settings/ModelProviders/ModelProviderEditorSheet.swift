@@ -7,11 +7,17 @@ import SwiftUI
 ///   so its other keys (custom model option, picker models) survive; other
 ///   agents show a single model field;
 /// - API key uses "blank = keep" on edit (only sent when re-entered);
-/// - on edit, name/apiUrl/model are sent only when changed.
+/// - on edit, name/apiUrl/model are sent only when changed;
+/// - "Fetch models" lists the provider's models in the agent's own format,
+///   with the key typed here or — at the provider's saved URL only — the
+///   saved one; picking one fills the model (Claude: the main slot, the
+///   other slots kept).
 struct ModelProviderEditorSheet: View {
     let editing: ModelProviderInfo?
     let onCreate: (ModelProviderDraft) async throws -> Void
     let onUpdate: (ModelProviderChange) async throws -> Void
+    /// Lists a provider's models (the page's server).
+    var fetchModels: ((ListProviderModelsBody) async throws -> ProviderModelList)? = nil
 
     @State private var name: String
     @State private var apiUrl: String
@@ -21,16 +27,21 @@ struct ModelProviderEditorSheet: View {
     @State private var claude: ClaudeProviderModel
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var fetching = false
+    @State private var fetched: [ProviderModelList.Model]?
+    @State private var fetchError: String?
     @Environment(\.dismiss) private var dismiss
 
     init(
         editing: ModelProviderInfo?,
         onCreate: @escaping (ModelProviderDraft) async throws -> Void,
-        onUpdate: @escaping (ModelProviderChange) async throws -> Void
+        onUpdate: @escaping (ModelProviderChange) async throws -> Void,
+        fetchModels: ((ListProviderModelsBody) async throws -> ProviderModelList)? = nil
     ) {
         self.editing = editing
         self.onCreate = onCreate
         self.onUpdate = onUpdate
+        self.fetchModels = fetchModels
         _name = State(initialValue: editing?.name ?? "")
         _apiUrl = State(initialValue: editing?.apiUrl ?? "")
         let agent = editing?.legacyAgentType ?? AgentType.modelProviderSupported.first ?? .claudeCode
@@ -71,6 +82,7 @@ struct ModelProviderEditorSheet: View {
                         detailsSection
                         authSection
                         modelSection
+                        fetchSection
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -171,6 +183,83 @@ struct ModelProviderEditorSheet: View {
                         .font(.mono(15))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
+                }
+            }
+        }
+    }
+
+    /// The request "Fetch models" would send, or nil with why not.
+    static func fetchRequest(editing: ModelProviderInfo?, agentType: AgentType, apiUrl: String,
+                             apiKey: String) -> ListProviderModelsBody? {
+        guard let endpoint = ModelProviderInfo.legacyEndpoints(agent: agentType, apiUrl: apiUrl).first,
+              let source = ProviderEditing.keySource(
+                  editing: editing?.id, savedUrls: [editing?.legacyApiUrl ?? editing?.apiUrl].compactMap { $0 },
+                  url: endpoint.baseUrl, typedKey: apiKey) else { return nil }
+        return ProviderEditing.modelsBody(endpoint: endpoint, keySource: source)
+    }
+
+    /// The model a fetched one is picked as: Claude's main slot, else the model.
+    private var pickedModel: String {
+        agentType == .claudeCode ? claude.main : singleModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func pick(_ id: String) {
+        if agentType == .claudeCode { claude.main = id } else { singleModel = id }
+    }
+
+    @ViewBuilder
+    private var fetchSection: some View {
+        if fetchModels != nil {
+            let request = Self.fetchRequest(editing: editing, agentType: agentType, apiUrl: trimmedURL, apiKey: trimmedKey)
+            EditorSection(title: "Provider models",
+                          footer: request != nil ? nil
+                              : trimmedURL.isEmpty ? "Enter the API URL to fetch its models."
+                              : isEdit ? "The saved key is only used at the provider's saved addresses. Enter the API key to fetch models from this one."
+                              : "Enter the API key to fetch the models.") {
+                Button {
+                    guard let request, let fetchModels else { return }
+                    fetching = true
+                    fetchError = nil
+                    Task {
+                        do { fetched = try await fetchModels(request).models }
+                        catch { fetchError = error.localizedDescription }
+                        fetching = false
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("Fetch models", systemImage: "arrow.down.circle")
+                        Spacer(minLength: 8)
+                        if fetching { ProgressView().controlSize(.small) }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 13)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+                .disabled(request == nil || fetching)
+                if let fetchError {
+                    Text(verbatim: fetchError).font(.caption).foregroundStyle(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16).padding(.bottom, 11)
+                }
+                if let fetched, fetched.isEmpty {
+                    Text("The provider listed no models.").font(.caption).foregroundStyle(Theme.textTertiary)
+                        .padding(.horizontal, 16).padding(.bottom, 11)
+                }
+                ForEach(fetched ?? [], id: \.id) { model in
+                    Divider().overlay(Theme.hairline)
+                    Button { pick(model.id) } label: {
+                        HStack(spacing: 10) {
+                            Text(verbatim: model.id).font(.mono(13)).foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if pickedModel == model.id {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

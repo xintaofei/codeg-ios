@@ -346,7 +346,10 @@ struct ModelProviderEditorV2Sheet: View {
     @ViewBuilder private var fetchedModels: some View {
         if fetchModels != nil {
             let listing = ProviderEditing.listingEndpoint(endpoints)
-            let source = ProviderEditing.keySource(editing: editing?.id, typedKey: trimmedKey)
+            let source = listing.flatMap {
+                ProviderEditing.keySource(editing: editing?.id, savedUrls: editing?.endpoints.map(\.baseUrl) ?? [],
+                                          url: $0.baseUrl, typedKey: trimmedKey)
+            }
             Button {
                 if let listing, let source { runFetch(listing, source) }
             } label: {
@@ -362,7 +365,8 @@ struct ModelProviderEditorV2Sheet: View {
             .disabled(listing == nil || source == nil || fetch == .loading)
             if listing == nil || source == nil {
                 Text(listing == nil ? "Add an endpoint with a base URL to fetch its models."
-                                    : "Enter the API key to fetch the models.")
+                     : editing == nil ? "Enter the API key to fetch the models."
+                     : "The saved key is only used at the provider's saved addresses. Enter the API key to fetch models from this one.")
                     .font(.caption).foregroundStyle(Theme.textTertiary)
                     .padding(.horizontal, 16).padding(.bottom, 11)
             }

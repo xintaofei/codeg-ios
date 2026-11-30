@@ -200,7 +200,8 @@ struct ModelProvidersSettingsView: View {
                 ModelProviderEditorV2Sheet(editing: nil, onCreate: create, onUpdate: { _ in },
                                            fetchModels: { try await self.model.fetchModels($0) })
             } else {
-                ModelProviderEditorSheet(editing: nil, onCreate: create, onUpdate: { _ in })
+                ModelProviderEditorSheet(editing: nil, onCreate: create, onUpdate: { _ in },
+                                         fetchModels: { try await self.model.fetchModels($0) })
             }
         case .edit(let provider):
             let update: (ModelProviderChange) async throws -> Void = { change in
@@ -210,7 +211,8 @@ struct ModelProvidersSettingsView: View {
                 ModelProviderEditorV2Sheet(editing: provider, onCreate: { _ in }, onUpdate: update,
                                            fetchModels: { try await self.model.fetchModels($0) })
             } else {
-                ModelProviderEditorSheet(editing: provider, onCreate: { _ in }, onUpdate: update)
+                ModelProviderEditorSheet(editing: provider, onCreate: { _ in }, onUpdate: update,
+                                         fetchModels: { try await self.model.fetchModels($0) })
             }
         }
     }

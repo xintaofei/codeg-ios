@@ -109,14 +109,32 @@ private actor ProvidersServer: ModelProvidersBackend {
 
     @Test func fetchUsesTheSavedKeyOnAnEdit() throws {
         let endpoint = ProviderEndpoint(protocol: .anthropicMessages, baseUrl: " https://gw/anthropic ")
-        let saved = try #require(ProviderEditing.keySource(editing: 7, typedKey: ""))
+        let saved = try #require(ProviderEditing.keySource(editing: 7, savedUrls: ["https://GW/anthropic/"],
+                                                           url: endpoint.baseUrl, typedKey: ""))
         #expect(try Self.encode(ProviderEditing.modelsBody(endpoint: endpoint, keySource: saved))
             == #"{"params":{"baseUrl":"https://gw/anthropic","keySource":{"kind":"provider","providerId":7},"protocol":"anthropic"}}"#)
-        let typed = try #require(ProviderEditing.keySource(editing: 7, typedKey: "sk-new"))
-        #expect(try Self.encode(typed) == #"{"apiKey":"sk-new","kind":"provider","providerId":7}"#)
-        let inline = try #require(ProviderEditing.keySource(editing: nil, typedKey: "sk-1"))
+        // A typed key goes inline, wherever it's sent.
+        let typed = try #require(ProviderEditing.keySource(editing: 7, savedUrls: [], url: "https://other", typedKey: "sk-new"))
+        #expect(try Self.encode(typed) == #"{"apiKey":"sk-new","kind":"inline"}"#)
+        let inline = try #require(ProviderEditing.keySource(editing: nil, savedUrls: [], url: "https://x", typedKey: "sk-1"))
         #expect(try Self.encode(inline) == #"{"apiKey":"sk-1","kind":"inline"}"#)
-        #expect(ProviderEditing.keySource(editing: nil, typedKey: "  ") == nil)
+        #expect(ProviderEditing.keySource(editing: nil, savedUrls: [], url: "https://x", typedKey: "  ") == nil)
+    }
+
+    /// The server sends a provider's stored key to whatever URL it's asked
+    /// about: a template or address changed in the form (another vendor) must
+    /// not get it — the key has to be typed then.
+    @Test func theSavedKeyNeverGoesToAnotherAddress() throws {
+        let saved = ["https://gw.example/anthropic", "https://gw.example/v1"]
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "https://api.openai.com/v1", typedKey: "") == nil)
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "https://gw.example/v1/extra", typedKey: "") == nil)
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "", typedKey: "") == nil)
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: " HTTPS://gw.example/v1// ", typedKey: "")
+            == .provider(id: 7, apiKey: nil))
+        // Picking a template replaces the rows with the vendor's URLs.
+        let openai = try #require(ProviderPreset.find("openai"))
+        let listing = try #require(ProviderEditing.listingEndpoint(openai.endpoints))
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: listing.baseUrl, typedKey: "") == nil)
     }
 
     @Test func listsThroughTheFirstEndpointWithAURL() {
@@ -219,7 +237,35 @@ private actor ProvidersServer: ModelProvidersBackend {
         #expect(await server.deleted.isEmpty)
         #expect(model.items.isEmpty)
     }
+
+    // MARK: V1 editor (review #8)
+
+    @Test func theV1EditorFetchesWithTheSavedKeyAtItsSavedURL() throws {
+        let claude = ModelProviderInfo(id: 3, name: "GW", schema: .v1, legacyAgentType: .claudeCode,
+                                       legacyModel: #"{"main":"a","haiku":"h","customOption":"x"}"#,
+                                       legacyApiUrl: "https://gw.example/anthropic")
+        let request = try #require(ModelProviderEditorSheet.fetchRequest(
+            editing: claude, agentType: .claudeCode, apiUrl: "https://gw.example/anthropic/", apiKey: ""))
+        #expect(try Self.encode(request)
+            == #"{"params":{"baseUrl":"https://gw.example/anthropic/","keySource":{"kind":"provider","providerId":3},"protocol":"anthropic"}}"#)
+        // Another address: the saved key stays home; a typed key goes inline.
+        #expect(ModelProviderEditorSheet.fetchRequest(editing: claude, agentType: .claudeCode,
+                                                      apiUrl: "https://evil.example", apiKey: "") == nil)
+        let typed = try #require(ModelProviderEditorSheet.fetchRequest(
+            editing: claude, agentType: .claudeCode, apiUrl: "https://evil.example", apiKey: "sk-1"))
+        #expect(try Self.encode(typed).contains(#""keySource":{"apiKey":"sk-1","kind":"inline"}"#))
+        // Codex lists over OpenAI's protocol.
+        let codex = ModelProviderInfo(id: 4, name: "C", schema: .v1, legacyAgentType: .codex, legacyApiUrl: "https://o/v1")
+        #expect(try Self.encode(try #require(ModelProviderEditorSheet.fetchRequest(
+            editing: codex, agentType: .codex, apiUrl: "https://o/v1", apiKey: ""))).contains(#""protocol":"openai""#))
+        // Picking a model for Claude fills the main slot and keeps the rest.
+        var slots = ClaudeProviderModel.parse(claude.legacyModel)
+        slots.main = "picked"
+        let merged = try #require(slots.merged(onto: claude.legacyModel))
+        #expect(merged == #"{"customOption":"x","haiku":"h","main":"picked"}"#)
+    }
 }
+
 
 /// Switches the selected server while answering the list.
 private actor SlowListServer: ModelProvidersBackend {
