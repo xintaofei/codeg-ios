@@ -167,6 +167,11 @@ struct SubAgentSessionSheet: View {
         // Nor for the parent's disclosures: the child's turn ids are its own
         // and can repeat the parent's, so its rows keep their own state.
         .environment(\.disclosureStore, nil)
+        // Read-only: a sub-agent's messages are not this conversation's to
+        // edit or ask from (their positions can repeat the parent's).
+        .environment(\.transcriptEdit, nil)
+        .environment(\.transcriptAsk, nil)
+        .environment(\.transcriptFork, nil)
         .environment(\.defaultMinListRowHeight, 1)
     }
 
