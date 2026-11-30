@@ -402,6 +402,57 @@ import Testing
         #expect(AgentTOML.assignmentIndex(lines, ["model_providers", "cafe\u{301}", "base_url"]) == nil)
     }
 
+    // MARK: Round 6
+
+    /// A value that never closes: the structure below can't be told from the
+    /// value, so no structured write touches the text (nothing below is
+    /// dropped) until it's fixed.
+    @MainActor @Test func anUnterminatedValueLocksStructuredWrites() async throws {
+        let text = "model = [\n\n[mcp_servers.fs]\ncommand = \"npx\"\n"
+        #expect(!AgentTOML.isWellFormed(text))
+        #expect(AgentTOML.isWellFormed("model = [\n  \"a\",\n]\n"))
+        #expect(!AgentTOML.isWellFormed("x = \"\"\"\nopen\n"))
+        #expect(AgentTOML.setRootString(text, "model", "gpt-5") == text)
+        #expect(AgentTOML.setRootBoolOrRemove(text, key, true) == text)
+        #expect(AgentTOML.upsertSectionBool(text, section: "features", key: "skills", value: true) == text)
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText == text)
+        // The switch's save refuses rather than write over it.
+        let row = try AgentFixtures.agent(.codex, codexConfigToml: text)
+        let backend = RecordingBackend(agents: [row])
+        let model = AgentsSettingsModel(backend: backend)
+        await model.load()
+        let start = AgentDraft(agent: row)
+        var flipped = start
+        flipped.codexSuppressWarningEdit = true
+        #expect(await model.saveAgentConfig(.codex, draft: flipped, openedDraft: start) == .failed(AgentsSettingsModel.malformedCodexToml))
+        var full = start
+        full.codexSuppressWarningEdit = true
+        full.codexSkills = true
+        #expect(await model.saveAgentConfig(.codex, draft: full, openedDraft: start) == .failed(AgentsSettingsModel.malformedCodexToml))
+        #expect(await backend.configWrites.isEmpty)
+        #expect(await backend.envWrites.isEmpty)
+    }
+
+    /// A leading BOM is not part of the first key: a multi-line string that
+    /// opens on the first line still hides a standalone `[features]` in it,
+    /// and the BOM is written back.
+    @Test func aLeadingBOMIsSkippedAndKept() {
+        let text = "\u{FEFF}developer_instructions = \"\"\"\n[features]\nbe brief\n\"\"\"\nmodel = \"m\"\n"
+        let on = AgentTOML.setRootBoolOrRemove(text, key, true)
+        #expect(on == "\u{FEFF}developer_instructions = \"\"\"\n[features]\nbe brief\n\"\"\"\nmodel = \"m\"\nsuppress_unstable_features_warning = true\n")
+        #expect(AgentTOML.extractCodexToml(on).suppressUnstableFeaturesWarning)
+        #expect(AgentTOML.extractCodexToml("\u{FEFF}model = \"m\"\n").model == "m")
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = "\u{FEFF}model = \"m\"\n"
+        draft.model = "n"
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText.hasPrefix("\u{FEFF}model = \"n\""))
+    }
+
     /// A `[header]` or the key itself inside a multi-line string is string
     /// content, not TOML structure.
     @Test func multilineStringsAreNotStructure() {

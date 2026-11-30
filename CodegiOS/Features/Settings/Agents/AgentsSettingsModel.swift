@@ -177,6 +177,12 @@ final class AgentsSettingsModel {
             // Reject an unparseable native-config edit BEFORE any write — otherwise a
             // merge agent would diff against `[:]` and emit a destructive delete-all.
             if let parseError = JSONConfig.parse(draft.configText).error { return .failed(parseError) }
+            // Likewise a structured Codex change over a config.toml whose
+            // structure can't be read: refused before any write.
+            if agentType == .codex, draft.codexSuppressWarningEdit != nil,
+               !AgentTOML.isWellFormed(draft.codexConfigTomlText) {
+                return .failed(Self.malformedCodexToml)
+            }
             do {
                 if agentType == .codex, let on = draft.codexSuppressWarningEdit, let openedDraft {
                     var rest = draft
@@ -250,12 +256,18 @@ final class AgentsSettingsModel {
         return await task.value
     }
 
+    static var malformedCodexToml: String {
+        String(localized: "config.toml has a value that never closes. Fix it in the raw editor first.")
+    }
+
     /// The warning switch alone: that one root line, patched over the
     /// config.toml the server has NOW (re-read just before), so nothing the
     /// desktop changed since the page opened is sent back.
     private func saveCodexWarningOnly(_ on: Bool, backend: AgentSettingsBackend) async throws -> SaveOutcome {
         let latest = try await latestRow(.codex, backend)
         let current = latest.codexConfigToml ?? ""
+        // A file whose structure can't be read is not patched.
+        guard AgentTOML.isWellFormed(current) else { return .failed(Self.malformedCodexToml) }
         let next = AgentTOML.setRootBoolOrRemove(current, AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
         if !next.sameBytes(current) {
             surfaceAffected(try await backend.updateAgentConfig(UpdateAgentConfigBody(agentType: .codex, codexConfigToml: next)))

@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Fix the TOML in the raw editor first: a value in it never closes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在原始编辑器里修正 TOML：其中有一个值没有闭合。"
+          }
+        }
+      }
+    },
+    "config.toml has a value that never closes. Fix it in the raw editor first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.toml 里有一个值没有闭合。请先在原始编辑器里修正。"
+          }
+        }
+      }
+    },
     "A name appears twice in %@, so Codeg cannot tell which one counts. Fix that file by hand." : {
       "extractionState" : "manual",
       "localizations" : {

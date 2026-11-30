@@ -273,7 +273,7 @@ enum AgentTOML {
     static func extractCodexToml(_ configTomlText: String) -> CodexTomlValues {
         var v = CodexTomlValues()
         var providerNames = Set<String>()
-        let allLines = lines(configTomlText)
+        let allLines = lines(splitBOM(configTomlText).body)
         for (index, scope) in scopes(allLines).enumerated() {
             if let header = scope.header, !scope.isArrayHeader, header.count >= 2, header[0] == "model_providers" {
                 providerNames.insert(header[1])
@@ -419,6 +419,12 @@ enum AgentTOML {
 
     /// The last line of the value starting at `start` on line `index`.
     static func valueEndLine(_ lines: [String], from index: Int, at start: String.Index) -> Int {
+        valueCloseLine(lines, from: index, at: start) ?? lines.count - 1
+    }
+
+    /// The line the value closes on, or nil when it never does (an
+    /// unterminated `[`, `{` or string runs to the end of the text).
+    static func valueCloseLine(_ lines: [String], from index: Int, at start: String.Index) -> Int? {
         var depth = 0
         var open: [Character]? = nil
         var line = index
@@ -468,7 +474,42 @@ enum AgentTOML {
             if open == nil && depth == 0 { return line }
             line += 1
         }
-        return lines.count - 1
+        return nil
+    }
+
+    // MARK: - Well-formedness and BOM
+
+    /// The text's every value closes (no `model = [` left open to the end).
+    /// When one doesn't, the structure can't be told apart from the value —
+    /// replacing it would take everything below — so the structured fields
+    /// lock and no structured write touches the text until it's fixed in
+    /// the raw editor (like Claude's invalid-JSON lock).
+    static func isWellFormed(_ text: String) -> Bool {
+        let ls = lines(splitBOM(text).body)
+        var i = 0
+        while i < ls.count {
+            if tableHeaderParts(ls[i]) == nil, let assignment = assignmentKeyPath(ls[i]) {
+                guard let end = valueCloseLine(ls, from: i, at: assignment.valueStart) else { return false }
+                i = end + 1
+            } else {
+                i += 1
+            }
+        }
+        return true
+    }
+
+    /// A leading UTF-8 byte-order mark, apart: scanned without it (or the
+    /// first line never reads as a key or a header), written back with it.
+    static func splitBOM(_ text: String) -> (bom: String, body: String) {
+        text.hasPrefix("\u{FEFF}") ? ("\u{FEFF}", String(text.dropFirst())) : ("", text)
+    }
+
+    /// Run a structured write on the text without its BOM, putting the BOM
+    /// back; a text that isn't well formed is returned untouched.
+    private static func structuredWrite(_ text: String, _ write: (String) -> String) -> String {
+        let (bom, body) = splitBOM(text)
+        guard isWellFormed(body) else { return text }
+        return bom + write(body)
     }
 
     /// For each line, whether it lies inside a value that started on an
@@ -519,6 +560,10 @@ enum AgentTOML {
     }
 
     static func setRootString(_ tomlText: String, _ key: String, _ value: String) -> String {
+        structuredWrite(tomlText) { setRootStringBody($0, key, value) }
+    }
+
+    private static func setRootStringBody(_ tomlText: String, _ key: String, _ value: String) -> String {
         var ls = lines(tomlText)
         let idx = rootAssignmentIndex(ls, key)
         let next = value.trimmingCharacters(in: .whitespaces)
@@ -542,6 +587,10 @@ enum AgentTOML {
     /// new line goes at the end of the root table, before the first
     /// `[section]`.
     static func setRootBoolOrRemove(_ tomlText: String, _ key: String, _ value: Bool?) -> String {
+        structuredWrite(tomlText) { setRootBoolOrRemoveBody($0, key, value) }
+    }
+
+    private static func setRootBoolOrRemoveBody(_ tomlText: String, _ key: String, _ value: Bool?) -> String {
         let eol = tomlText.contains("\r\n") ? "\r\n" : "\n"
         var ls = tomlText.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         let index = assignmentIndex(ls, [key])
@@ -561,6 +610,10 @@ enum AgentTOML {
     }
 
     static func setRootBool(_ tomlText: String, _ key: String, _ value: Bool) -> String {
+        structuredWrite(tomlText) { setRootBoolBody($0, key, value) }
+    }
+
+    private static func setRootBoolBody(_ tomlText: String, _ key: String, _ value: Bool) -> String {
         var ls = lines(tomlText)
         let idx = rootAssignmentIndex(ls, key)
         let lineText = "\(key) = \(value ? "true" : "false")"
@@ -739,6 +792,10 @@ enum AgentTOML {
     /// `[section]` header left empty). By full key path: `features.skills` at
     /// the root and `skills` under `[features]` are the same key.
     static func upsertSectionBool(_ tomlText: String, section name: String, key: String, value: Bool?) -> String {
+        structuredWrite(tomlText) { upsertSectionBoolBody($0, section: name, key: key, value: value) }
+    }
+
+    private static func upsertSectionBoolBody(_ tomlText: String, section name: String, key: String, value: Bool?) -> String {
         var ls = lines(tomlText)
         setValue(&ls, path: [name, key], value: value.map { $0 ? "true" : "false" }, newTableAtRootEnd: true)
         guard value == nil else { return join(ls) }
@@ -803,7 +860,12 @@ enum AgentTOML {
 
     // MARK: - patchCodexConfigTomlText (api_key mode; no model_provider link)
 
+    /// Not for a text that isn't well formed: returned untouched.
     static func patchCodex(_ tomlText: String, _ d: AgentDraft) -> String {
+        structuredWrite(tomlText) { patchCodexBody($0, d) }
+    }
+
+    private static func patchCodexBody(_ tomlText: String, _ d: AgentDraft) -> String {
         var next = tomlText
 
         next = setRootString(next, "model", d.model)

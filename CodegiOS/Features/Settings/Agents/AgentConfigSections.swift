@@ -362,8 +362,14 @@ struct CodexConfigSection: View {
     private var selectedProvider: ModelProviderInfo? { providers.first { $0.id == draft.modelProviderId } }
     private var divider: some View { Divider().overlay(Theme.hairline) }
 
+    /// The config.toml has a value that never closes (`model = [` left in
+    /// the raw editor): the structured fields can't tell its structure, so
+    /// they lock until the text is fixed (like Claude's invalid-JSON lock).
+    private var tomlLocked: Bool { !AgentTOML.isWellFormed(draft.codexConfigTomlText) }
+
     var body: some View {
-        EditorSection(title: "Configuration") {
+        EditorSection(title: "Configuration",
+                      footer: tomlLocked ? "Fix the TOML in the raw editor first: a value in it never closes." : nil) {
             if draft.codexAuthMode == .chatgptSubscription {
                 chatgptInfo
             } else {
@@ -401,6 +407,7 @@ struct CodexConfigSection: View {
                 divider; suppressWarningToggle
             }
         }
+        .disabled(tomlLocked)
     }
 
     /// Root `suppress_unstable_features_warning` (codeg ≥ 0.49, plan §B4):
