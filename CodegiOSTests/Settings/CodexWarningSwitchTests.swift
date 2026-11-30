@@ -147,6 +147,50 @@ import Testing
         #expect(await backend.envWrites.count == 1)
     }
 
+    // MARK: Round 2 #4
+
+    /// A quoted header part may hold brackets: it still ends the root table.
+    @Test func quotedHeadersAreHeaders() {
+        #expect(AgentTOML.tableHeader(#"[profiles."work[1]"]"#) == #"profiles."work[1]""#)
+        #expect(AgentTOML.tableHeader(#"[ profiles . 'a#b' ] # note"#) == "profiles.'a#b'")
+        #expect(AgentTOML.tableHeader(#"[[ servers ]]"#) == "servers")
+        #expect(AgentTOML.tableHeader(#"[profiles."open]"#) == nil)
+        #expect(AgentTOML.tableHeader("[a] extra") == nil)
+        let text = "model = \"m\"\n[profiles.\"work[1]\"]\nmodel_reasoning_effort = \"low\"\n"
+        #expect(AgentTOML.setRootBoolOrRemove(text, key, true)
+            == "model = \"m\"\nsuppress_unstable_features_warning = true\n[profiles.\"work[1]\"]\nmodel_reasoning_effort = \"low\"\n")
+        #expect(AgentTOML.extractCodexToml(text).modelReasoningEffort != .low)
+    }
+
+    /// A `base_url` line inside a provider's multi-line `name` is the name's
+    /// text: a structured save neither deletes it nor cuts the string open.
+    @Test func multilineValuesAreNeverCutOpen() {
+        let text = """
+        model = "gpt-5"
+        model_provider = "other"
+
+        [model_providers.other]
+        name = \"\"\"
+        e.g.
+        base_url = "https://example"
+        \"\"\"
+        """
+        for url in ["", "https://real.example/v1"] {
+            var draft = AgentDraft()
+            draft.codexConfigTomlText = text
+            draft.model = "gpt-5"
+            draft.apiBaseUrl = url
+            draft.reapply(.codex)
+            let out = draft.codexConfigTomlText
+            #expect(out.contains("e.g.\nbase_url = \"https://example\"\n\"\"\""), "\(out)")
+            #expect(out.components(separatedBy: "\"\"\"").count == 3)
+            #expect(AgentTOML.extractCodexToml(out).providerBaseUrls["other"] == (url.isEmpty ? nil : url))
+        }
+        // A value written as a multi-line string is replaced whole.
+        let multi = AgentTOML.setRootString("model = \"\"\"\nold\n\"\"\"\nx = 1\n", "model", "new")
+        #expect(multi == "model = \"new\"\nx = 1")
+    }
+
     /// A `[header]` or the key itself inside a multi-line string is string
     /// content, not TOML structure.
     @Test func multilineStringsAreNotStructure() {

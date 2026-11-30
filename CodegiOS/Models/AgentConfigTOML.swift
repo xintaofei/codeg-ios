@@ -36,10 +36,55 @@ enum AgentTOML {
     /// `# comment` allowed (`[profiles.local] # Local overrides`) — or nil
     /// for any other line. Every "where does this table end" check goes
     /// through this, so a commented header still ends the root table.
+    ///
+    /// Read as TOML reads it: dotted keys whose parts may be quoted — and a
+    /// quoted part may hold brackets, dots, `#` (`[profiles."work[1]"]`) —
+    /// the whitespace around the dots dropped, the quotes kept as written.
     static func tableHeader(_ rawLine: String) -> String? {
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-        guard line.hasPrefix("[") else { return nil }
-        return capture(#"^\[\[?\s*([^\[\]]*?)\s*\]\]?\s*(?:#.*)?$"#, line)
+        let chars = Array(rawLine.trimmingCharacters(in: .whitespaces))
+        guard chars.first == "[" else { return nil }
+        var i = 1
+        let isArray = chars.count > 1 && chars[1] == "["
+        if isArray { i = 2 }
+        var name = ""
+        var sawKey = false
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == " " || ch == "\t" { i += 1; continue }
+            if ch == "]" { break }
+            if ch == "." {
+                guard sawKey else { return nil }
+                name.append("."); sawKey = false; i += 1; continue
+            }
+            if ch == "\"" || ch == "'" {
+                var part = String(ch)
+                i += 1
+                var closed = false
+                while i < chars.count {
+                    let c = chars[i]
+                    if ch == "\"" && c == "\\" && i + 1 < chars.count {
+                        part.append(c); part.append(chars[i + 1]); i += 2; continue
+                    }
+                    part.append(c)
+                    i += 1
+                    if c == ch { closed = true; break }
+                }
+                guard closed, !sawKey else { return nil }
+                name += part; sawKey = true; continue
+            }
+            guard ch.isLetter || ch.isNumber || ch == "_" || ch == "-", !sawKey || name.last.map({ $0 != "." && $0 != "\"" && $0 != "'" }) == true
+            else { return nil }
+            name.append(ch); sawKey = true; i += 1
+        }
+        guard sawKey, i < chars.count, chars[i] == "]" else { return nil }
+        i += 1
+        if isArray {
+            guard i < chars.count, chars[i] == "]" else { return nil }
+            i += 1
+        }
+        while i < chars.count, chars[i] == " " || chars[i] == "\t" { i += 1 }
+        guard i == chars.count || chars[i] == "#" else { return nil }
+        return name
     }
 
     /// For each line, whether it starts inside a multi-line string (`"""…"""`
@@ -386,6 +431,22 @@ enum AgentTOML {
         return -1
     }
 
+    /// The lines an assignment at `index` occupies: itself, plus the lines of
+    /// a multi-line string value it opens, through the closing one — so a
+    /// value is replaced or removed whole, never leaving half a string.
+    private static func assignmentSpan(_ lines: [String], _ index: Int) -> ClosedRange<Int> {
+        let inString = linesInsideMultilineString(lines)
+        var end = index
+        while end + 1 < lines.count, inString[end + 1] { end += 1 }
+        return index...end
+    }
+
+    /// Replace (or, with nil, delete) the whole assignment at `index`.
+    private static func replaceAssignment(_ lines: inout [String], at index: Int, with line: String?) {
+        let span = assignmentSpan(lines, index)
+        lines.replaceSubrange(span, with: line.map { [$0] } ?? [])
+    }
+
     private static func preferredRootInsertion(_ lines: [String], _ key: String) -> Int {
         if key == "model" {
             let p = rootAssignmentIndex(lines, "model_provider")
@@ -405,11 +466,11 @@ enum AgentTOML {
         let idx = rootAssignmentIndex(ls, key)
         let next = value.trimmingCharacters(in: .whitespaces)
         if next.isEmpty {
-            if idx >= 0 { ls.remove(at: idx) }
+            if idx >= 0 { replaceAssignment(&ls, at: idx, with: nil) }
             return join(ls)
         }
         let lineText = "\(key) = \(jsonQuote(value))"
-        if idx >= 0 { ls[idx] = lineText }
+        if idx >= 0 { replaceAssignment(&ls, at: idx, with: lineText) }
         else { ls.insert(lineText, at: max(0, preferredRootInsertion(ls, key))) }
         return join(ls)
     }
@@ -442,12 +503,12 @@ enum AgentTOML {
         let inString = linesInsideMultilineString(ls)
         let index = (0..<end).first { !inString[$0] && namedBoolean(ls[$0], key: key) != nil }
         guard let value else {
-            if let index { ls.remove(at: index) }
+            if let index { replaceAssignment(&ls, at: index, with: nil) }
             return ls.joined(separator: eol)
         }
         let lineText = "\(key) = \(value ? "true" : "false")"
         if let index {
-            ls[index] = lineText
+            replaceAssignment(&ls, at: index, with: lineText)
         } else if tomlText.isEmpty {
             return lineText + "\n"
         } else {
@@ -460,7 +521,7 @@ enum AgentTOML {
         var ls = lines(tomlText)
         let idx = rootAssignmentIndex(ls, key)
         let lineText = "\(key) = \(value ? "true" : "false")"
-        if idx >= 0 { ls[idx] = lineText } else { ls.insert(lineText, at: 0) }
+        if idx >= 0 { replaceAssignment(&ls, at: idx, with: lineText) } else { ls.insert(lineText, at: 0) }
         return join(ls)
     }
 
@@ -483,9 +544,10 @@ enum AgentTOML {
         var ls = lines(tomlText)
         if let sec = sectionRange(ls, name) {
             var assignIdx = -1
-            for i in (sec.start + 1)..<sec.end where parseAssignmentKey(ls[i]) == key { assignIdx = i; break }
+            let inString = linesInsideMultilineString(ls)
+            for i in (sec.start + 1)..<sec.end where !inString[i] && parseAssignmentKey(ls[i]) == key { assignIdx = i; break }
             if value == nil {
-                if assignIdx >= 0 { ls.remove(at: assignIdx) }
+                if assignIdx >= 0 { replaceAssignment(&ls, at: assignIdx, with: nil) }
                 if let refreshed = sectionRange(ls, name) {
                     let hasEntries = ls[(refreshed.start + 1)..<refreshed.end].contains { raw in
                         let l = raw.trimmingCharacters(in: .whitespaces)
@@ -503,7 +565,7 @@ enum AgentTOML {
                 return join(ls)
             }
             let lineText = "\(key) = \(value! ? "true" : "false")"
-            if assignIdx >= 0 { ls[assignIdx] = lineText }
+            if assignIdx >= 0 { replaceAssignment(&ls, at: assignIdx, with: lineText) }
             else {
                 var insertAt = sec.end
                 var i = sec.end - 1
@@ -540,15 +602,16 @@ enum AgentTOML {
         var ls = lines(tomlText)
         if let sec = providerSectionRange(ls, provider) {
             var baseIdx = -1
-            for i in (sec.start + 1)..<sec.end {
-                if let a = parseStringAssignment(ls[i]), a.key == "base_url" { baseIdx = i; break }
+            let inString = linesInsideMultilineString(ls)
+            for i in (sec.start + 1)..<sec.end where !inString[i] {
+                if parseAssignmentKey(ls[i]) == "base_url" { baseIdx = i; break }
             }
             if next.isEmpty {
-                if baseIdx >= 0 { ls.remove(at: baseIdx) }
+                if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: nil) }
                 return join(ls)
             }
             let lineText = "base_url = \(jsonQuote(next))"
-            if baseIdx >= 0 { ls[baseIdx] = lineText } else { ls.insert(lineText, at: sec.end) }
+            if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: lineText) } else { ls.insert(lineText, at: sec.end) }
             return join(ls)
         }
         if next.isEmpty { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -565,8 +628,9 @@ enum AgentTOML {
         var ls = lines(tomlText)
         if let sec = providerSectionRange(ls, provider) {
             var fieldIdx = -1
-            for i in (sec.start + 1)..<sec.end where parseAssignmentKey(ls[i]) == key { fieldIdx = i; break }
-            if fieldIdx >= 0 { ls[fieldIdx] = lineText }
+            let inString = linesInsideMultilineString(ls)
+            for i in (sec.start + 1)..<sec.end where !inString[i] && parseAssignmentKey(ls[i]) == key { fieldIdx = i; break }
+            if fieldIdx >= 0 { replaceAssignment(&ls, at: fieldIdx, with: lineText) }
             else {
                 var insertAt = sec.end
                 while insertAt > sec.start + 1 && ls[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty { insertAt -= 1 }
