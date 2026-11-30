@@ -241,6 +241,14 @@ final class SessionDetailViewModel {
     /// runs once per screen: coming back (from a pushed screen) re-takes the
     /// claim, but puts nothing back or sends nothing again.
     @ObservationIgnored private var recoveredAsks: Set<Int> = []
+    /// The store revision of the parked question this screen last saw (read
+    /// or wrote), and its composer then — what a return compares against.
+    @ObservationIgnored private var askSeen: (revision: Int, composer: PendingAsk.Payload)?
+
+    /// The composer as a question payload (wire text).
+    private var composerPayload: PendingAsk.Payload {
+        .init(text: composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments)
+    }
     /// The selection an ask was set up with, for every connect this screen
     /// makes for it (the agent's defaults don't hold it).
     @ObservationIgnored private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
@@ -5207,8 +5215,7 @@ final class SessionDetailViewModel {
                 }
             }
             if let rest = working.confirmingAttempt() {
-                store.park(rest, baseURL: client.baseURL, token: client.token)
-                _ = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token, owner: attentionOwner)
+                storeAsk(rest, hold: true)
             } else {
                 store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
                 claimedAsk = nil
@@ -5225,7 +5232,8 @@ final class SessionDetailViewModel {
     /// Write `entry` back, still held by this screen unless it is gone.
     private func storeAsk(_ entry: PendingAsk, hold: Bool) {
         let store = PendingAskStore.shared
-        store.park(entry, baseURL: client.baseURL, token: client.token)
+        let revision = store.park(entry, baseURL: client.baseURL, token: client.token)
+        askSeen = (revision, composerPayload)
         if hold, !isTornDown {
             _ = store.claim(conversationID: entry.conversationID, baseURL: client.baseURL, token: client.token,
                             owner: attentionOwner)
@@ -5269,6 +5277,9 @@ final class SessionDetailViewModel {
     /// holds beyond the attempt in doubt — before the claim is let go.
     private func saveClaimedAskForLater() {
         guard let id = claimedAsk, var entry = askEntry(id) else { return }
+        // Another screen saved a newer draft since this one last looked:
+        // never written over (this screen adopts it when it comes back).
+        if let seen = askSeen, seen.revision != entry.revision { return }
         if let live = liveTurn, live.isStreaming, !live.admitted, let payload = sendPayload {
             let sending = PendingAsk.Payload(text: payload.text, attachments: payload.attachments)
             if live.promptIssued {
@@ -5355,9 +5366,25 @@ final class SessionDetailViewModel {
         if recoveredAsks.contains(id) {
             claimedAsk = id
             selectionOverride = (entry.agentType, entry.selection)
+            // Another screen saved a newer draft while this one was away:
+            // take it — over a composer left as it was, else above it.
+            switch entry.reclaim(seenRevision: askSeen?.revision, composerThen: askSeen?.composer,
+                                 composerNow: composerPayload) {
+            case .keep:
+                break
+            case .replace(let payload):
+                draft = composer.restore(payload.text)
+                attachments = payload.attachments.map { Attachment(name: $0.name, mimeType: $0.mimeType, data: $0.data) }
+                restoredAsk = nil
+            case .merge(let payload):
+                putBackIntoComposer(payload.text, payload.attachments)
+                restoredAsk = nil
+            }
+            askSeen = (entry.revision, composerPayload)
             return
         }
         recoveredAsks.insert(id)
+        defer { if let current = askEntry(id) { askSeen = (current.revision, composerPayload) } }
         let arrived = PendingAsk.promptArrived(in: detail)
         var mayHaveArrived = false
         isRecoveringAsk = true

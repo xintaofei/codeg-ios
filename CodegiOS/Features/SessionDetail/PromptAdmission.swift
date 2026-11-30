@@ -119,11 +119,13 @@ extension PromptAdmission {
         return (merged, copies + attachments, false)
     }
 
-    /// The composer already holds the message: its text (when it has any) and
-    /// every image, by content.
+    /// The composer already holds the message: its text exactly — the whole
+    /// draft, or the block a put-back puts at its start — never merely
+    /// somewhere inside it ("go" is not in "The goal is …"); and every
+    /// image, by content.
     private static func holds(text: String, images: [Attachment], draft: String, attachments: [Attachment]) -> Bool {
         guard !text.isEmpty || !images.isEmpty else { return true }
-        if !text.isEmpty, !draft.contains(text) { return false }
+        if !text.isEmpty, draft != text, !draft.hasPrefix(text + "\n\n") { return false }
         var remaining = attachments.map(\.data)
         for image in images {
             guard let index = remaining.firstIndex(of: image.data) else { return false }
@@ -321,6 +323,13 @@ struct PendingAsk: Sendable {
     /// never stopped. Anything in doubt, revised or stopped goes back to the
     /// composer instead, for the user to decide.
     var autoSend: Bool
+    /// Bumped by the store on every save: a screen coming back tells by it
+    /// whether another screen saved a newer draft meanwhile.
+    var revision = 0
+
+    /// What would go back into the composer: the unsent part, else the
+    /// attempt in doubt.
+    var payload: Payload? { unsent ?? attempt?.payload }
 
     init(conversationID: Int, agentType: AgentType, selection: SelectorPrefs,
          attempt: Attempt? = nil, unsent: Payload? = nil, autoSend: Bool = false) {
@@ -366,6 +375,22 @@ struct PendingAsk: Sendable {
         return next
     }
 
+    /// A screen re-taking the question it recovered earlier: what to do with
+    /// its composer, given the revision it last saw and the composer as it
+    /// was then. Nothing when the store holds no newer save; a newer one
+    /// replaces the composer when that is unchanged since, else goes above
+    /// it.
+    enum Reclaim: Equatable, Sendable {
+        case keep
+        case replace(Payload)
+        case merge(Payload)
+    }
+
+    func reclaim(seenRevision: Int?, composerThen: Payload?, composerNow: Payload) -> Reclaim {
+        guard let seenRevision, revision != seenRevision, let payload else { return .keep }
+        return composerNow == composerThen ? .replace(payload) : .merge(payload)
+    }
+
     /// Whether a transcript read shows a user message (the ask starts empty,
     /// so any is its first question).
     static func promptArrived(in detail: ConversationDetail) -> Bool {
@@ -401,12 +426,16 @@ final class PendingAskStore {
     private(set) var entries: [Key: PendingAsk] = [:]
     private var claims: [Key: UUID] = [:]
 
-    /// Keep `ask` until a prompt is admitted in its conversation. Releases
-    /// any claim on it.
-    func park(_ ask: PendingAsk, baseURL: URL, token: String) {
+    /// Keep `ask` until a prompt is admitted in its conversation, as a new
+    /// revision (returned). Releases any claim on it.
+    @discardableResult
+    func park(_ ask: PendingAsk, baseURL: URL, token: String) -> Int {
         let key = Key(baseURL: baseURL, token: token, conversationID: ask.conversationID)
-        entries[key] = ask
+        var stored = ask
+        stored.revision = (entries[key]?.revision ?? 0) + 1
+        entries[key] = stored
         claims[key] = nil
+        return stored.revision
     }
 
     /// Take the conversation's pending question for `owner` — nil when there

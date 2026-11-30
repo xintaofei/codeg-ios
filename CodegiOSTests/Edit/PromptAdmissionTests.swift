@@ -432,3 +432,52 @@ import Testing
         #expect(Set(twoShots.attachments.map(\.id)).count == 3)
     }
 }
+
+/// Round 7: a returning screen never writes an older draft over a newer one,
+/// and put-back matches whole messages, never substrings.
+@MainActor
+@Suite struct ParkedRevisionTests {
+    private let server = URL(string: "http://10.0.0.2:3080")!
+
+    private func entry(unsent text: String) -> PendingAsk {
+        PendingAsk(conversationID: 31, agentType: .claudeCode, selection: SelectorPrefs(),
+                   unsent: .init(text: text, attachments: []))
+    }
+
+    @Test func everySaveIsANewRevision() {
+        let store = PendingAskStore()
+        let first = store.park(entry(unsent: "v1"), baseURL: server, token: "t")
+        let second = store.park(entry(unsent: "v2"), baseURL: server, token: "t")
+        #expect(second == first + 1)
+        #expect(store.entry(conversationID: 31, baseURL: server, token: "t")?.revision == second)
+    }
+
+    @Test func aReturningScreenAdoptsANewerDraft() {
+        var stored = entry(unsent: "newer, from the second screen")
+        stored.revision = 5
+        let old = PendingAsk.Payload(text: "older", attachments: [])
+        // Nothing newer: keep the composer.
+        #expect(stored.reclaim(seenRevision: 5, composerThen: old, composerNow: old) == .keep)
+        // Newer, composer untouched since this screen saved: replace.
+        #expect(stored.reclaim(seenRevision: 3, composerThen: old, composerNow: old)
+                == .replace(.init(text: "newer, from the second screen", attachments: [])))
+        // Newer, and the user typed here since: the newer goes above.
+        #expect(stored.reclaim(seenRevision: 3, composerThen: old,
+                               composerNow: .init(text: "older, plus more", attachments: []))
+                == .merge(.init(text: "newer, from the second screen", attachments: [])))
+        // Never saw it: nothing to compare (first recovery handles it).
+        #expect(stored.reclaim(seenRevision: nil, composerThen: nil, composerNow: old) == .keep)
+    }
+
+    @Test func putBackMatchesTheWholeMessageNotASubstring() {
+        let restored = PromptAdmission.putBack("go", [], into: "The goal is to ship", [])
+        #expect(restored.draft == "go\n\nThe goal is to ship")
+        // Already there as the whole draft, or as the block at its start.
+        #expect(PromptAdmission.putBack("go", [], into: "go", []).draft == "go")
+        #expect(PromptAdmission.putBack("go", [], into: "go\n\nThe goal is to ship", []).draft
+                == "go\n\nThe goal is to ship")
+        // At the end, not the start: not a put-back of it.
+        #expect(PromptAdmission.putBack("ship", [], into: "The goal is to ship", []).draft
+                == "ship\n\nThe goal is to ship")
+    }
+}
