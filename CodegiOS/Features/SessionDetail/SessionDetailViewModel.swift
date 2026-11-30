@@ -223,6 +223,8 @@ final class SessionDetailViewModel {
     /// The send in flight's own payload — what an ask's recovery saves when
     /// the screen goes mid-send (the user may have revised the question).
     @ObservationIgnored private var sendPayload: (text: String, attachments: [Attachment])?
+    /// The user stopped the send in flight before its prompt went out.
+    @ObservationIgnored private var sendStopped = false
 
     // MARK: Ask questions
 
@@ -466,6 +468,10 @@ final class SessionDetailViewModel {
     /// away for a reason a retry would only hit again. The user's next send —
     /// or "send now" on the strip — resumes it.
     private(set) var queueHeld = false
+    /// Queued messages whose send is in doubt (its answer was lost): each
+    /// goes out again only on its own explicit Retry — every other send, and
+    /// the queue's own flush, passes it by.
+    private(set) var pausedQueueIDs: Set<UUID> = []
     /// When a message last bounced off a turn that was still running, for the
     /// flush backoff.
     private var lastQueueBounceAt: ContinuousClock.Instant?
@@ -1139,7 +1145,7 @@ final class SessionDetailViewModel {
                 // An ask's first question parked by a screen that left — sent
                 // now when it never went out (a send owns the connection, so
                 // the reattach below stands down).
-                if !stale { claimParkedAsk(detail) }
+                if !stale { await claimParkedAsk(detail, lifetime: lifetime) }
                 await reattachIfLive(serverSaysLive: serverSaysLive, lifetime: lifetime)
             } catch {
                 // A CANCELLED load lands here too — both `teardown` and a retry
@@ -1630,7 +1636,7 @@ final class SessionDetailViewModel {
             scheduleQueueFlush()
             return
         }
-        if overrideText == nil, isInFlight || !queue.isEmpty || isForking || isReapplyingConfig || isMoving {
+        if overrideText == nil, isInFlight || queue.hasItems(except: pausedQueueIDs) || isForking || isReapplyingConfig || isMoving {
             queue.enqueue(QueuedPrompt(text: text, attachments: sending))
             draft = ""
             attachments = []
@@ -1730,6 +1736,7 @@ final class SessionDetailViewModel {
         sendTask?.cancel()
         let userTurnID = userTurn.id
         sendPayload = (text, sending)
+        sendStopped = false
         sendTask = Task { [weak self] in
             await self?.runSend(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
@@ -1868,7 +1875,21 @@ final class SessionDetailViewModel {
         case .edit:
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         case .composer, .generated:
-            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
+            let occupied = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+            guard occupied else {
+                discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
+                return
+            }
+            // Something was typed meanwhile: the stopped message goes back
+            // above it, its images first — never dropped, whatever the
+            // rollback does with the row.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            let stopped = composer.restore(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stopped.isEmpty {
+                let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                draft = typed.isEmpty ? stopped : stopped + "\n\n" + draft
+            }
+            attachments = sent + attachments
         }
     }
 
@@ -1885,9 +1906,9 @@ final class SessionDetailViewModel {
         if case .queue(let queued) = origin {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
-            // It may have gone in: no automatic resend until that is settled
-            // (its echo, the connection, or the transcript — on return).
-            if live.promptIssued { queueHeld = true }
+            // It may have gone in: paused until it is settled (its echo, the
+            // connection, or the transcript — on return) or retried by hand.
+            if live.promptIssued { pausedQueueIDs.insert(queued.id) }
         } else if case .edit = origin {
             // The sheet still holds the text.
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
@@ -2096,7 +2117,7 @@ final class SessionDetailViewModel {
     /// One message at a time: the send it starts makes the screen busy again,
     /// and the next flush waits for that turn's own end.
     private func scheduleQueueFlush() {
-        guard !queue.isEmpty, !queueHeld, queueFlushTask == nil, !isTornDown else { return }
+        guard queue.hasItems(except: pausedQueueIDs), !queueHeld, queueFlushTask == nil, !isTornDown else { return }
         let delay = MessageQueue.flushDelay(sinceBounce: lastQueueBounceAt.map { ContinuousClock.now - $0 })
         queueFlushTask = Task { [weak self] in
             // A turn-end commit settles first, even with no backoff to wait out.
@@ -2113,7 +2134,7 @@ final class SessionDetailViewModel {
         guard !isTornDown, !queueHeld, !queueSteerInFlight, !isInFlight, !isForking, !isReapplyingConfig, !isMoving,
               summary != nil || newRequest != nil else { return }
         if summary == nil, folder == nil || selectedAgent == nil { return }
-        guard let head = queue.dequeue() else { return }
+        guard let head = queue.dequeue(skipping: pausedQueueIDs) else { return }
         startSend(text: head.text, attachments: head.attachments, origin: .queue(head))
     }
 
@@ -2125,13 +2146,24 @@ final class SessionDetailViewModel {
 
     func removeQueued(_ id: UUID) {
         queue.remove(id)
+        pausedQueueIDs.remove(id)
         if queue.isEmpty { queueHeld = false }
+    }
+
+    /// Retry a queued message whose send was in doubt — the user's call: it
+    /// goes next.
+    func retryQueued(_ id: UUID) {
+        guard pausedQueueIDs.remove(id) != nil else { return }
+        queue.moveToFront(id)
+        queueHeld = false
+        scheduleQueueFlush()
     }
 
     /// Take a queued message back into the composer to rework it. Appended
     /// after whatever is being typed, so nothing in the composer is lost.
     func editQueued(_ id: UUID) {
         guard let item = queue.remove(id) else { return }
+        pausedQueueIDs.remove(id)
         if queue.isEmpty { queueHeld = false }
         let current = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // Queued text is in its wire form; its mention links read as tokens again.
@@ -4412,6 +4444,9 @@ final class SessionDetailViewModel {
 
     func cancel() {
         guard let live = liveTurn else { return }
+        // Recorded now, before the send's task hears it: an ask whose row is
+        // still being created parks its question as stopped (no replay).
+        if !live.promptIssued { sendStopped = true }
         let conn = connectionID
         isTurnActive = false
         clearInteractivePrompts()
@@ -5040,7 +5075,7 @@ final class SessionDetailViewModel {
         case .queue(let queued):
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
-            queueHeld = true
+            pausedQueueIDs.insert(queued.id)
         case .edit:
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         case .composer, .generated:
@@ -5075,7 +5110,12 @@ final class SessionDetailViewModel {
                   self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
             var holds: Bool?
             if let detail = try? await self.client.conversationDetail(id: id, fromIndex: max(0, lost.since)) {
-                holds = PromptAdmission.transcript(detail.turns, holdsUserText: lost.text)
+                // The same full content (text and images), after where it
+                // went out.
+                holds = PendingAsk.Attempt(clientMessageID: lost.clientMessageID,
+                                           payload: .init(text: lost.text, attachments: lost.attachments),
+                                           baseline: lost.since)
+                    .landed(in: detail.turns, offset: detail.turnsOffset ?? lost.since)
             }
             guard !Task.isCancelled, lifetime == self.lifecycle,
                   self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
@@ -5104,8 +5144,6 @@ final class SessionDetailViewModel {
             // isn't sent twice.
             if let queued = lost.queued {
                 removeQueued(queued)
-                // Settled: what queued behind it may go.
-                queueHeld = false
                 scheduleQueueFlush()
             } else if let restored = lost.restored, restored.isUntouched(draft: draft, attachments: attachments) {
                 draft = ""
@@ -5120,13 +5158,25 @@ final class SessionDetailViewModel {
         if claimedAsk == id,
            let entry = store.entry(conversationID: id, baseURL: client.baseURL, token: client.token),
            let attempt = entry.attempt, attempt.clientMessageID == messageID {
+            var working = entry
             if let restored = restoredAsk, restored.fromAttempt == messageID,
                restored.unit.isUntouched(draft: draft, attachments: attachments) {
                 draft = ""
                 attachments = []
                 restoredAsk = nil
+            } else {
+                // The composer holds a revision of the question (or anything
+                // else typed): saved first, so settling the attempt can't
+                // take it with it.
+                let typed = PendingAsk.Payload(
+                    text: composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines),
+                    attachments: attachments)
+                if !typed.isEmpty, typed != attempt.payload {
+                    working.unsent = typed
+                    working.autoSend = false
+                }
             }
-            if let rest = entry.confirmingAttempt() {
+            if let rest = working.confirmingAttempt() {
                 store.park(rest, baseURL: client.baseURL, token: client.token)
                 _ = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token, owner: attentionOwner)
             } else {
@@ -5157,7 +5207,7 @@ final class SessionDetailViewModel {
     /// reopened ask sends by itself.
     private func parkNewAsk(conversationID id: Int, text: String, attachments sending: [Attachment], agent: AgentType) {
         storeAsk(PendingAsk(conversationID: id, agentType: agent, selection: preferredSelectors(for: agent),
-                            unsent: .init(text: text, attachments: sending), autoSend: true),
+                            unsent: .init(text: text, attachments: sending), autoSend: !sendStopped),
                  hold: true)
         // A screen already gone (the creation outlives it) leaves it unheld.
         if !isTornDown { claimedAsk = id }
@@ -5169,7 +5219,7 @@ final class SessionDetailViewModel {
         guard let id = claimedAsk, var entry = askEntry(id) else { return }
         let payload = sendPayload.map { PendingAsk.Payload(text: $0.text, attachments: $0.attachments) }
             ?? entry.unsent ?? .init(text: "", attachments: [])
-        entry.attempt = PendingAsk.Attempt(clientMessageID: clientMessageID, payload: payload)
+        entry.attempt = PendingAsk.Attempt(clientMessageID: clientMessageID, payload: payload, baseline: loadedEnd)
         entry.unsent = nil
         entry.autoSend = false
         storeAsk(entry, hold: true)
@@ -5192,10 +5242,11 @@ final class SessionDetailViewModel {
         if let live = liveTurn, live.isStreaming, !live.admitted, let payload = sendPayload {
             let sending = PendingAsk.Payload(text: payload.text, attachments: payload.attachments)
             if live.promptIssued {
-                entry.attempt = .init(clientMessageID: live.clientMessageId, payload: sending)
+                entry.attempt = .init(clientMessageID: live.clientMessageId, payload: sending,
+                                      baseline: entry.attempt?.baseline ?? loadedEnd)
                 entry.unsent = nil
                 entry.autoSend = false
-            } else if entry.unsent != sending {
+            } else if entry.unsent != sending || sendStopped {
                 // A revision, sent but cut off before it went out: kept, but
                 // not replayed by itself.
                 entry.unsent = sending
@@ -5209,6 +5260,7 @@ final class SessionDetailViewModel {
                 entry.autoSend = false
             }
         }
+        if sendStopped { entry.autoSend = false }
         storeAsk(entry, hold: false)
     }
 
@@ -5221,15 +5273,41 @@ final class SessionDetailViewModel {
         draftCreatedConversationID = nil
         // Teardown already saved it as it stood; only a screen that never
         // held it (a draft gone before its claim) writes it here.
-        if askEntry(id) == nil {
+        if var entry = askEntry(id) {
+            // Stopped before it went out (the creation may have parked it
+            // first): it is never replayed by itself.
+            if sendStopped, entry.autoSend {
+                entry.autoSend = false
+                storeAsk(entry, hold: false)
+            }
+        } else {
             let payload = PendingAsk.Payload(text: text, attachments: sent)
             storeAsk(PendingAsk(conversationID: id, agentType: agent, selection: preferredSelectors(for: agent),
-                                attempt: issued ? .init(clientMessageID: nil, payload: payload) : nil,
-                                unsent: issued ? nil : payload, autoSend: !issued),
+                                attempt: issued ? .init(clientMessageID: nil, payload: payload, baseline: loadedEnd) : nil,
+                                unsent: issued ? nil : payload, autoSend: !issued && !sendStopped),
                      hold: false)
         }
         claimedAsk = nil
         return true
+    }
+
+    /// Whether `attempt` shows in the transcript: in the loaded window, else
+    /// paging back (``PendingAsk/searchPages`` pages at most) until its
+    /// baseline is covered. Nil when the search couldn't finish.
+    private func attemptLanded(_ attempt: PendingAsk.Attempt, in detail: ConversationDetail,
+                               conversationID id: Int) async -> Bool? {
+        let offset = detail.turnsOffset ?? 0
+        if attempt.landed(in: detail.turns, offset: offset) { return true }
+        guard offset > attempt.baseline else { return false }
+        var before = offset
+        for _ in 0..<PendingAsk.searchPages {
+            guard let page = try? await client.conversationTurns(id: id, beforeIndex: before, limit: Self.olderTurnsPage)
+            else { return nil }
+            if attempt.landed(in: page.turns, offset: page.turnsOffset) { return true }
+            if page.turnsOffset <= attempt.baseline || page.turns.isEmpty { return false }
+            before = page.turnsOffset
+        }
+        return nil
     }
 
     /// Opening a conversation: take its parked ask question, if any, and act
@@ -5237,21 +5315,37 @@ final class SessionDetailViewModel {
     /// (never the row's status: an ask is created `in_progress`); an unsent
     /// revision or a question in doubt goes back to the composer; only one
     /// never tried and never stopped is sent by itself.
-    private func claimParkedAsk(_ detail: ConversationDetail) {
+    private func claimParkedAsk(_ detail: ConversationDetail, lifetime: Int) async {
         let store = PendingAskStore.shared
         guard let id = conversationID,
               var entry = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
                                       owner: attentionOwner) else { return }
         let arrived = PendingAsk.promptArrived(in: detail)
-        if arrived, entry.attempt != nil {
-            guard let rest = entry.confirmingAttempt() else {
-                store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
-                return
+        var mayHaveArrived = false
+        if let attempt = entry.attempt {
+            // THIS attempt, after where it went out — not just any message.
+            let landed = await attemptLanded(attempt, in: detail, conversationID: id)
+            guard lifetime == lifecycle, conversationID == id else { return }
+            switch landed {
+            case true?:
+                guard let rest = entry.confirmingAttempt() else {
+                    store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+                    return
+                }
+                entry = rest
+                storeAsk(entry, hold: true)
+            case false?:
+                break
+            case nil:
+                // History older than the search reaches may hold it.
+                mayHaveArrived = true
             }
-            entry = rest
-            storeAsk(entry, hold: true)
         }
-        switch entry.resolution(promptArrived: arrived) {
+        let resolution = entry.resolution(promptArrived: arrived)
+        if mayHaveArrived, case .restore = resolution {
+            notice = String(localized: "This question may already have been sent. Check before sending it again.")
+        }
+        switch resolution {
         case .drop:
             store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
         case .restore(let payload, let fromAttempt):

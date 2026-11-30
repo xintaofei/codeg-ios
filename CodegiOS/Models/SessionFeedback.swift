@@ -154,6 +154,13 @@ struct MessageQueue: Equatable, Sendable {
         items.isEmpty ? nil : items.removeFirst()
     }
 
+    /// Take the first message not `paused`: one whose send is in doubt goes
+    /// out only on its own explicit retry.
+    mutating func dequeue(skipping paused: Set<UUID>) -> QueuedPrompt? {
+        guard let index = items.firstIndex(where: { !paused.contains($0.id) }) else { return nil }
+        return items.remove(at: index)
+    }
+
     @discardableResult
     mutating func remove(_ id: UUID) -> QueuedPrompt? {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }

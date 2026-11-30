@@ -138,7 +138,10 @@ import Testing
         #expect(neverTried().resolution(promptArrived: false) == .send(question))
         // A user message there that this screen never sent: not replayed over it.
         #expect(neverTried().resolution(promptArrived: true) == .restore(question, fromAttempt: nil))
-        #expect(inDoubt().resolution(promptArrived: true) == .drop)
+        // Any user message is no proof of the attempt (round 4, item A): it
+        // is settled only by its echo or `Attempt.landed` — until then, back
+        // to the composer.
+        #expect(inDoubt().resolution(promptArrived: true) == .restore(question, fromAttempt: "m1"))
         #expect(inDoubt().resolution(promptArrived: false) == .restore(question, fromAttempt: "m1"))
     }
 
@@ -240,12 +243,60 @@ import Testing
         #expect(PromptAdmission.settle(running: .some(nil), transcriptHasIt: nil, clientMessageID: "m1") == .unknown)
     }
 
-    @Test func theTranscriptHoldsAPromptBySameWords() {
-        let turns = [user("turn-4", "run  the\ntests"), MessageTurn(id: "turn-5", role: .assistant,
-                                                                     blocks: [.text("ok")], timestamp: t0)]
-        #expect(PromptAdmission.transcript(turns, holdsUserText: "run the tests"))
-        #expect(!PromptAdmission.transcript(turns, holdsUserText: "ok"))
-        #expect(!PromptAdmission.transcript(turns, holdsUserText: "  "))
+    private func image(_ bytes: [UInt8]) -> Codeg.Attachment {
+        Codeg.Attachment(name: "shot", mimeType: "image/png", data: Data(bytes))
+    }
+
+    private func sent(_ id: String, _ text: String, images: [Codeg.Attachment] = []) -> MessageTurn {
+        MessageTurn(id: id, role: .user,
+                    blocks: [ContentBlock.text(text)] + images.map { ContentBlock.image(ImageData(data: $0.base64, mimeType: $0.mimeType, uri: nil)) },
+                    timestamp: t0)
+    }
+
+    /// Round 4, item A: the ask's first question (before the revision's
+    /// baseline) doesn't prove the revision landed; one after it does.
+    @Test func onlyAMatchAfterTheBaselineConfirmsAnAttempt() {
+        let revision = PendingAsk.Attempt(clientMessageID: "m2", payload: .init(text: "why, exactly?", attachments: []),
+                                          baseline: 2)
+        let original = [sent("turn-0", "why, exactly?"), MessageTurn(id: "turn-1", role: .assistant,
+                                                                      blocks: [.text("because")], timestamp: t0)]
+        #expect(!revision.landed(in: original, offset: 0))
+        #expect(revision.landed(in: original + [sent("turn-2", "why,  exactly?")], offset: 0))
+        // Paged: an older page wholly before the baseline proves nothing.
+        #expect(!revision.landed(in: [sent("turn-0", "why, exactly?")], offset: 0))
+        #expect(revision.landed(in: [sent("turn-5", "why, exactly?")], offset: 5))
+    }
+
+    /// Android addendum: full content, not counts — a retry with the
+    /// screenshot swapped is another message; an image alone matches by data.
+    @Test func anAttemptMatchesByTextAndImageContent() {
+        let attempt = PendingAsk.Attempt(clientMessageID: "m1",
+                                         payload: .init(text: "look", attachments: [image([1, 2])]), baseline: 0)
+        #expect(attempt.landed(in: [sent("turn-0", "look", images: [image([1, 2])])], offset: 0))
+        #expect(!attempt.landed(in: [sent("turn-0", "look", images: [image([9, 9])])], offset: 0))
+        #expect(!attempt.landed(in: [sent("turn-0", "look")], offset: 0))
+        let imageOnly = PendingAsk.Attempt(clientMessageID: "m1", payload: .init(text: "", attachments: [image([3])]),
+                                           baseline: 0)
+        #expect(imageOnly.landed(in: [sent("turn-0", "", images: [image([3])])], offset: 0))
+        #expect(!imageOnly.landed(in: [sent("turn-0", "", images: [image([4])])], offset: 0))
+        // Nothing to match on: never "found".
+        let empty = PendingAsk.Attempt(clientMessageID: nil, payload: .init(text: " ", attachments: []), baseline: 0)
+        #expect(!empty.landed(in: [sent("turn-0", "")], offset: 0))
+    }
+
+    /// Round 4, item 2: a queued message in doubt is passed by — only its own
+    /// Retry sends it.
+    @Test func aPausedQueuedMessageIsPassedBy() {
+        var queue = MessageQueue()
+        let doubtful = QueuedPrompt(text: "", attachments: [image([1])])
+        let next = QueuedPrompt(text: "next")
+        queue.enqueue(doubtful)
+        queue.enqueue(next)
+        #expect(queue.hasItems(except: [doubtful.id]))
+        #expect(queue.dequeue(skipping: [doubtful.id])?.id == next.id)
+        #expect(!queue.hasItems(except: [doubtful.id]))
+        #expect(queue.dequeue(skipping: [doubtful.id]) == nil)
+        #expect(queue.items.map(\.id) == [doubtful.id])
     }
 
     /// A late echo takes back what was restored only while the user hasn't

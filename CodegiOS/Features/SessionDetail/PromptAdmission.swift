@@ -98,14 +98,6 @@ extension PromptAdmission {
         return .unknown
     }
 
-    /// Whether `turns` hold a user message saying `text` (whitespace runs
-    /// collapsed, as the server compares).
-    static func transcript(_ turns: [MessageTurn], holdsUserText text: String) -> Bool {
-        let wanted = collapsed(text)
-        guard !wanted.isEmpty else { return false }
-        return turns.contains { $0.role == .user && collapsed(EditResend.originalText(of: $0)) == wanted }
-    }
-
     static func collapsed(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
@@ -258,6 +250,27 @@ struct PendingAsk: Sendable {
     struct Attempt: Equatable, Sendable {
         let clientMessageID: String?
         let payload: Payload
+        /// Global transcript index the attempt would land at (the transcript's
+        /// end when it went out): only a user turn from here on can be it.
+        var baseline: Int = 0
+
+        /// Whether `turns` (the first at global `offset`) show THIS attempt: a
+        /// user turn at or after its baseline with the same full content —
+        /// the same text AND the same images (their data, not their count: a
+        /// retry with the screenshot swapped is another message). Anything
+        /// before the baseline (the ask's first question, say) proves nothing
+        /// about it.
+        func landed(in turns: [MessageTurn], offset: Int) -> Bool {
+            let wantedText = PromptAdmission.collapsed(payload.text)
+            let wantedImages = payload.attachments.map(\.base64).sorted()
+            guard !wantedText.isEmpty || !wantedImages.isEmpty else { return false }
+            for (index, turn) in turns.enumerated() where offset + index >= baseline && turn.role == .user {
+                guard PromptAdmission.collapsed(EditResend.originalText(of: turn)) == wantedText else { continue }
+                let images = EditResend.images(of: turn).map(\.data).sorted()
+                if images == wantedImages { return true }
+            }
+            return false
+        }
     }
 
     let conversationID: Int
@@ -296,15 +309,17 @@ struct PendingAsk: Sendable {
         case send(Payload)
     }
 
-    /// `promptArrived`: the conversation holds a persisted user message — the
-    /// attempt (if any) went in. NOT its status: an ask's row is created
-    /// `in_progress` before anything is sent.
+    /// `promptArrived`: the conversation holds a user message at all — which
+    /// only stops a question never tried from being sent over it. Whether an
+    /// attempt went in is decided before this, by ``Attempt/landed(in:offset:)``
+    /// or its echo — never by the row's status (an ask is created
+    /// `in_progress`).
     func resolution(promptArrived: Bool) -> Resolution {
         if let unsent, !unsent.isEmpty {
             if !promptArrived, autoSend, attempt == nil { return .send(unsent) }
             return .restore(unsent, fromAttempt: nil)
         }
-        if !promptArrived, let attempt { return .restore(attempt.payload, fromAttempt: attempt.clientMessageID) }
+        if let attempt { return .restore(attempt.payload, fromAttempt: attempt.clientMessageID) }
         return .drop
     }
 
@@ -322,6 +337,18 @@ struct PendingAsk: Sendable {
     static func promptArrived(in detail: ConversationDetail) -> Bool {
         detail.inFlightUserTurnId != nil || detail.turns.contains { $0.role == .user }
     }
+
+    /// How far back a reopen pages looking for an attempt above the loaded
+    /// window before it gives up and asks the user to check.
+    static let searchPages = 3
+}
+
+extension MessageQueue {
+    /// Whether anything is waiting besides `paused` (sends in doubt).
+    func hasItems(except paused: Set<UUID>) -> Bool {
+        items.contains { !paused.contains($0.id) }
+    }
+
 }
 
 /// The pending ask questions of this app, per server and conversation; one

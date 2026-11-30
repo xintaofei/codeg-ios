@@ -30,6 +30,8 @@ struct MidTurnStrips: View {
                     QueueCard(
                         items: queued,
                         held: model.queueHeld && !model.isInFlight,
+                        paused: model.pausedQueueIDs,
+                        onRetry: { model.retryQueued($0) },
                         canSteer: model.canSteer,
                         channel: model.steerChannel,
                         onSteer: { model.steerQueued($0) },
@@ -55,6 +57,9 @@ private struct QueueCard: View {
     let items: [QueuedPrompt]
     /// Paused after a send that failed — "send now" resumes it.
     let held: Bool
+    /// Messages whose send is in doubt: each waits for its own Retry.
+    var paused: Set<UUID> = []
+    var onRetry: (UUID) -> Void = { _ in }
     let canSteer: Bool
     let channel: SteerChannel
     let onSteer: (UUID) -> Void
@@ -95,7 +100,9 @@ private struct QueueCard: View {
             }
             ForEach(shown) { item in
                 QueueRow(item: item,
-                         canSteer: canSteer && item.attachments.isEmpty,
+                         inDoubt: paused.contains(item.id),
+                         onRetry: { onRetry(item.id) },
+                         canSteer: canSteer && item.attachments.isEmpty && !paused.contains(item.id),
                          channel: channel,
                          onSteer: { onSteer(item.id) },
                          onEdit: { onEdit(item.id) },
@@ -123,6 +130,9 @@ private struct QueueCard: View {
 
 private struct QueueRow: View {
     let item: QueuedPrompt
+    /// Its send may have gone in: paused, with Retry and Discard.
+    var inDoubt = false
+    var onRetry: () -> Void = {}
     let canSteer: Bool
     let channel: SteerChannel
     let onSteer: () -> Void
@@ -131,12 +141,20 @@ private struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(item.text.isEmpty ? String(localized: "Image") : item.text)
-                .font(.caption)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.text.isEmpty ? String(localized: "Image") : item.text)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                if inDoubt {
+                    Label("May already have been sent — paused", systemImage: "pause.circle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.warning)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if !item.attachments.isEmpty {
                 Label {
                     Text(verbatim: "\(item.attachments.count)")
@@ -149,6 +167,11 @@ private struct QueueRow: View {
                 .fixedSize()
             }
             Menu {
+                if inDoubt {
+                    Button(action: onRetry) {
+                        Label("Retry", systemImage: "arrow.clockwise")
+                    }
+                }
                 if canSteer {
                     Button(action: onSteer) {
                         Label(channel == .pull ? LocalizedStringKey("Send as note for next check") : LocalizedStringKey("Insert into current turn"),
@@ -159,7 +182,11 @@ private struct QueueRow: View {
                     Label("Edit", systemImage: "pencil")
                 }
                 Button(role: .destructive, action: onRemove) {
-                    Label("Remove", systemImage: "trash")
+                    if inDoubt {
+                        Label("Discard", systemImage: "trash")
+                    } else {
+                        Label("Remove", systemImage: "trash")
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis")

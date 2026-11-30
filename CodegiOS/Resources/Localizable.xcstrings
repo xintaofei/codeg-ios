@@ -1,6 +1,39 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Discard" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃"
+          }
+        }
+      }
+    },
+    "May already have been sent — paused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能已经发出，已暂停"
+          }
+        }
+      }
+    },
+    "This question may already have been sent. Check before sending it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条提问可能已经发出，请确认后再发送"
+          }
+        }
+      }
+    },
     "The conversation went back to before this message, but your edit didn't arrive. Send it as a new message instead." : {
       "extractionState" : "manual",
       "localizations" : {
