@@ -26,22 +26,47 @@ import Testing
                             ], groups: [])),
     ])
 
-    /// A model over a probe catalog, for a conversation (`conversationID`) or
-    /// a draft (nil), counting connection resolutions.
+    /// What the test's "server" answers: the conversation (nil = draft), the
+    /// live snapshot (nil = not connected), and how often the probe ran.
+    @MainActor final class Stage {
+        var conversationID: Int?
+        var snapshot: SessionSnapshot?
+        var probes = 0
+        init(conversationID: Int?) { self.conversationID = conversationID }
+    }
+
+    /// A model over a probe catalog. With `warm`, it first opened as a draft
+    /// (the probe ran then, so the app holds that agent's catalog), and only
+    /// then became the conversation.
     private func model(
-        agent: AgentType, conversationID: Int?, caps: ServerCapabilities?, resolves: ResolveCounter
+        agent: AgentType, conversationID: Int?, caps: ServerCapabilities?, resolves: ResolveCounter,
+        warm: Bool = false, stage: Stage? = nil
     ) async -> AgentOptionsModel {
+        let stage = stage ?? Stage(conversationID: conversationID)
         let model = AgentOptionsModel(client: CodegClient(baseURL: Self.identity.baseURL, token: "t"))
         model.capabilities = caps
-        model.conversationID = { conversationID }
-        model.loadSnapshot = { nil }
-        model.probeCatalog = { _, _ in Self.catalog }
+        model.conversationID = { stage.conversationID }
+        model.loadSnapshot = { stage.snapshot }
+        model.probeCatalog = { _, _ in
+            stage.probes += 1
+            return Self.catalog
+        }
+        model.liveSelectorPoll = (.milliseconds(10), 300)
         model.resolveConnection = {
             await resolves.bump()
             throw APIError.transport("offline")
         }
+        if warm {
+            stage.conversationID = nil
+            model.prepare(agentType: agent, workingDir: "/p")
+            for _ in 0..<200 where model.phase != .loaded { try? await Task.sleep(for: .milliseconds(5)) }
+            stage.conversationID = conversationID
+        }
         model.prepare(agentType: agent, workingDir: "/p")
-        for _ in 0..<200 where model.phase != .loaded { try? await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where model.phase == .idle { try? await Task.sleep(for: .milliseconds(5)) }
+        // Re-opened on the same agent, the phase doesn't pass through idle:
+        // give the sheet's load its turn.
+        if warm { try? await Task.sleep(for: .milliseconds(60)) }
         return model
     }
 
@@ -76,18 +101,53 @@ import Testing
 
     // MARK: Opening the sheet
 
-    @Test func existingConversationIsNotPreconnectedNorPrefilled() async {
+    /// Review #7 / U9: an existing conversation that isn't connected starts
+    /// no agent — no probe, no connection — and says it keeps its settings.
+    @Test func existingConversationStartsNoAgent() async {
         let agent = agent("open")
         defer { cleanUp(agent) }
         let resolves = ResolveCounter()
-        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.50.1"), resolves: resolves)
-        #expect(model.phase == .loaded)
+        let stage = Stage(conversationID: 7)
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.50.1"),
+                                resolves: resolves, stage: stage)
+        #expect(model.phase == .awaitingConnection)
+        #expect(stage.probes == 0)
         #expect(await resolves.value == 0)
-        #expect(model.storedSelectionPending)
-        // The saved default ("c") is not shown as this conversation's value.
+        #expect(model.sessionSettings(modeTitle: "Mode").isEmpty)
+    }
+
+    /// …and fills in once the conversation's own connection publishes its
+    /// selectors.
+    @Test func liveSelectorsFillTheSheetIn() async throws {
+        let agent = agent("live")
+        defer { cleanUp(agent) }
+        let stage = Stage(conversationID: 7)
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.50.1"),
+                                resolves: ResolveCounter(), stage: stage)
+        #expect(model.phase == .awaitingConnection)
+        stage.snapshot = try CodegJSON.decoder.decode(SessionSnapshot.self, from: Data(#"""
+        {"config_options":[{"id":"model","name":"Model","category":"model",
+          "kind":{"type":"select","current_value":"b","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}}],
+         "selectors_ready":true,"available_commands":[]}
+        """#.utf8))
+        for _ in 0..<300 where model.phase != .loaded { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.phase == .loaded && !model.storedSelectionPending)
+        #expect(model.sessionSettings(modeTitle: "Mode").first?.choice?.currentValue == "b")
+        #expect(stage.probes == 0)
+    }
+
+    /// A catalog already held in the app is shown, without the defaults as
+    /// its values and without a probe.
+    @Test func aHeldCatalogIsShownWithoutTheDefaults() async {
+        let agent = agent("held")
+        defer { cleanUp(agent) }
+        let stage = Stage(conversationID: 7)
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.50.1"),
+                                resolves: ResolveCounter(), warm: true, stage: stage)
+        #expect(stage.probes == 1)   // the draft's, before it became the conversation
+        #expect(model.phase == .loaded && model.storedSelectionPending)
         #expect(model.showsSelection(.config(id: "model")) == false)
-        let setting = model.sessionSettings(modeTitle: "Mode").first
-        #expect(setting?.choice?.currentValue == "a")
+        #expect(model.sessionSettings(modeTitle: "Mode").first?.choice?.currentValue == "a")
     }
 
     @Test func draftStillOpensOnTheDefaults() async {
@@ -103,7 +163,8 @@ import Testing
         // codeg 0.47 has no per-conversation memory: the default is the only one.
         let agent = agent("old")
         defer { cleanUp(agent) }
-        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.47.0"), resolves: ResolveCounter())
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.47.0"),
+                                resolves: ResolveCounter(), warm: true)
         #expect(!model.keepsOwnSelection)
         #expect(!model.storedSelectionPending)
         #expect(model.sessionSettings(modeTitle: "Mode").first?.choice?.currentValue == "c")
@@ -114,7 +175,8 @@ import Testing
     @Test func pickInExistingConversationIsNotADefault() async {
         let agent = agent("pick")
         defer { cleanUp(agent) }
-        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.48.0"), resolves: ResolveCounter())
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.48.0"),
+                                resolves: ResolveCounter(), warm: true)
         model.selectConfig(optionId: "model", valueId: "b")
         #expect(SelectorPrefsStore.prefs(for: agent).configValues?["model"] == "c")
         #expect(model.showsSelection(.config(id: "model")))
@@ -134,7 +196,8 @@ import Testing
     @Test func pickOnOlderServerIsRemembered() async {
         let agent = agent("oldpick")
         defer { cleanUp(agent) }
-        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.46.0"), resolves: ResolveCounter())
+        let model = await model(agent: agent, conversationID: 7, caps: await capabilities("0.46.0"),
+                                resolves: ResolveCounter(), warm: true)
         model.selectConfig(optionId: "model", valueId: "a")
         #expect(SelectorPrefsStore.prefs(for: agent).configValues?["model"] == "a")
     }

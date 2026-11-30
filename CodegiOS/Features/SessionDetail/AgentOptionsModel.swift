@@ -31,6 +31,11 @@ final class AgentOptionsModel {
         case loaded            // modes/config available
         case empty             // loaded, but nothing configurable
         case failed(String)
+        /// An existing conversation with no live session and no catalog held
+        /// in the app: no probe agent is started just to list its options
+        /// (plan U9). The sheet says the conversation keeps its last settings
+        /// and fills in once its connection publishes them.
+        case awaitingConnection
     }
 
     /// What a selection targets: the session's mode, or one config option by id.
@@ -81,6 +86,10 @@ final class AgentOptionsModel {
     /// The sheet says so and marks only what was picked here; the button shows
     /// no values. Cleared by the first live snapshot.
     private(set) var storedSelectionPending = false
+
+    /// The selection on screen came from a live session (not from the
+    /// defaults a draft's catalog was filled with).
+    private var selectionIsLive = false
 
     private(set) var phase: Phase = .idle
     private(set) var snapshot: AgentOptionsSnapshot?
@@ -137,6 +146,7 @@ final class AgentOptionsModel {
             selectedModeId = nil
             selectedConfig = [:]
             storedSelectionPending = false
+            selectionIsLive = false
             phase = .idle
         }
         self.agentType = agentType
@@ -166,11 +176,41 @@ final class AgentOptionsModel {
             //    (highlights are defaults, not authoritative).
             if let cached = self.cache[agentType] {
                 self.applyCatalog(cached)
+                if self.isExistingConversation { await self.watchForLiveSelectors(agentType) }
                 return
             }
-            // 3) Otherwise auto-run the probe (formerly the manual "Load options"
-            //    tap) so opening the sheet loads the config on its own.
+            // 3) An existing conversation starts no agent to list them (U9):
+            //    wait for its own connection instead.
+            if self.isExistingConversation {
+                self.phase = .awaitingConnection
+                await self.watchForLiveSelectors(agentType)
+                return
+            }
+            // 4) A draft: auto-run the probe (formerly the manual "Load
+            //    options" tap) so opening the sheet loads the config on its own.
             self.load()
+        }
+    }
+
+    /// The conversation has a server row (not a draft).
+    private var isExistingConversation: Bool { conversationID?() != nil }
+
+    /// How often an open sheet re-reads the live snapshot while an existing
+    /// conversation isn't connected (a spawn-free read), and for how long.
+    @ObservationIgnored var liveSelectorPoll: (interval: Duration, attempts: Int) = (.seconds(2), 150)
+
+    /// Re-read the conversation's live snapshot until its selectors arrive —
+    /// the conversation connected (a send, another client) — and show them.
+    /// Ends with the sheet's load task (`prepare` again, `teardown`).
+    private func watchForLiveSelectors(_ agentType: AgentType) async {
+        for _ in 0..<liveSelectorPoll.attempts {
+            try? await Task.sleep(for: liveSelectorPoll.interval)
+            guard !Task.isCancelled, self.agentType == agentType else { return }
+            guard let snap = try? await fetchSnapshot(), snap.hasSelectors else { continue }
+            guard !Task.isCancelled, self.agentType == agentType, applying.isEmpty else { return }
+            cache[agentType] = snap.asOptionsSnapshot
+            applyAuthoritative(snap)
+            return
         }
     }
 
@@ -206,6 +246,7 @@ final class AgentOptionsModel {
             selectedModeId = nil
             selectedConfig = [:]
             storedSelectionPending = false
+            selectionIsLive = false
             phase = .idle
         }
         self.agentType = agentType
@@ -260,6 +301,13 @@ final class AgentOptionsModel {
                 return
             }
             if Task.isCancelled { return }
+            // An existing conversation never probes (U9): what it held, else wait.
+            if self.isExistingConversation {
+                if let cached = self.cache[agentType] { self.applyCatalog(cached) }
+                else { self.phase = .awaitingConnection }
+                await self.watchForLiveSelectors(agentType)
+                return
+            }
             self.phase = .loading   // no live selectors — a probe agent is now starting
             do {
                 let probe = try await self.describeOptions(agentType, workingDir)
@@ -294,6 +342,7 @@ final class AgentOptionsModel {
         let options = snap.asOptionsSnapshot
         snapshot = options
         storedSelectionPending = false
+        selectionIsLive = true
         selectedModeId = snap.modes?.currentModeId ?? snap.currentMode ?? selectedModeId
         for option in snap.configOptions ?? [] {
             if let current = option.kind.currentValueString, !current.isEmpty {
@@ -347,11 +396,18 @@ final class AgentOptionsModel {
         snapshot = snap
         if keepsOwnSelection {
             storedSelectionPending = true
+            // Defaults a draft's catalog was filled with are not this
+            // conversation's; the last live session's values may stand.
+            if !selectionIsLive {
+                selectedModeId = nil
+                selectedConfig = [:]
+            }
             dropRejectedPreferences(in: snap.configOptions, modes: snap.modes)
             phase = snap.isEmpty ? .empty : .loaded
             return
         }
         storedSelectionPending = false
+        selectionIsLive = false
         let prefs = agentType.map { SelectorPrefsStore.prefs(for: $0) } ?? SelectorPrefs()
         if selectedModeId == nil {
             if let saved = prefs.modeId,

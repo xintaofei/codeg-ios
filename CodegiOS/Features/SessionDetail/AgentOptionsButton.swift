@@ -231,6 +231,8 @@ private struct AgentOptionsSheet: View {
                             errorCard(message)
                         case .empty:
                             hint(Text("This agent has no configurable options."))
+                        case .awaitingConnection:
+                            hint(Text("Uses this conversation’s last settings. The actual values show once it’s connected."))
                         case .loaded:
                             if options.storedSelectionPending {
                                 hint(Text("Uses this conversation’s last settings. The actual values show once it’s connected."))
