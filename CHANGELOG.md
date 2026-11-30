@@ -50,6 +50,25 @@ the text as the git tag message and the GitHub Release notes.
   it was found on the server and where to get it, and upgrades it through
   its own updater with the updater's output shown live.
 
+- **Edit and resend a message** — long-press one of your messages and pick
+  "Edit message" to change it and send it again: the conversation goes back
+  to just before it, and everything after it is replaced by the new reply.
+  Offered only while the conversation's agent is connected and says it can
+  (codeg 0.49 with claude-agent-acp 0.112 or codex-acp 2.12 and later) —
+  never on an older server, which would send the edit as a new message.
+  Not offered for the first message; a message whose images weren't saved
+  says why it can't be edited instead of dropping them.
+- **Ask about this** — on codeg 0.49 and later, the Ask button under a reply
+  (or "Ask about this" in a message's long-press menu) opens the message to
+  pick the passage to ask about, then starts a side conversation with it
+  quoted and linked to this one, on the agent of your choice. Session
+  Details lists a conversation's ask conversations, and an ask conversation
+  can be converted to a normal one from its "…" menu. A link to a
+  conversation in a transcript (`codeg://session/<id>`) opens it.
+- **Waiting for you** — while the agent waits on a permission, an answer or
+  a plan approval, the session's title bar says so, and so does its row in
+  a list shown beside it (iPad).
+
 ### Changed
 
 - **Needs codeg 0.46 or later** — this release fixes compatibility with
