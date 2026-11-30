@@ -20,13 +20,6 @@ enum AgentTOML {
 
     // MARK: - Tiny regex helpers
 
-    private static func capture(_ pattern: String, _ s: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let range = NSRange(s.startIndex..., in: s)
-        guard let m = re.firstMatch(in: s, range: range), m.numberOfRanges > 1,
-              let r = Range(m.range(at: 1), in: s) else { return nil }
-        return String(s[r])
-    }
     private static func matches(_ pattern: String, _ s: String) -> Bool {
         guard let re = try? NSRegularExpression(pattern: pattern) else { return false }
         return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
@@ -178,11 +171,7 @@ enum AgentTOML {
     /// The decoded string value of the assignment at `index` — the whole
     /// value, when it runs over several lines.
     static func stringValue(_ lines: [String], at index: Int) -> String? {
-        guard let eq = lines[index].firstIndex(of: "=") else { return nil }
-        var text = String(lines[index][lines[index].index(after: eq)...])
-        let span = assignmentSpan(lines, index)
-        if span.upperBound > index { text += "\n" + lines[(index + 1)...span.upperBound].joined(separator: "\n") }
-        return decodeTomlString(text)
+        valueText(lines, at: index).flatMap(decodeTomlString)
     }
 
     /// For each line, whether it starts inside a multi-line string (`"""…"""`
@@ -256,42 +245,6 @@ enum AgentTOML {
         return out + "\""
     }
 
-    // MARK: - TOML scalar parsing
-
-    private static func parseAssignmentKey(_ rawLine: String) -> String? {
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-        if line.isEmpty || line.hasPrefix("#") { return nil }
-        guard let eq = line.firstIndex(of: "="), eq != line.startIndex else { return nil }
-        let key = line[line.startIndex..<eq].trimmingCharacters(in: .whitespaces)
-        guard !key.isEmpty, matches("^[A-Za-z0-9_.-]+$", key) else { return nil }
-        return key
-    }
-
-    private static func parseStringLiteral(_ raw: String) -> String? {
-        decodeTomlString(raw)
-    }
-
-    private static func parseStringAssignment(_ rawLine: String) -> (key: String, value: String)? {
-        guard let key = parseAssignmentKey(rawLine) else { return nil }
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-        guard let eq = line.firstIndex(of: "=") else { return nil }
-        let valueText = String(line[line.index(after: eq)...])
-        guard let value = parseStringLiteral(valueText) else { return nil }
-        return (key, value.trimmingCharacters(in: .whitespaces))
-    }
-
-    private static func parseBooleanAssignment(_ rawLine: String) -> (key: String, value: Bool)? {
-        guard let key = parseAssignmentKey(rawLine) else { return nil }
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-        guard let eq = line.firstIndex(of: "=") else { return nil }
-        let valueText = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-        // /^(true|false)(?:\s+#.*)?$/
-        if matches("^(true|false)(?:\\s+#.*)?$", valueText) {
-            return (key, valueText.hasPrefix("true"))
-        }
-        return nil
-    }
-
     // MARK: - Extract (read)
 
     struct CodexTomlValues {
@@ -311,90 +264,45 @@ enum AgentTOML {
 
     static let codexSuppressUnstableFeaturesWarningKey = "suppress_unstable_features_warning"
 
+    /// Read by full decoded key path (table + dotted key), so every way
+    /// TOML can spell a key reads the same: `skills = true` under
+    /// `[features]`, `features.skills = true` or `features."skills" = true`
+    /// at the root, `[model_providers."mine"]` + `base_url`, a root
+    /// `model_providers.mine.base_url`. Root keys are read from the root
+    /// only — `[profiles.x]`'s `model_reasoning_effort` is that profile's.
     static func extractCodexToml(_ configTomlText: String) -> CodexTomlValues {
         var v = CodexTomlValues()
         var providerNames = Set<String>()
-        var currentProviderSection: String? = nil
-        var inFeaturesSection = false
-        var inRootTable = true
-
         let allLines = lines(configTomlText)
-        let inString = linesInsideMultilineString(allLines)
-        for (lineIndex, rawLine) in allLines.enumerated() {
-            if inString[lineIndex] { continue }
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            let headerParts = tableHeaderParts(line)
-            let header = headerParts?.raw
-            if header != nil { inRootTable = false }
-            // Root table only: the same key under `[profiles.<name>]` is that
-            // profile's alone, and the writer edits the root spelling.
-            if inRootTable, let on = namedBoolean(rawLine, key: codexSuppressUnstableFeaturesWarningKey) {
-                v.suppressUnstableFeaturesWarning = on
-                continue
+        for (index, scope) in scopes(allLines).enumerated() {
+            if let header = scope.header, !scope.isArrayHeader, header.count >= 2, header[0] == "model_providers" {
+                providerNames.insert(header[1])
             }
-
-            if let keys = headerParts?.keys, headerParts?.isArray == false, keys.count == 2, keys[0] == "model_providers" {
-                let section = keys[1]
-                currentProviderSection = section
-                inFeaturesSection = false
-                if !section.trimmingCharacters(in: .whitespaces).isEmpty { providerNames.insert(section.trimmingCharacters(in: .whitespaces)) }
-                continue
-            }
-            if headerParts?.keys == ["features"], headerParts?.isArray == false {
-                inFeaturesSection = true; currentProviderSection = nil; continue
-            }
-            if header != nil {
-                currentProviderSection = nil; inFeaturesSection = false; continue
-            }
-
-            // Decoded whole, a multi-line value included.
-            let assignment = parseAssignmentKey(rawLine).flatMap { key in
-                stringValue(allLines, at: lineIndex).map { (key: key, value: $0.trimmingCharacters(in: .whitespaces)) }
-            }
-            // Root table only: the same keys under `[profiles.<name>]` are that
-            // profile's, and the writer edits the root spelling — a profile's
-            // `model_reasoning_effort` must not replace the root one.
-            if let a = assignment, inRootTable {
-                if a.key == "model" { v.model = a.value; continue }
-                if a.key == "model_provider" { v.modelProvider = a.value; continue }
-                if a.key == "model_reasoning_effort" {
-                    v.modelReasoningEffort = CodexReasoningEffort(rawValue: a.value.lowercased()) ?? .fallback
-                    continue
+            guard let path = scope.fullPath else { continue }
+            func string() -> String? { stringValue(allLines, at: index)?.trimmingCharacters(in: .whitespaces) }
+            switch path {
+            case [codexSuppressUnstableFeaturesWarningKey]:
+                if let on = boolValue(allLines, at: index) { v.suppressUnstableFeaturesWarning = on }
+            case ["model"]:
+                if let s = string() { v.model = s }
+            case ["model_provider"]:
+                if let s = string() { v.modelProvider = s }
+            case ["model_reasoning_effort"]:
+                if let s = string() { v.modelReasoningEffort = CodexReasoningEffort(rawValue: s.lowercased()) ?? .fallback }
+            case ["service_tier"]:
+                if let s = string() { v.serviceTierFast = s.lowercased() == "fast" }
+            case ["features", "responses_websockets_v2"]:
+                if let on = boolValue(allLines, at: index) { v.featureResponsesWebsocketsV2 = on }
+            case ["features", "skills"]:
+                if let on = boolValue(allLines, at: index) { v.featureSkills = on }
+            default:
+                guard path.count >= 3, path[0] == "model_providers" else { break }
+                let provider = path[1]
+                providerNames.insert(provider)
+                if path.count == 3, path[2] == "base_url", let s = string(), !s.isEmpty { v.providerBaseUrls[provider] = s }
+                if path.count == 3, path[2] == "supports_websockets", let on = boolValue(allLines, at: index) {
+                    v.providerSupportsWebsockets[provider] = on
                 }
-                if a.key == "service_tier" {
-                    v.serviceTierFast = a.value.lowercased() == "fast"; continue
-                }
-            }
-
-            if let b = parseBooleanAssignment(rawLine) {
-                if let section = currentProviderSection, b.key == "supports_websockets" {
-                    v.providerSupportsWebsockets[section] = b.value
-                    providerNames.insert(section.trimmingCharacters(in: .whitespaces)); continue
-                }
-                if inFeaturesSection && b.key == "responses_websockets_v2" { v.featureResponsesWebsocketsV2 = b.value; continue }
-                if inFeaturesSection && b.key == "skills" { v.featureSkills = b.value; continue }
-                if let p = capture("^model_providers\\.([A-Za-z0-9_-]+)\\.supports_websockets$", b.key) {
-                    providerNames.insert(p.trimmingCharacters(in: .whitespaces))
-                    v.providerSupportsWebsockets[p] = b.value; continue
-                }
-                if b.key == "features.responses_websockets_v2" { v.featureResponsesWebsocketsV2 = b.value; continue }
-                if b.key == "features.skills" { v.featureSkills = b.value; continue }
-            }
-
-            guard let a = assignment else { continue }
-
-            if let rawKey = parseAssignmentKey(rawLine),
-               let p = capture("^model_providers\\.([A-Za-z0-9_-]+)\\.", rawKey) {
-                providerNames.insert(p.trimmingCharacters(in: .whitespaces))
-            }
-            if let section = currentProviderSection, a.key == "base_url", !a.value.isEmpty {
-                v.providerBaseUrls[section] = a.value
-                providerNames.insert(section.trimmingCharacters(in: .whitespaces)); continue
-            }
-            if let p = capture("^model_providers\\.([A-Za-z0-9_-]+)\\.base_url$", a.key), !a.value.isEmpty {
-                v.providerBaseUrls[p] = a.value
-                providerNames.insert(p.trimmingCharacters(in: .whitespaces))
             }
         }
 
@@ -492,18 +400,11 @@ enum AgentTOML {
     // MARK: - TOML root writers
 
     private static func rootEndIndex(_ lines: [String]) -> Int {
-        let inString = linesInsideMultilineString(lines)
-        for (i, l) in lines.enumerated() where !inString[i] {
-            if tableHeader(l) != nil { return i }
-        }
-        return lines.count
+        scopes(lines).firstIndex { $0.header != nil } ?? lines.count
     }
 
     private static func rootAssignmentIndex(_ lines: [String], _ key: String) -> Int {
-        let end = rootEndIndex(lines)
-        let inString = linesInsideMultilineString(lines)
-        for i in 0..<end where !inString[i] && parseAssignmentKey(lines[i]) == key { return i }
-        return -1
+        assignmentIndex(lines, [key]) ?? -1
     }
 
     /// The lines an assignment at `index` occupies: itself, plus the lines of
@@ -522,6 +423,8 @@ enum AgentTOML {
         lines.replaceSubrange(span, with: line.map { [$0] } ?? [])
     }
 
+    /// Where a new root key goes. After an assignment means after ALL of
+    /// it — a multi-line value's closing line — never inside the string.
     private static func preferredRootInsertion(_ lines: [String], _ key: String) -> Int {
         if key == "model" {
             let p = rootAssignmentIndex(lines, "model_provider")
@@ -529,7 +432,7 @@ enum AgentTOML {
         }
         if key == "model_reasoning_effort" {
             let m = rootAssignmentIndex(lines, "model")
-            return m >= 0 ? m + 1 : 0
+            return m >= 0 ? assignmentSpan(lines, m).upperBound + 1 : 0
         }
         var insertAt = rootEndIndex(lines)
         while insertAt > 0 && lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty { insertAt -= 1 }
@@ -544,41 +447,25 @@ enum AgentTOML {
             if idx >= 0 { replaceAssignment(&ls, at: idx, with: nil) }
             return join(ls)
         }
-        // Unchanged: left exactly as written.
-        if idx >= 0, stringValue(ls, at: idx)?.trimmingCharacters(in: .whitespaces) == next { return join(ls) }
-        let lineText = "\(key) = \(jsonQuote(value))"
-        if idx >= 0 { replaceAssignment(&ls, at: idx, with: lineText) }
-        else { ls.insert(lineText, at: max(0, preferredRootInsertion(ls, key))) }
+        // Unchanged (byte for byte — canonically equivalent text is not the
+        // same value to codex): left exactly as written.
+        if idx >= 0, let current = stringValue(ls, at: idx)?.trimmingCharacters(in: .whitespaces),
+           current.utf8.elementsEqual(next.utf8) { return join(ls) }
+        setValue(&ls, path: [key], value: jsonQuote(value), newTableAtRootEnd: true)
         return join(ls)
-    }
-
-    /// The value of a `key = true|false` line, the key bare or quoted (the
-    /// desktop's `parseTomlNamedBooleanAssignment`); nil for anything else.
-    static func namedBoolean(_ rawLine: String, key: String) -> Bool? {
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-        guard let re = try? NSRegularExpression(
-            pattern: #"^("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*(true|false)\s*(?:#.*)?$"#,
-            options: [.dotMatchesLineSeparators]),
-              let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              let nameRange = Range(m.range(at: 1), in: line),
-              let valueRange = Range(m.range(at: 2), in: line) else { return nil }
-        var name = String(line[nameRange])
-        if name.hasPrefix("\"") || name.hasPrefix("'") { name = String(name.dropFirst().dropLast()) }
-        return name == key ? line[valueRange] == "true" : nil
     }
 
     /// Set a root-table boolean, or — with nil — DELETE its line (plan §B4: an
     /// opt-in flag whose upstream default is false is removed, not written
-    /// `= false`). Touches that one line only: every other line, the blank
-    /// ones and the line endings (CRLF stays CRLF) are kept as written, and
-    /// nothing is trimmed (the desktop's `updateTomlRootBooleanKey`). A new
-    /// line goes at the end of the root table, before the first `[section]`.
+    /// `= false`). Touches that one assignment only: every other line, the
+    /// blank ones and the line endings (CRLF stays CRLF) are kept as written,
+    /// and nothing is trimmed (the desktop's `updateTomlRootBooleanKey`). A
+    /// new line goes at the end of the root table, before the first
+    /// `[section]`.
     static func setRootBoolOrRemove(_ tomlText: String, _ key: String, _ value: Bool?) -> String {
         let eol = tomlText.contains("\r\n") ? "\r\n" : "\n"
         var ls = tomlText.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        let end = rootEndIndex(ls)
-        let inString = linesInsideMultilineString(ls)
-        let index = (0..<end).first { !inString[$0] && namedBoolean(ls[$0], key: key) != nil }
+        let index = assignmentIndex(ls, [key])
         guard let value else {
             if let index { replaceAssignment(&ls, at: index, with: nil) }
             return ls.joined(separator: eol)
@@ -602,82 +489,194 @@ enum AgentTOML {
         return join(ls)
     }
 
+    // MARK: - Key paths (scope-aware)
+
+    /// An assignment's key as TOML reads it — dotted, each part bare,
+    /// `"basic"` (escapes) or `'literal'`, whitespace around the dots — with
+    /// the key as written and where its value starts. Nil for any other line.
+    static func assignmentKeyPath(_ rawLine: String) -> (keys: [String], written: String, valueStart: String.Index)? {
+        let line = rawLine
+        var i = line.startIndex
+        func skipSpace() { while i < line.endIndex, line[i] == " " || line[i] == "\t" { i = line.index(after: i) } }
+        skipSpace()
+        let keyStart = i
+        guard i < line.endIndex, line[i] != "#", line[i] != "[" else { return nil }
+        var keys: [String] = []
+        while true {
+            skipSpace()
+            guard i < line.endIndex else { return nil }
+            let ch = line[i]
+            if ch == "\"" || ch == "'" {
+                var j = line.index(after: i)
+                var closed = false
+                while j < line.endIndex {
+                    if ch == "\"", line[j] == "\\" {
+                        j = line.index(after: j)
+                        if j < line.endIndex { j = line.index(after: j) }
+                        continue
+                    }
+                    if line[j] == ch { closed = true; break }
+                    j = line.index(after: j)
+                }
+                guard closed, let key = decodeTomlString(String(line[i...j])) else { return nil }
+                keys.append(key)
+                i = line.index(after: j)
+            } else {
+                let start = i
+                while i < line.endIndex, line[i].isASCII, line[i].isLetter || line[i].isNumber || line[i] == "_" || line[i] == "-" {
+                    i = line.index(after: i)
+                }
+                guard start < i else { return nil }
+                keys.append(String(line[start..<i]))
+            }
+            skipSpace()
+            guard i < line.endIndex else { return nil }
+            if line[i] == "." { i = line.index(after: i); continue }
+            if line[i] == "=" { break }
+            return nil
+        }
+        let written = line[keyStart..<i].trimmingCharacters(in: .whitespaces)
+        return (keys, written, line.index(after: i))
+    }
+
+    /// Each line's place in the document: the table it sits in (nil inside an
+    /// `[[array]]` element — never addressed here), its own key path if it is
+    /// an assignment, its header if it is one. Lines inside a multi-line
+    /// string are neither.
+    struct LineScope {
+        var table: [String]?
+        var key: [String]?
+        var written: String?
+        var header: [String]?
+        var isArrayHeader = false
+
+        var fullPath: [String]? {
+            guard let table, let key else { return nil }
+            return table + key
+        }
+    }
+
+    static func scopes(_ lines: [String]) -> [LineScope] {
+        let inString = linesInsideMultilineString(lines)
+        var table: [String]? = []
+        return lines.indices.map { i in
+            if inString[i] { return LineScope(table: nil) }
+            if let parts = tableHeaderParts(lines[i]) {
+                table = parts.isArray ? nil : parts.keys
+                return LineScope(table: nil, header: parts.keys, isArrayHeader: parts.isArray)
+            }
+            guard let assignment = assignmentKeyPath(lines[i]) else { return LineScope(table: table) }
+            return LineScope(table: table, key: assignment.keys, written: assignment.written)
+        }
+    }
+
+    /// The first assignment whose full decoded path — its table plus its own
+    /// dotted key — is `path`: `features.skills = …` at the root,
+    /// `skills = …` under `[features]` and `"skills" = …` there all are
+    /// `["features", "skills"]`.
+    static func assignmentIndex(_ lines: [String], _ path: [String]) -> Int? {
+        scopes(lines).firstIndex { $0.fullPath == path }
+    }
+
+    /// The value text of the assignment at `index` (all of it, a multi-line
+    /// value included), as written.
+    private static func valueText(_ lines: [String], at index: Int) -> String? {
+        guard let assignment = assignmentKeyPath(lines[index]) else { return nil }
+        var text = String(lines[index][assignment.valueStart...])
+        let span = assignmentSpan(lines, index)
+        if span.upperBound > index { text += "\n" + lines[(index + 1)...span.upperBound].joined(separator: "\n") }
+        return text
+    }
+
+    private static func boolValue(_ lines: [String], at index: Int) -> Bool? {
+        guard let text = valueText(lines, at: index)?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if matches("^(true|false)(?:\\s*#.*)?$", text) { return text.hasPrefix("true") }
+        return nil
+    }
+
+    /// Set (or, with nil, delete) the value at `path`, wherever and however
+    /// the document defines it:
+    /// - an assignment with that full path is updated in place, its key kept
+    ///   as written (`features."skills"`, a root `model_providers.x.base_url`);
+    /// - else the line goes into the table's `[header]` section, if it has
+    ///   one; else next to the dotted keys that define the table (after the
+    ///   last of them, its key written relative to that line's table);
+    /// - and only when the table isn't defined in any form is a `[table]`
+    ///   created — at the end of the root table, or at the end of the
+    ///   document. A table defined by dotted keys gets no header: TOML (and
+    ///   the server) refuse that as a redeclaration.
+    /// `value` is TOML value text. An unchanged value is left as written.
+    static func setValue(_ lines: inout [String], path: [String], value: String?, newTableAtRootEnd: Bool) {
+        let scope = scopes(lines)
+        if let index = scope.firstIndex(where: { $0.fullPath == path }) {
+            guard let value else {
+                replaceAssignment(&lines, at: index, with: nil)
+                return
+            }
+            if let current = valueText(lines, at: index)?.trimmingCharacters(in: .whitespaces),
+               current.utf8.elementsEqual(value.utf8) { return }
+            replaceAssignment(&lines, at: index, with: "\(scope[index].written ?? tomlKeyPath(path)) = \(value)")
+            return
+        }
+        guard let value, let last = path.last else { return }
+        if path.count == 1 {
+            lines.insert("\(tomlKey(last)) = \(value)", at: max(0, preferredRootInsertion(lines, last)))
+            return
+        }
+        let table = Array(path.dropLast())
+        if let header = scope.firstIndex(where: { !$0.isArrayHeader && $0.header == table }) {
+            var end = lines.count
+            for i in (header + 1)..<lines.count where scope[i].header != nil { end = i; break }
+            var insertAt = end
+            while insertAt > header + 1 && lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty { insertAt -= 1 }
+            lines.insert("\(tomlKey(last)) = \(value)", at: insertAt)
+            return
+        }
+        if let dotted = scope.lastIndex(where: { s in
+            guard let full = s.fullPath, let own = s.table else { return false }
+            return full.count > table.count && Array(full.prefix(table.count)) == table && own.count <= table.count
+        }), let own = scope[dotted].table {
+            let relative = Array(path.dropFirst(own.count))
+            lines.insert("\(tomlKeyPath(relative)) = \(value)", at: assignmentSpan(lines, dotted).upperBound + 1)
+            return
+        }
+        let section = ["[\(tomlKeyPath(table))]", "\(tomlKey(last)) = \(value)"]
+        if newTableAtRootEnd {
+            let insertAt = rootEndIndex(lines)
+            let prefix = (insertAt > 0 && !lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty) ? [""] : []
+            let suffix = (insertAt < lines.count && !lines[insertAt].trimmingCharacters(in: .whitespaces).isEmpty) ? [""] : []
+            lines.insert(contentsOf: prefix + section + suffix, at: insertAt)
+        } else {
+            while let tail = lines.last, tail.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+            lines.append(contentsOf: (lines.isEmpty ? [] : [""]) + section)
+        }
+    }
+
+    static func tomlKeyPath(_ path: [String]) -> String { path.map(tomlKey).joined(separator: ".") }
+
     // MARK: - TOML section writers
 
-    private static func sectionRange(_ lines: [String], _ name: String) -> (start: Int, end: Int)? {
-        var start = -1, end = lines.count
-        let inString = linesInsideMultilineString(lines)
-        for (i, l) in lines.enumerated() where !inString[i] {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            if start < 0 {
-                if let parts = tableHeaderParts(t), !parts.isArray, parts.keys == [name] { start = i }
-                continue
-            }
-            if tableHeader(t) != nil { end = i; break }
-        }
-        return start < 0 ? nil : (start, end)
-    }
-
-    /// `upsertTomlSectionBooleanKey` (value==nil deletes the key, pruning the
-    /// section if it becomes empty).
+    /// `upsertTomlSectionBooleanKey` (value==nil deletes the key, pruning a
+    /// `[section]` header left empty). By full key path: `features.skills` at
+    /// the root and `skills` under `[features]` are the same key.
     static func upsertSectionBool(_ tomlText: String, section name: String, key: String, value: Bool?) -> String {
         var ls = lines(tomlText)
-        if let sec = sectionRange(ls, name) {
-            var assignIdx = -1
-            let inString = linesInsideMultilineString(ls)
-            for i in (sec.start + 1)..<sec.end where !inString[i] && parseAssignmentKey(ls[i]) == key { assignIdx = i; break }
-            if value == nil {
-                if assignIdx >= 0 { replaceAssignment(&ls, at: assignIdx, with: nil) }
-                if let refreshed = sectionRange(ls, name) {
-                    let hasEntries = ls[(refreshed.start + 1)..<refreshed.end].contains { raw in
-                        let l = raw.trimmingCharacters(in: .whitespaces)
-                        return !l.isEmpty && !l.hasPrefix("#")
-                    }
-                    if !hasEntries {
-                        var before = Array(ls[0..<refreshed.start])
-                        var after = Array(ls[refreshed.end...])
-                        while let last = before.last, last.trimmingCharacters(in: .whitespaces).isEmpty { before.removeLast() }
-                        while let first = after.first, first.trimmingCharacters(in: .whitespaces).isEmpty { after.removeFirst() }
-                        let merged = (!before.isEmpty && !after.isEmpty) ? before + [""] + after : before + after
-                        return join(merged)
-                    }
-                }
-                return join(ls)
-            }
-            let lineText = "\(key) = \(value! ? "true" : "false")"
-            if assignIdx >= 0 { replaceAssignment(&ls, at: assignIdx, with: lineText) }
-            else {
-                var insertAt = sec.end
-                var i = sec.end - 1
-                while i > sec.start { if !ls[i].trimmingCharacters(in: .whitespaces).isEmpty { insertAt = i + 1; break }; i -= 1 }
-                ls.insert(lineText, at: insertAt)
-            }
-            return join(ls)
+        setValue(&ls, path: [name, key], value: value.map { $0 ? "true" : "false" }, newTableAtRootEnd: true)
+        guard value == nil else { return join(ls) }
+        let scope = scopes(ls)
+        guard let header = scope.firstIndex(where: { !$0.isArrayHeader && $0.header == [name] }) else { return join(ls) }
+        var end = ls.count
+        for i in (header + 1)..<ls.count where scope[i].header != nil { end = i; break }
+        let hasEntries = ls[(header + 1)..<end].contains { raw in
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            return !l.isEmpty && !l.hasPrefix("#")
         }
-        guard let value else { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let lineText = "\(key) = \(value ? "true" : "false")"
-        let insertAt = rootEndIndex(ls)
-        let prefixBlank = (insertAt > 0 && !ls[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty) ? [""] : []
-        let suffixBlank = (insertAt < ls.count && !ls[insertAt].trimmingCharacters(in: .whitespaces).isEmpty) ? [""] : []
-        ls.insert(contentsOf: prefixBlank + ["[\(name)]", lineText] + suffixBlank, at: insertAt)
-        return join(ls)
-    }
-
-    private static func providerSectionRange(_ lines: [String], _ provider: String) -> (start: Int, end: Int)? {
-        let wanted = ["model_providers", provider]
-        var start = -1, end = lines.count
-        let inString = linesInsideMultilineString(lines)
-        for (i, l) in lines.enumerated() where !inString[i] {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            // Matched by decoded segments: `[model_providers."mine"] # local`
-            // is the table for `mine`.
-            if start < 0 {
-                if let parts = tableHeaderParts(t), !parts.isArray, parts.keys == wanted { start = i }
-                continue
-            }
-            if tableHeader(t) != nil { end = i; break }
-        }
-        return start < 0 ? nil : (start, end)
+        guard !hasEntries else { return join(ls) }
+        var before = Array(ls[0..<header])
+        var after = Array(ls[end...])
+        while let last = before.last, last.trimmingCharacters(in: .whitespaces).isEmpty { before.removeLast() }
+        while let first = after.first, first.trimmingCharacters(in: .whitespaces).isEmpty { after.removeFirst() }
+        return join((!before.isEmpty && !after.isEmpty) ? before + [""] + after : before + after)
     }
 
     private static func patchProviderBaseUrl(_ tomlText: String, provider: String, apiBaseUrl: String) -> String {
@@ -685,50 +684,26 @@ enum AgentTOML {
         guard !provider.isEmpty else { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
         let next = apiBaseUrl.trimmingCharacters(in: .whitespaces)
         var ls = lines(tomlText)
-        if let sec = providerSectionRange(ls, provider) {
-            var baseIdx = -1
-            let inString = linesInsideMultilineString(ls)
-            for i in (sec.start + 1)..<sec.end where !inString[i] {
-                if parseAssignmentKey(ls[i]) == "base_url" { baseIdx = i; break }
-            }
-            if next.isEmpty {
-                if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: nil) }
-                return join(ls)
-            }
-            // Unchanged: left exactly as written (a multi-line value too).
-            if baseIdx >= 0, stringValue(ls, at: baseIdx)?.trimmingCharacters(in: .whitespaces) == next { return join(ls) }
-            let lineText = "base_url = \(jsonQuote(next))"
-            if baseIdx >= 0 { replaceAssignment(&ls, at: baseIdx, with: lineText) } else { ls.insert(lineText, at: sec.end) }
+        let path = ["model_providers", provider, "base_url"]
+        if next.isEmpty {
+            setValue(&ls, path: path, value: nil, newTableAtRootEnd: false)
             return join(ls)
         }
-        if next.isEmpty { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let appended = tomlText.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.subtracting(CharacterSet(charactersIn: " ")))
-            .trimmingTrailingNewlines()
-        let sectionText = "[model_providers.\(tomlKey(provider))]\nbase_url = \(jsonQuote(next))"
-        if appended.isEmpty { return sectionText }
-        return "\(appended)\n\n\(sectionText)".trimmingCharacters(in: .whitespacesAndNewlines)
+        // Unchanged, byte for byte: left exactly as written (a multi-line value too).
+        if let index = assignmentIndex(ls, path), let current = stringValue(ls, at: index)?.trimmingCharacters(in: .whitespaces),
+           current.utf8.elementsEqual(next.utf8) { return join(ls) }
+        setValue(&ls, path: path, value: jsonQuote(next), newTableAtRootEnd: false)
+        return join(ls)
     }
 
-    private static func patchProviderField(_ tomlText: String, provider: String, key: String, lineText: String) -> String {
+    /// One provider field (TOML value text), wherever the provider's table is
+    /// defined.
+    private static func patchProviderField(_ tomlText: String, provider: String, key: String, value: String) -> String {
         let provider = provider.trimmingCharacters(in: .whitespaces)
         guard !provider.isEmpty else { return tomlText.trimmingCharacters(in: .whitespacesAndNewlines) }
         var ls = lines(tomlText)
-        if let sec = providerSectionRange(ls, provider) {
-            var fieldIdx = -1
-            let inString = linesInsideMultilineString(ls)
-            for i in (sec.start + 1)..<sec.end where !inString[i] && parseAssignmentKey(ls[i]) == key { fieldIdx = i; break }
-            if fieldIdx >= 0 { replaceAssignment(&ls, at: fieldIdx, with: lineText) }
-            else {
-                var insertAt = sec.end
-                while insertAt > sec.start + 1 && ls[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty { insertAt -= 1 }
-                ls.insert(lineText, at: insertAt)
-            }
-            return join(ls)
-        }
-        let appended = tomlText.trimmingTrailingNewlines()
-        let sectionText = "[model_providers.\(tomlKey(provider))]\n\(lineText)"
-        if appended.isEmpty { return sectionText }
-        return "\(appended)\n\n\(sectionText)".trimmingCharacters(in: .whitespacesAndNewlines)
+        setValue(&ls, path: ["model_providers", provider, key], value: value, newTableAtRootEnd: false)
+        return join(ls)
     }
 
     private static func ensureProviderDefaults(_ tomlText: String, provider: String) -> String {
@@ -739,11 +714,11 @@ enum AgentTOML {
         // Only (re)write base_url when non-empty — an empty value means the user
         // cleared it, so leave it deleted rather than re-adding `base_url = ""`.
         if !codegBaseUrl.isEmpty {
-            next = patchProviderField(next, provider: codexDefaultModelProvider, key: "base_url", lineText: "base_url = \(jsonQuote(codegBaseUrl))")
+            next = patchProviderBaseUrl(next, provider: codexDefaultModelProvider, apiBaseUrl: codegBaseUrl)
         }
-        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "name", lineText: "name = \"codeg\"")
-        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "wire_api", lineText: "wire_api = \"responses\"")
-        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "requires_openai_auth", lineText: "requires_openai_auth = true")
+        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "name", value: "\"codeg\"")
+        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "wire_api", value: "\"responses\"")
+        next = patchProviderField(next, provider: codexDefaultModelProvider, key: "requires_openai_auth", value: "true")
         return next
     }
 
@@ -776,7 +751,7 @@ enum AgentTOML {
                 next = setRootString(next, "model_provider", provider)
             }
             next = patchProviderField(next, provider: provider, key: "supports_websockets",
-                                      lineText: "supports_websockets = \(d.codexSupportsWebsockets ? "true" : "false")")
+                                      value: d.codexSupportsWebsockets ? "true" : "false")
             next = ensureProviderDefaults(next, provider: provider)
         }
 

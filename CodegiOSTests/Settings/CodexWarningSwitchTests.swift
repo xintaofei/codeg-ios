@@ -270,6 +270,86 @@ import Testing
         #expect(other.codexConfigTomlText.contains("[model_providers.\"my gw\"]"))
     }
 
+    // MARK: Round 4
+
+    /// A new root key after a multi-line value goes after its closing line.
+    @Test func insertsAfterAWholeMultilineValue() {
+        let text = "model = \"\"\"\ngpt-5\"\"\"\n"
+        let out = AgentTOML.setRootString(text, "model_reasoning_effort", "high")
+        #expect(out == "model = \"\"\"\ngpt-5\"\"\"\nmodel_reasoning_effort = \"high\"")
+        #expect(AgentTOML.extractCodexToml(out).model == "gpt-5")
+    }
+
+    /// An edit to canonically equivalent text is an edit: composed → decomposed
+    /// `café` is written, not skipped as "unchanged".
+    @Test func unchangedMeansSameBytes() {
+        let composed = "https://gw.example/caf\u{E9}"
+        let decomposed = "https://gw.example/cafe\u{301}"
+        let text = "model_provider = \"mine\"\n\n[model_providers.mine]\nbase_url = \"\(composed)\"\n"
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.apiBaseUrl = decomposed
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText.utf8.contains(0xCC))   // U+0301 written
+        #expect(!draft.codexConfigTomlText.contains("caf\u{E9}") || !"caf\u{E9}".utf8.elementsEqual("cafe\u{301}".utf8))
+        let root = AgentTOML.setRootString("model = \"caf\u{E9}\"\n", "model", "cafe\u{301}")
+        #expect(root.utf8.elementsEqual("model = \"cafe\u{301}\"".utf8))
+    }
+
+    /// Every spelling of a key reads and writes the same, and no table is
+    /// redeclared: dotted `features.skills` / `features."skills"` at the root,
+    /// a root `model_providers.x.base_url`.
+    @Test func dottedKeysAreTheSameKeys() {
+        for spelling in ["features.skills = true", "features.\"skills\" = true", "features . 'skills' = true"] {
+            let text = "model = \"m\"\n\(spelling)\n"
+            #expect(AgentTOML.extractCodexToml(text).featureSkills, "\(spelling)")
+            // Off deletes that line; no [features] appears.
+            let off = AgentTOML.upsertSectionBool(text, section: "features", key: "skills", value: nil)
+            #expect(off == "model = \"m\"", "\(off)")
+        }
+        // Another feature defined by a dotted key: the new one goes next to it.
+        let dotted = "model = \"m\"\nfeatures.responses_websockets_v2 = true\n\n[profiles.x]\nmodel = \"p\"\n"
+        let on = AgentTOML.upsertSectionBool(dotted, section: "features", key: "skills", value: true)
+        #expect(on == "model = \"m\"\nfeatures.responses_websockets_v2 = true\nfeatures.skills = true\n\n[profiles.x]\nmodel = \"p\"")
+        #expect(!on.contains("[features]"))
+        // A [features] table gets it inside; no table at all → one is created.
+        #expect(AgentTOML.upsertSectionBool("[features]\nother = 1\n", section: "features", key: "skills", value: true)
+            == "[features]\nother = 1\nskills = true")
+        #expect(AgentTOML.upsertSectionBool("model = \"m\"\n", section: "features", key: "skills", value: true)
+            == "model = \"m\"\n\n[features]\nskills = true")
+    }
+
+    @Test func dottedProviderFieldsAreUpdatedInPlace() {
+        let text = """
+        model = "gpt-5"
+        model_provider = "mine"
+        model_providers.mine.base_url = "https://old.example/v1"
+        model_providers.mine.name = "Mine"
+        """
+        let read = AgentTOML.extractCodexToml(text)
+        #expect(read.providerBaseUrls["mine"] == "https://old.example/v1")
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.apiBaseUrl = "https://new.example/v1"
+        draft.codexSupportsWebsockets = true
+        draft.reapply(.codex)
+        let out = draft.codexConfigTomlText
+        #expect(!out.contains("[model_providers"), "\(out)")
+        #expect(out.contains("model_providers.mine.base_url = \"https://new.example/v1\""))
+        #expect(out.contains("model_providers.mine.supports_websockets = true"))
+        #expect(AgentTOML.extractCodexToml(out).providerSupportsWebsockets["mine"] == true)
+        // Inside a [model_providers] table, as dotted subkeys.
+        let nested = "model_provider = \"mine\"\n\n[model_providers]\nmine.base_url = \"https://a\"\n"
+        var other = AgentDraft()
+        other.codexConfigTomlText = nested
+        other.apiBaseUrl = "https://a"
+        other.codexSupportsWebsockets = true
+        other.reapply(.codex)
+        #expect(other.codexConfigTomlText.contains("mine.base_url = \"https://a\"\nmine.supports_websockets = true"))
+        #expect(!other.codexConfigTomlText.contains("[model_providers.mine]"))
+    }
+
     /// A `[header]` or the key itself inside a multi-line string is string
     /// content, not TOML structure.
     @Test func multilineStringsAreNotStructure() {
