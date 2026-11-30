@@ -14,7 +14,8 @@ import Foundation
 ///   (`skills/model.rs` `codes`): `acknowledgement_required`, `effects_changed`,
 ///   `id_taken`.
 /// - `not found: work task <id>` — `DbError::NotFound`'s text, carried in the
-///   `detail` of a 500 `database_error` (`db/service/work_task_service.rs`).
+///   `detail` of a 500 `database_error` (`db/service/work_task_service.rs`);
+///   `task engine not running` — the board's engine isn't up.
 /// - HTTP 501 + `not_implemented` — the router has no such route.
 enum ServerErrorText {
     /// Known refusals in the user's language; nil for anything else (the caller
@@ -54,6 +55,9 @@ enum ServerErrorText {
         if isWorkTaskNotFound(api) {
             return String(localized: "This task was deleted elsewhere.")
         }
+        if isWorkTaskEngineDown(api) {
+            return String(localized: "The task engine isn't running on this server")
+        }
         return nil
     }
 
@@ -68,6 +72,14 @@ enum ServerErrorText {
     static func isWorkTaskNotFound(_ error: Error) -> Bool {
         guard let api = error as? APIError else { return false }
         let marker = "not found: work task"
+        return (api.serverDetail?.contains(marker) ?? false)
+            || (api.serverMessage?.contains(marker) ?? false)
+    }
+
+    /// The server's work-task engine isn't up (`task engine not running`).
+    static func isWorkTaskEngineDown(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        let marker = "task engine not running"
         return (api.serverDetail?.contains(marker) ?? false)
             || (api.serverMessage?.contains(marker) ?? false)
     }
