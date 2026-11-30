@@ -1,6 +1,116 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "A name appears twice in %@, so Codeg cannot tell which one counts. Fix that file by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个名称在 %@ 里出现了两次，Codeg 无法判断哪一个有效。请手动修正那个文件。"
+          }
+        }
+      }
+    },
+    "A name appears twice in this file, so Codeg cannot tell which one the agent uses. Fix the file by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个名称在这个文件里出现了两次，Codeg 无法判断智能体用的是哪一个。请手动修正这个文件。"
+          }
+        }
+      }
+    },
+    "A field appears twice in this entry. Codeg does not change it until the file is fixed by hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个字段在这个条目里出现了两次。在手动修正文件之前，Codeg 不会修改它。"
+          }
+        }
+      }
+    },
+    "Its on/off setting is not true or false; the agent treats it as on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的启用设置不是 true 或 false；智能体按启用处理。"
+          }
+        }
+      }
+    },
+    "Where this file keeps its servers is not a list of servers, so Codeg leaves the file alone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件里存放服务的位置不是服务列表，所以 Codeg 不修改这个文件。"
+          }
+        }
+      }
+    },
+    "There is already a server with that name here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里已经有同名的服务了。"
+          }
+        }
+      }
+    },
+    "Fields only the other kind of server uses were removed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有另一类服务才用的字段已被移除。"
+          }
+        }
+      }
+    },
+    "line %lld, column %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 行，第 %lld 列"
+          }
+        }
+      }
+    },
+    "line %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 行"
+          }
+        }
+      }
+    },
+    "The file changed elsewhere in a way this list doesn't show, for %@. Saving now could change more than what's listed — another entry under the same name, for one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的文件已在别处被修改，而这里的列表看不出改了什么。现在保存可能会改动列表以外的内容——比如同名的另一个条目。"
+          }
+        }
+      }
+    },
     "Its type is not one Codeg knows." : {
       "extractionState" : "manual",
       "localizations" : {

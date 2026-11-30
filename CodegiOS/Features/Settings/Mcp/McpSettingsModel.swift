@@ -27,7 +27,9 @@ final class McpFlow {
         /// What these agents hold under a name this dialog writes changed
         /// since it opened (an entry added, removed or redefined elsewhere):
         /// nothing goes out until the user keeps their version or starts over.
-        case drifted([McpAppType])
+        /// The targets say which agent and name, and whether the change is
+        /// one the list can't show (`McpDrift.Depth.file`).
+        case drifted([McpDrift.Target])
     }
 
     let ticket: ServerCapabilities.ReadingTicket
@@ -62,9 +64,15 @@ final class McpFlow {
         self.opened = opened
     }
 
-    var driftedAgents: [McpAppType] {
-        if case .drifted(let agents)? = notice { return agents }
+    var driftedTargets: [McpDrift.Target] {
+        if case .drifted(let targets)? = notice { return targets }
         return []
+    }
+
+    /// The agents the drift warning names, each once, in order.
+    var driftedAgents: [McpAppType] {
+        var seen = Set<McpAppType>()
+        return driftedTargets.map(\.agent).filter { seen.insert($0).inserted }
     }
 
     /// The save can go: a preflight that says everything would be written,
@@ -232,7 +240,15 @@ final class McpSettingsModel {
         guard serves(ticket), listing.ticket?.snapshot == ticket.snapshot, listing.model != nil else {
             throw CapabilityGateError.identityChanged
         }
-        if caps.state(.mcpEngine) == .unsupported { throw CapabilityGateError.unsupported(.mcpEngine) }
+        if Self.engineRefused(caps) { throw CapabilityGateError.unsupported(.mcpEngine) }
+    }
+
+    /// The server is known not to have the engine — by codeg's own 501 on an
+    /// engine route, or a version below the minimum — whatever state the
+    /// /health reading is in (a re-check in flight, or failing).
+    static func engineRefused(_ caps: ServerCapabilities) -> Bool {
+        caps.isBelowMinimum || caps.state(.mcpEngine) == .unsupported
+            || ServerFeature.mcpEngine.routes.contains(where: caps.isUnsupported(route:))
     }
 
     // MARK: Loading
@@ -419,7 +435,7 @@ final class McpSettingsModel {
     /// longer what the dialog opened on.
     private func stopsOnDrift(_ flow: McpFlow, _ ops: [McpOp], _ model: McpModel) -> Bool {
         guard flow.opened != nil else { return false }
-        let changes = McpDrift.changes(ops, baseline: flow.baseline, now: model.inventory)
+        let changes = McpDrift.changes(ops, baseline: flow.baseline, opened: flow.opened, now: model.inventory)
         guard !changes.isEmpty else { return false }
         flow.pendingDrift = changes
         flow.request += 1
@@ -427,7 +443,7 @@ final class McpSettingsModel {
         flow.plan = nil
         flow.preflight = nil
         flow.result = nil
-        flow.notice = .drifted(McpDrift.agents(changes, ops: ops))
+        flow.notice = .drifted(McpDrift.targets(ops).filter { changes[$0] != nil })
         return true
     }
 

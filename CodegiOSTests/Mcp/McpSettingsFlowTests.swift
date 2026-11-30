@@ -208,7 +208,7 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         await model.load()
         let build: (McpModel) -> [McpOp]? = { _ in McpOps.set("fs", Self.mine, [.codex, .gemini]) }
         await model.review(flow, build: build)
-        #expect(flow.notice == .drifted([.codex]) && flow.step == .input)
+        #expect(flow.driftedAgents == [.codex] && flow.step == .input)
         #expect(await server.applies.isEmpty)
         // Kept on purpose: now the newer basis may be used.
         model.keepMyVersion(flow)
@@ -225,7 +225,7 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.theirs)])]))
         await model.load()
         await model.review(flow, build: { McpOps.remove("fs", McpRules.editableHolders($0, key: "fs")) })
-        #expect(flow.notice == .drifted([.codex]))
+        #expect(flow.driftedAgents == [.codex])
         #expect(await server.applies.isEmpty)
     }
 
@@ -256,7 +256,7 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         })
         await server.set(changed)
         await model.review(flow, build: Self.removeCodex)
-        #expect(flow.notice == .drifted([.codex]))
+        #expect(flow.driftedAgents == [.codex])
         #expect(await server.applies.count == 1)
     }
 
@@ -288,14 +288,14 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
                                          Self.row(.gemini, [])]))
         await model.load()
         await model.review(flow, build: build)
-        #expect(flow.notice == .drifted([.codex]))
+        #expect(flow.driftedAgents == [.codex])
         model.keepMyVersion(flow)
         // Then Gemini gets one too: that one wasn't seen.
         await server.set(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.theirs)]),
                                          Self.row(.gemini, [McpEntry(key: "fs", definition: Self.theirs)])]))
         await model.load()
         await model.review(flow, build: build)
-        #expect(flow.notice == .drifted([.gemini]))
+        #expect(flow.driftedAgents == [.gemini])
         model.keepMyVersion(flow)
         // And Codex's changes again after it was accepted.
         let other = McpDefinition.stdio(command: "third", args: [], env: [:])
@@ -303,7 +303,70 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
                                          Self.row(.gemini, [McpEntry(key: "fs", definition: Self.theirs)])]))
         await model.load()
         await model.review(flow, build: build)
-        #expect(flow.notice == .drifted([.codex]))
+        #expect(flow.driftedAgents == [.codex])
+        #expect(await server.applies.isEmpty)
+    }
+
+    // MARK: Changes the list can't show (round 2 #2)
+
+    /// Codex's `[mcp.servers.fs]` added beside a listed `[mcp_servers.fs]`:
+    /// the basis moves, no listed entry does — and a remove over the new
+    /// basis would delete both. It stops, naming the agent and the key.
+    @Test func aHiddenChangeStopsARemove() async throws {
+        let entry = McpEntry(key: "fs", definition: Self.mine)
+        let server = McpServerStub(Self.inventory([Self.row(.codex, basis: "b1", [entry])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [entry])]))
+        await model.load()
+        let build: (McpModel) -> [McpOp]? = { _ in McpOps.remove("fs", [.codex]) }
+        await model.review(flow, build: build)
+        #expect(flow.driftedTargets == [McpDrift.Target(agent: .codex, key: "fs", depth: .file)])
+        #expect(await server.applies.isEmpty)
+        model.keepMyVersion(flow)
+        await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
+        await model.review(flow, build: build)
+        #expect(await server.applies.first?.basis == ["codex": "b2"])
+    }
+
+    @Test func aHiddenChangeStopsASetThatReplacesButNotOneThatCreates() throws {
+        let entry = McpEntry(key: "fs", definition: Self.mine)
+        let opened = Self.inventory([Self.row(.codex, basis: "b1", [entry])])
+        let hidden = Self.inventory([Self.row(.codex, basis: "b2", [entry])])
+        #expect(McpDrift.changedAgents(McpOps.set("fs", Self.theirs, [.codex]), opened: opened, now: hidden) == [.codex])
+        #expect(McpDrift.changedAgents(McpOps.set("new", Self.theirs, [.codex]), opened: opened, now: hidden).isEmpty)
+        // A move the list does show (another entry) is accounted for.
+        let shown = Self.inventory([Self.row(.codex, basis: "b2", [entry, McpEntry(key: "other", definition: Self.theirs)])])
+        #expect(McpDrift.changedAgents(McpOps.remove("fs", [.codex]), opened: opened, now: shown).isEmpty)
+    }
+
+    // MARK: Engine refused without /health (round 2 #5)
+
+    /// Codeg's own 501 on an engine route is definitive even while /health
+    /// says nothing: no write goes out.
+    @Test func aRecorded501RefusesWritesWithoutHealth() async throws {
+        let (model, server, caps) = try await loaded(nil)
+        let ticket = try #require(model.writeTicket)
+        #expect(caps.state(.mcpEngine) == .unknown)
+        #expect(caps.markUnsupported(route: "mcp_apply",
+                                     after: APIError.from(status: 501, body: Data(#"{"code":"not_implemented","message":"x"}"#.utf8)),
+                                     sentUnder: ticket.snapshot))
+        #expect(caps.state(.mcpEngine) == .unsupported)
+        #expect(McpSettingsModel.engineRefused(caps))
+        let flow = McpFlow(ticket: ticket)
+        await model.review(flow, build: Self.removeCodex)
+        #expect(await server.applies.isEmpty)
+    }
+
+    /// Known below the minimum stays refused during a /health re-check.
+    @Test func belowMinimumStaysRefusedDuringARecheck() async throws {
+        let (model, server, caps) = try await loaded("0.45.0")
+        caps.connectionLost(identity: Self.a)
+        #expect(caps.awaitingRecheck && caps.state(.mcpEngine) == .unknown)
+        #expect(McpSettingsModel.engineRefused(caps))
+        let flow = McpFlow(ticket: try #require(model.writeTicket))
+        await model.review(flow, build: Self.removeCodex)
         #expect(await server.applies.isEmpty)
     }
 

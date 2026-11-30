@@ -717,7 +717,14 @@ enum McpDrift {
     /// (the engine keeps the entry's own fields), so a change there is what
     /// matters; a `remove` or `rename` takes the whole entry, so ANY change
     /// to it — a `tool_timeout_sec` edited on the desktop, the switch — does.
-    enum Depth: Hashable, Sendable { case definition, entry }
+    ///
+    /// `file`: the agent's whole config file (its basis), for a destructive
+    /// op (a remove, a set over an entry that's there). A file can change in
+    /// a way the inventory doesn't show — Codex's `[mcp.servers.fs]` added
+    /// beside a listed `[mcp_servers.fs]` — and a remove over the new basis
+    /// deletes both. Such a change (basis moved, no listed entry of the agent
+    /// did) needs the user's say before the newer basis is used.
+    enum Depth: Hashable, Sendable { case definition, entry, file }
 
     struct Target: Hashable, Sendable {
         let agent: McpAppType
@@ -732,15 +739,18 @@ enum McpDrift {
     static func state(_ inventory: McpInventory, _ target: Target) -> State {
         guard let row = inventory.agents.first(where: { $0.agent == target.agent }),
               row.config.status != "unreadable" else { return State(value: nil) }
+        if target.depth == .file { return State(value: [row.config.basis ?? ""]) }
         return State(value: row.entries.filter { $0.key == target.key }.map { entry in
-            switch target.depth {
-            case .definition:
-                entry.fingerprint
+            target.depth == .definition
+                ? entry.fingerprint
                     ?? "undescribed:\(entry.problems.map(\.code))\(JSONValue.object(entry.extra).canonicalString)"
-            case .entry:
-                whole(entry)
-            }
+                : whole(entry)
         })
+    }
+
+    /// Every entry the inventory lists for `agent`, whole.
+    private static func listed(_ inventory: McpInventory, _ agent: McpAppType) -> [String]? {
+        inventory.agents.first(where: { $0.agent == agent }).map { $0.entries.map(whole) }
     }
 
     /// The whole entry, every field the inventory reports.
@@ -762,8 +772,11 @@ enum McpDrift {
         var seen = Set<Target>()
         return ops.flatMap { op -> [Target] in
             switch op.action {
-            case .set: [Target(agent: op.agent, key: op.key, depth: .definition)]
-            case .remove, .setEnabled: [Target(agent: op.agent, key: op.key, depth: .entry)]
+            case .set: [Target(agent: op.agent, key: op.key, depth: .definition),
+                        Target(agent: op.agent, key: op.key, depth: .file)]
+            case .remove: [Target(agent: op.agent, key: op.key, depth: .entry),
+                           Target(agent: op.agent, key: op.key, depth: .file)]
+            case .setEnabled: [Target(agent: op.agent, key: op.key, depth: .entry)]
             case .rename(let newKey): [Target(agent: op.agent, key: op.key, depth: .entry),
                                        Target(agent: op.agent, key: newKey, depth: .entry)]
             }
@@ -771,12 +784,29 @@ enum McpDrift {
     }
 
     /// The targets whose state now differs from `baseline`, with the state
-    /// they have now (what "keep my version" accepts).
-    static func changes(_ ops: [McpOp], baseline: (Target) -> State, now: McpInventory) -> [Target: State] {
+    /// they have now (what "keep my version" accepts). A `file` target
+    /// counts only when the inventory can't account for the move — the basis
+    /// changed while every entry listed for the agent stayed as it was in
+    /// `opened` — and, for a set, only over an entry that's there (a set that
+    /// creates replaces nothing).
+    static func changes(_ ops: [McpOp], baseline: (Target) -> State, opened: McpInventory?,
+                        now: McpInventory) -> [Target: State] {
         var out: [Target: State] = [:]
+        let setTargets = Set(ops.compactMap { op -> String? in
+            if case .set = op.action { return "\(op.agent.rawValue)\u{1F}\(op.key)" }
+            return nil
+        })
         for target in targets(ops) {
             let current = state(now, target)
-            if baseline(target) != current { out[target] = current }
+            guard baseline(target) != current else { continue }
+            if target.depth == .file {
+                if setTargets.contains("\(target.agent.rawValue)\u{1F}\(target.key)"),
+                   state(now, Target(agent: target.agent, key: target.key, depth: .definition)).value?.isEmpty ?? true {
+                    continue
+                }
+                if let opened, listed(opened, target.agent) != listed(now, target.agent) { continue }
+            }
+            out[target] = current
         }
         return out
     }
@@ -790,6 +820,6 @@ enum McpDrift {
     }
 
     static func changedAgents(_ ops: [McpOp], opened: McpInventory, now: McpInventory) -> [McpAppType] {
-        agents(changes(ops, baseline: { state(opened, $0) }, now: now), ops: ops)
+        agents(changes(ops, baseline: { state(opened, $0) }, opened: opened, now: now), ops: ops)
     }
 }

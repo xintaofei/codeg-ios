@@ -34,15 +34,25 @@ enum McpText {
         func or(_ s: String) -> String { s.isEmpty ? "?" : s }
         switch issue.code {
         case "duplicate_key":
+            // `detail` names the repeated key and `field` a path inside an
+            // entry — both as written in the file: shown only when they are
+            // one of the engine's own structural names.
             if context == .file || context == .related {
-                if context == .related, !field.isEmpty {
-                    return String(localized: "\(or(detail)) appears twice in \(field), so Codeg cannot tell which one counts. Fix that file by hand.")
+                let key = allowed(detail, containerNames)
+                // In a related file's reason, `field` is that file's path.
+                if context == .related, field.hasPrefix("/") || field.hasPrefix("~") {
+                    return key.map { String(localized: "\($0) appears twice in \(field), so Codeg cannot tell which one counts. Fix that file by hand.") }
+                        ?? String(localized: "A name appears twice in \(field), so Codeg cannot tell which one counts. Fix that file by hand.")
                 }
-                return String(localized: "\(or(detail)) appears twice in this file, so Codeg cannot tell which one the agent uses. Fix the file by hand.")
+                return key.map { String(localized: "\($0) appears twice in this file, so Codeg cannot tell which one the agent uses. Fix the file by hand.") }
+                    ?? String(localized: "A name appears twice in this file, so Codeg cannot tell which one the agent uses. Fix the file by hand.")
             }
-            return field.isEmpty
-                ? String(localized: "This name appears twice in the file. Codeg does not change it until the file is fixed by hand.")
-                : String(localized: "\(field) appears twice in this entry. Codeg does not change it until the file is fixed by hand.")
+            if field.isEmpty {
+                return String(localized: "This name appears twice in the file. Codeg does not change it until the file is fixed by hand.")
+            }
+            return allowed(field, definitionFields).map {
+                String(localized: "\($0) appears twice in this entry. Codeg does not change it until the file is fixed by hand.")
+            } ?? String(localized: "A field appears twice in this entry. Codeg does not change it until the file is fixed by hand.")
         case "entry_not_found":
             return context == .warning
                 ? String(localized: "It was not in this file; there was nothing to remove.")
@@ -54,20 +64,34 @@ enum McpText {
         case "key_reserved": return String(localized: "codeg-mcp is reserved for Codeg's built-in server.")
         case "unsupported_type":
             // The server echoes the type as written — it could be anything,
-            // a URL with credentials included: shown only when it is a word.
-            guard let word = safeWord(detail) else { return String(localized: "Its type is not one Codeg knows.") }
+            // a URL with credentials included: named only when it is one of
+            // the transport words agents use.
+            guard let word = allowed(detail, typeWords) else { return String(localized: "Its type is not one Codeg knows.") }
             return String(localized: "Its type, \(word), is not one Codeg knows.")
-        case "invalid_enabled_flag": return String(localized: "Its on/off setting, \(or(field)), is not true or false; the agent treats it as on.")
+        case "invalid_enabled_flag":
+            guard let flag = allowed(field, enabledFlags) else {
+                return String(localized: "Its on/off setting is not true or false; the agent treats it as on.")
+            }
+            return String(localized: "Its on/off setting, \(flag), is not true or false; the agent treats it as on.")
         case "unsupported_transport":
             return String(localized: "This agent cannot run \(knownTransport(detail)) servers, so it does not use this entry.")
         case "transport_unsupported": return String(localized: "This agent cannot hold \(knownTransport(detail)) servers.")
-        case "container_invalid": return String(localized: "\(or(detail)) in this file is not a list of servers, so Codeg leaves the file alone.")
+        case "container_invalid":
+            guard let container = allowed(detail, containerNames) else {
+                return String(localized: "Where this file keeps its servers is not a list of servers, so Codeg leaves the file alone.")
+            }
+            return String(localized: "\(container) in this file is not a list of servers, so Codeg leaves the file alone.")
         case "related_file_unreadable": return String(localized: "\(or(field)) has to change along with it, and it cannot be read or edited.")
-        case "key_exists": return String(localized: "There is already a server named \(or(detail)) here.")
+        case "key_exists": return String(localized: "There is already a server with that name here.")
         case "lock_held": return String(localized: "A lock file from an unfinished save is in the way: \(or(detail)).")
         case "changed_after_write": return String(localized: "Something else changed \(or(field)) after Codeg wrote it, so it was left as it is now.")
         case "restore_failed": return String(localized: "Codeg could not put \(or(field)) back as it was.")
-        case "fields_dropped": return String(localized: "Fields only the other kind of server uses were removed: \(or(detail)).")
+        case "fields_dropped":
+            let names = (issue.detail ?? "").components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !names.isEmpty, names.allSatisfy(definitionFields.contains) else {
+                return String(localized: "Fields only the other kind of server uses were removed.")
+            }
+            return String(localized: "Fields only the other kind of server uses were removed: \(names.joined(separator: ", ")).")
         case "io_permission_denied": return String(localized: "Codeg is not allowed to read this file.")
         case "io_error": return String(localized: "The file could not be read.")
         case "not_utf8": return String(localized: "The file is not UTF-8 text.")
@@ -212,13 +236,28 @@ enum McpText {
         return transport(value)
     }
 
-    /// A short identifier-like word, or nil.
-    private static func safeWord(_ value: String?) -> String? {
-        guard let value, value.range(of: #"^[A-Za-z][A-Za-z0-9_.-]{0,31}$"#, options: .regularExpression) != nil else {
-            return nil
-        }
+    /// `value` when it is one of `names`, else nil — a value echoed from a
+    /// file is only ever shown when it is one of the engine's own words.
+    private static func allowed(_ value: String?, _ names: Set<String>) -> String? {
+        guard let value, names.contains(value) else { return nil }
         return value
     }
+
+    /// The transport spellings agents' files use.
+    static let typeWords: Set<String> = [
+        "stdio", "http", "sse", "streamable-http", "streamable_http", "streamableHttp", "streamablehttp",
+        "remote", "local", "websocket", "ws",
+    ]
+    /// Where agents keep their servers (`container_invalid` / `duplicate_key`).
+    static let containerNames: Set<String> = [
+        "mcpServers", "servers", "mcp", "mcp.servers", "mcp_servers", "context_servers", "extensions", "mcp_server",
+    ]
+    /// A definition's own fields, across agents.
+    static let definitionFields: Set<String> = [
+        "type", "transport", "transportType", "command", "args", "env", "cwd", "url", "httpUrl", "serverUrl",
+        "headers", "http_headers", "env_http_headers", "bearer_token_env_var", "timeout", "enabled", "disabled",
+    ]
+    static let enabledFlags: Set<String> = ["enabled", "disabled", "enable", "disable", "isActive", "active"]
 
     /// The codes whose `detail` is technical text worth showing (an OS or
     /// parser error, a lock path) — scrubbed by `safeDetail`. Every other
@@ -230,10 +269,37 @@ enum McpText {
         "codex_lock_busy", "codex_lock_held", "codex_repair_needed", "outside_mcp_servers",
     ]
 
-    /// The detail to show under an issue: only for `codesWithTechnicalDetail`,
-    /// and scrubbed.
+    /// The detail to show under an issue — only for
+    /// `codesWithTechnicalDetail`, and only its structure: the line and
+    /// column it points at and the paths it names. Never the parser's or the
+    /// OS's own text, which can quote the file (a duplicate key's message
+    /// repeats the key, a URL with credentials included).
     static func shownDetail(code: String, _ detail: String?) -> String? {
-        codesWithTechnicalDetail.contains(code) ? safeDetail(detail) : nil
+        guard codesWithTechnicalDetail.contains(code), let detail else { return nil }
+        var parts: [String] = []
+        if let line = firstNumber(after: "line", in: detail) {
+            if let column = firstNumber(after: "column", in: detail) {
+                parts.append(String(localized: "line \(line), column \(column)"))
+            } else {
+                parts.append(String(localized: "line \(line)"))
+            }
+        }
+        if let re = try? NSRegularExpression(pattern: #"(?:(?<=\s)|(?<=^)|(?<=[`'"(]))(~?/[^\s`'"(),;:]+)"#) {
+            let range = NSRange(detail.startIndex..., in: detail)
+            for match in re.matches(in: detail, range: range) {
+                guard let r = Range(match.range(at: 1), in: detail) else { continue }
+                let path = String(detail[r])
+                if !parts.contains(path) { parts.append(path) }
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func firstNumber(after word: String, in text: String) -> Int? {
+        guard let re = try? NSRegularExpression(pattern: "(?i)\\b\(word)\\s+(\\d+)"),
+              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let r = Range(m.range(at: 1), in: text) else { return nil }
+        return Int(text[r])
     }
 
     /// An issue's technical `detail`, fit to show: a parser's source

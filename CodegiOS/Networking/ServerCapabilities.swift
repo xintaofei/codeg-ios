@@ -298,9 +298,10 @@ final class ServerCapabilities {
     }
 
     func state(_ feature: ServerFeature) -> CapabilityState {
-        let byVersion = atLeast(feature.minimumVersion)
-        guard byVersion == .supported else { return byVersion }
-        return feature.routes.contains(where: unsupportedRoutes.contains) ? .unsupported : .supported
+        // Codeg's own 501 on one of the feature's routes is definitive,
+        // whatever /health says — or while it says nothing.
+        if feature.routes.contains(where: unsupportedRoutes.contains) { return .unsupported }
+        return atLeast(feature.minimumVersion)
     }
 
     func isSupported(_ feature: ServerFeature) -> Bool { state(feature) == .supported }

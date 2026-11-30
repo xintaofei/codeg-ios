@@ -20,7 +20,7 @@ struct McpSettingsView: View {
     /// server isn't known to lack the engine (an unknown version is fine —
     /// see `McpSettingsModel.ensureWritable`).
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        guard capabilities?.state(.mcpEngine) != .unsupported else { return nil }
+        if let capabilities, McpSettingsModel.engineRefused(capabilities) { return nil }
         return model.writeTicket
     }
 
@@ -241,7 +241,7 @@ struct McpServerDetailView: View {
     @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        guard capabilities?.state(.mcpEngine) != .unsupported else { return nil }
+        if let capabilities, McpSettingsModel.engineRefused(capabilities) { return nil }
         return model.writeTicket
     }
 

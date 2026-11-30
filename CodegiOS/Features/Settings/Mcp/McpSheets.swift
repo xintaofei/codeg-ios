@@ -84,13 +84,28 @@ private struct McpDialogFrame<Content: View>: View {
         .interactiveDismissDisabled(flow.step == .saving)
     }
 
+    /// "Codex · fs" for each target.
+    static func names(_ targets: [McpDrift.Target]) -> [String] {
+        targets.map { "\(McpText.agent($0.agent)) · \($0.key)" }
+    }
+
     /// What changed elsewhere, and the two ways on: keep this version (it
     /// will replace what's there now) or start over from what's there.
     private var driftNotice: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label {
-                Text("Changed elsewhere since this opened, in \(McpText.list(flow.driftedAgents.map(McpText.agent))). Saving now would replace what's there now.")
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    let seen = flow.driftedTargets.filter { $0.depth != .file }
+                    if !seen.isEmpty {
+                        Text("Changed elsewhere since this opened, in \(McpText.list(Self.names(seen))). Saving now would replace what's there now.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    let hidden = flow.driftedTargets.filter { $0.depth == .file }
+                    if !hidden.isEmpty {
+                        Text("The file changed elsewhere in a way this list doesn't show, for \(McpText.list(Self.names(hidden))). Saving now could change more than what's listed — another entry under the same name, for one.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             } icon: {
                 Image(systemName: "arrow.triangle.2.circlepath")
             }

@@ -196,6 +196,32 @@ import Testing
         #expect(McpText.shownDetail(code: "unsupported_type", leaky.detail) == nil)
         #expect(McpText.shownDetail(code: "rejected_by_agent", "streamable") == nil)
         #expect(McpText.shownDetail(code: "invalid_toml", "TOML parse error at line 1, column 2\n1 | token = \"x\"\n  | ^")
-            == "TOML parse error at line 1, column 2")
+            == "line 1, column 2")
+    }
+
+    /// Round 2 #3: messages are fixed per code; values echoed from the file
+    /// appear only from allowlists, and details only as line / column / paths.
+    @Test func fixedMessagesAndStructuredDetails() {
+        let url = "https://user:pa55@host/x"
+        for issue in [McpIssue(code: "duplicate_key", detail: url),
+                      McpIssue(code: "duplicate_key", field: "env.\(url)"),
+                      McpIssue(code: "container_invalid", detail: url),
+                      McpIssue(code: "key_exists", detail: url),
+                      McpIssue(code: "fields_dropped", detail: "args, \(url)"),
+                      McpIssue(code: "invalid_enabled_flag", field: url),
+                      McpIssue(code: "unsupported_type", detail: "ghp1x")] {
+            for context in [McpText.Context.file, .related, .entry, .op] {
+                let text = McpText.issue(issue, context)
+                #expect(!text.contains("pa55") && !text.contains("ghp1x"), "\(issue.code): \(text)")
+            }
+        }
+        #expect(McpText.issue(McpIssue(code: "container_invalid", detail: "mcpServers"), .file).contains("mcpServers"))
+        #expect(McpText.issue(McpIssue(code: "unsupported_type", detail: "streamableHttp"), .entry).contains("streamableHttp"))
+        let parser = "TOML parse error at line 2, column 1\n2 | [mcp_servers.\"https://u:p@h\"]\nduplicate key `https://u:p@h` in /h/.codex/config.toml"
+        let shown = McpText.shownDetail(code: "invalid_toml", parser)
+        #expect(shown?.contains("/h/.codex/config.toml") == true)
+        #expect(shown?.contains("u:p") == false)
+        #expect(shown?.contains("2") == true)
+        #expect(McpText.shownDetail(code: "invalid_json", "expected value") == nil)
     }
 }
