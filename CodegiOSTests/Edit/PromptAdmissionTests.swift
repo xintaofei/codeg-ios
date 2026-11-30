@@ -98,9 +98,19 @@ import Testing
 
     // MARK: Items 2/3 — an ask's question survives, its row is kept
 
-    private func ask(_ phase: PendingAsk.Phase) -> PendingAsk {
-        PendingAsk(conversationID: 31, text: "> passage\n[Main](codeg://session/12) why?", attachments: [],
-                   phase: phase, agentType: .claudeCode, selection: SelectorPrefs(modeId: "plan"))
+    private let question = PendingAsk.Payload(text: "> passage\n[Main](codeg://session/12) why?", attachments: [])
+    private let revision = PendingAsk.Payload(text: "> passage\n[Main](codeg://session/12) why, exactly?", attachments: [])
+
+    /// Never tried: the one a reopened ask sends by itself.
+    private func neverTried() -> PendingAsk {
+        PendingAsk(conversationID: 31, agentType: .claudeCode, selection: SelectorPrefs(modeId: "plan"),
+                   unsent: question, autoSend: true)
+    }
+
+    /// Went out, answer cut short.
+    private func inDoubt(revised: Bool = false) -> PendingAsk {
+        PendingAsk(conversationID: 31, agentType: .claudeCode, selection: SelectorPrefs(modeId: "plan"),
+                   attempt: .init(clientMessageID: "m1", payload: question), unsent: revised ? revision : nil)
     }
 
     private func detail(turns: [MessageTurn], inFlight: String? = nil) throws -> ConversationDetail {
@@ -125,21 +135,41 @@ import Testing
     }
 
     @Test func reopeningDropsRestoresOrSends() {
-        #expect(ask(.notTried).resolution(promptArrived: true) == .drop)
-        #expect(ask(.cutShort).resolution(promptArrived: true) == .drop)
-        #expect(ask(.cutShort).resolution(promptArrived: false) == .restore)
-        #expect(ask(.notTried).resolution(promptArrived: false) == .send)
+        #expect(neverTried().resolution(promptArrived: false) == .send(question))
+        // A user message there that this screen never sent: not replayed over it.
+        #expect(neverTried().resolution(promptArrived: true) == .restore(question, fromAttempt: nil))
+        #expect(inDoubt().resolution(promptArrived: true) == .drop)
+        #expect(inDoubt().resolution(promptArrived: false) == .restore(question, fromAttempt: "m1"))
+    }
+
+    /// Round 3, item 3: the attempt showing up settles only the attempt —
+    /// the revision made after it stays, for the user.
+    @Test func confirmingTheAttemptKeepsTheRevision() throws {
+        #expect(inDoubt(revised: true).resolution(promptArrived: true) == .restore(revision, fromAttempt: nil))
+        let rest = try #require(inDoubt(revised: true).confirmingAttempt())
+        #expect(rest.attempt == nil)
+        #expect(rest.unsent == revision)
+        #expect(!rest.autoSend)
+        #expect(inDoubt().confirmingAttempt() == nil)
+    }
+
+    /// Round 3, item 7: stopped before it went out, it is the user's again —
+    /// restored, never sent by itself.
+    @Test func aStoppedQuestionIsNeverReplayed() {
+        var stopped = neverTried()
+        stopped.autoSend = false
+        #expect(stopped.resolution(promptArrived: false) == .restore(question, fromAttempt: nil))
     }
 
     @Test func oneScreenHoldsAParkedQuestionAtATime() {
         let store = PendingAskStore()
         let first = UUID(), second = UUID()
-        store.park(ask(.notTried), baseURL: server, token: "t")
+        store.park(neverTried(), baseURL: server, token: "t")
         #expect(store.claim(conversationID: 31, baseURL: server, token: "t", owner: first) != nil)
         #expect(store.claim(conversationID: 31, baseURL: server, token: "t", owner: second) == nil)
         // The holder going lets the next screen take it; the question stays.
         store.release(owner: first)
-        #expect(store.claim(conversationID: 31, baseURL: server, token: "t", owner: second)?.text == ask(.notTried).text)
+        #expect(store.claim(conversationID: 31, baseURL: server, token: "t", owner: second)?.unsent == question)
         // Another server's conversation 31 is another conversation.
         #expect(store.claim(conversationID: 31, baseURL: URL(string: "http://10.0.0.9:3080")!, token: "t", owner: first) == nil)
         // Admitted: settled for good.
@@ -200,7 +230,9 @@ import Testing
     @Test func aLostPromptIsSettledOnlyByEvidence() {
         #expect(PromptAdmission.settle(running: .some("m1"), transcriptHasIt: nil, clientMessageID: "m1") == .admitted)
         #expect(PromptAdmission.settle(running: nil, transcriptHasIt: true, clientMessageID: "m1") == .admitted)
-        #expect(PromptAdmission.settle(running: .some(nil), transcriptHasIt: false, clientMessageID: "m1") == .notAdmitted)
+        // Round 3, item 2: idle and not found (an image-only prompt has no
+        // words to find; the turn may be over) is not a refusal — held.
+        #expect(PromptAdmission.settle(running: .some(nil), transcriptHasIt: false, clientMessageID: "m1") == .unknown)
         // Running someone else's prompt, or no answer at all: still open —
         // the queue stays held.
         #expect(PromptAdmission.settle(running: .some("other"), transcriptHasIt: false, clientMessageID: "m1") == .unknown)
@@ -230,17 +262,29 @@ import Testing
     /// The original missing is not proof the edit went in: the server can
     /// cut back before admitting the replacement. Only the replacement is.
     @Test func onlyTheReplacementProvesAnInterruptedEdit() {
-        var draft = EditDraft(turn: user("turn-2", "original", agentID: "orig"), conversationID: 9, agentMessageID: "orig")
+        // The original sat at global index 42 (window from 40); the
+        // transcript then held agent ids u40 and orig.
+        var draft = EditDraft(turn: user("turn-42", "original", agentID: "orig"), conversationID: 9, agentMessageID: "orig")
         draft.text = "edited"
-        let cutBack = [user("turn-0", "first", agentID: "u0")]
-        #expect(EditDraft.target(in: cutBack, agentMessageID: "orig") == nil)
-        #expect(!draft.replacementShown(in: cutBack))
-        #expect(draft.replacementShown(in: cutBack + [user("turn-1", "edited", agentID: "new")]))
-        // Unchanged text: the original itself is not its replacement.
-        var same = EditDraft(turn: user("turn-2", "original", agentID: "orig"), conversationID: 9, agentMessageID: "orig")
-        same.text = "original"
-        #expect(!same.replacementShown(in: [user("turn-2", "original", agentID: "orig")]))
-        #expect(same.replacementShown(in: [user("turn-2", "original", agentID: "new")]))
+        draft.cutIndex = 42
+        draft.knownAgentIDs = ["u40", "orig", "u41-old"]
+        let before = [user("turn-40", "first", agentID: "u40"), MessageTurn(id: "turn-41", role: .assistant,
+                                                                          blocks: [.text("a")], timestamp: t0)]
+        // Cut back, the replacement not admitted (yet): not proof.
+        #expect(!draft.replacementShown(in: before, offset: 40))
+        // A NEW user turn at the cut point saying the edit: proof.
+        #expect(draft.replacementShown(in: before + [user("turn-42", "edited", agentID: "new")], offset: 40))
+        // Round 3, item 5: an OLDER message saying the same is not.
+        let olderSame = [user("turn-40", "edited", agentID: "u40"), before[1]]
+        #expect(!draft.replacementShown(in: olderSame, offset: 40))
+        // At the cut point, but a message the transcript already had.
+        #expect(!draft.replacementShown(in: before + [user("turn-42", "edited", agentID: "u41-old")], offset: 40))
+        // Another text at the cut point (someone else's message).
+        #expect(!draft.replacementShown(in: before + [user("turn-42", "something else", agentID: "new")], offset: 40))
+        // Unknown cut point: nothing proves it.
+        var unplaced = draft
+        unplaced.cutIndex = nil
+        #expect(!unplaced.replacementShown(in: before + [user("turn-42", "edited", agentID: "new")], offset: 40))
     }
 
     @Test func aGoneEditKeepsItsTextAndImagesForANewMessage() {
@@ -259,5 +303,21 @@ import Testing
         let options = AgentOptionsModel(client: CodegClient(baseURL: URL(string: "http://127.0.0.1:9")!, token: "t"))
         options.effectivePreferences = { _ in SelectorPrefs(modeId: "acceptEdits", configValues: ["model": "opus"]) }
         #expect(options.seedPreferences(for: .claudeCode) == SelectorPrefs(modeId: "acceptEdits", configValues: ["model": "opus"]))
+    }
+}
+
+/// Round 3, item 4: a restore beside what the user typed is never marked as
+/// restored, so a late confirmation can't clear their input.
+@MainActor
+@Suite struct RestoredDraftMarkingTests {
+    @Test func onlyARestoreIntoAnEmptyComposerIsClearable() {
+        let image = Attachment(name: "a", mimeType: "image/png", data: Data([1]))
+        // Typed a follow-up while the image send was pending: the old image
+        // went back beside it — nothing is marked.
+        #expect(PromptAdmission.RestoredDraft.marking(before: "follow-up", [], after: "follow-up", [image]) == nil)
+        #expect(PromptAdmission.RestoredDraft.marking(before: "", [image], after: "old text", [image]) == nil)
+        // An empty composer: all of it came from the attempt.
+        #expect(PromptAdmission.RestoredDraft.marking(before: "  ", [], after: "", [image])
+                == PromptAdmission.RestoredDraft(text: "", attachments: [image]))
     }
 }

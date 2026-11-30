@@ -72,15 +72,29 @@ extension PromptAdmission {
         func isUntouched(draft: String, attachments current: [Attachment]) -> Bool {
             draft == text && current == attachments
         }
+
+        /// What a restore left in the composer, as clearable — only when the
+        /// composer was empty before it (text AND images): a restore beside
+        /// what the user typed marks nothing, so nothing of theirs is cleared.
+        static func marking(before text: String, _ attachments: [Attachment],
+                            after restoredText: String, _ restoredAttachments: [Attachment]) -> RestoredDraft? {
+            guard text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty else { return nil }
+            return RestoredDraft(text: restoredText, attachments: restoredAttachments)
+        }
     }
 
     /// What settles a lost prompt: the connection running it, or the
     /// transcript holding it, admits it; an idle connection whose transcript
     /// lacks it did not take it; anything else leaves it open.
+    ///
+    /// Never `.notAdmitted`: a connection gone idle with nothing found in the
+    /// transcript is not the server saying the attempt failed (the turn may
+    /// have finished; an image alone has no words to find). Only a refusal
+    /// the server sends confirms that — so a lost prompt stays held for the
+    /// user to resend.
     static func settle(running: String??, transcriptHasIt: Bool?, clientMessageID: String) -> Verdict {
         if case .some(.some(let id)) = running, id == clientMessageID { return .admitted }
         if transcriptHasIt == true { return .admitted }
-        if case .some(.none) = running, transcriptHasIt == false { return .notAdmitted }
         return .unknown
     }
 
@@ -139,6 +153,12 @@ struct EditDraft: Identifiable, Equatable {
     /// The last attempt's prompt id, kept after it was judged not to have
     /// gone in — a late echo of it still closes the editor.
     var lastAttempt: String?
+    /// Where the original sat (global index) when the edit went out — where
+    /// its replacement lands.
+    var cutIndex: Int?
+    /// The agent ids the transcript held when the edit went out: a
+    /// replacement's is none of them.
+    var knownAgentIDs: Set<String> = []
 
     init(turn: MessageTurn, conversationID: Int, agentMessageID: String) {
         self.conversationID = conversationID
@@ -168,17 +188,20 @@ struct EditDraft: Identifiable, Equatable {
         }
     }
 
-    /// Positive evidence the edit went in, read off a transcript: its
-    /// replacement — a user message saying the edited text that isn't the
-    /// original — is there. The original missing alone is not: the server can
-    /// cut the session back before the replacement is admitted.
-    func replacementShown(in turns: [MessageTurn]) -> Bool {
+    /// Positive evidence the edit went in, read off a transcript (`turns`,
+    /// the first at global index `offset`): a NEW user turn at the rewind
+    /// position — where the original was (`cutIndex`) — with an agent id the
+    /// transcript didn't have when the edit went out, saying the edited text.
+    /// The original missing alone is not (the server can cut the session back
+    /// before it admits the replacement), nor an older message that happens
+    /// to say the same.
+    func replacementShown(in turns: [MessageTurn], offset: Int) -> Bool {
+        guard let cutIndex, cutIndex >= offset, cutIndex - offset < turns.count else { return false }
+        let turn = turns[cutIndex - offset]
+        guard turn.role == .user, let id = turn.agentMessageId, !id.isEmpty,
+              id != agentMessageID, !knownAgentIDs.contains(id) else { return false }
         let wanted = PromptAdmission.collapsed(text)
-        guard !wanted.isEmpty else { return false }
-        return turns.contains {
-            $0.role == .user && $0.agentMessageId != agentMessageID
-                && PromptAdmission.collapsed(EditResend.originalText(of: $0)) == wanted
-        }
+        return !wanted.isEmpty && PromptAdmission.collapsed(EditResend.originalText(of: turn)) == wanted
     }
 
     /// The loaded user turn this draft edits, found by the agent's id.
@@ -220,39 +243,78 @@ extension SelectorPrefs {
 /// any screen (``PendingAskStore``), so leaving the screen while the ask
 /// connects doesn't lose it.
 struct PendingAsk: Sendable {
-    enum Phase: Equatable, Sendable {
-        /// The prompt never went out.
-        case notTried
-        /// It went out and its answer was cut short: it may have arrived.
-        case cutShort
+    /// A question's text and images.
+    struct Payload: Equatable, Sendable {
+        var text: String
+        var attachments: [Attachment]
+
+        var isEmpty: Bool {
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+        }
+    }
+
+    /// A send that went out and whose answer was cut short: it may have
+    /// arrived. Its echo (`clientMessageID`) or a user message settles it.
+    struct Attempt: Equatable, Sendable {
+        let clientMessageID: String?
+        let payload: Payload
     }
 
     let conversationID: Int
-    var text: String
-    var attachments: [Attachment]
-    var phase: Phase
     let agentType: AgentType
     /// The selection the ask was set up with (never the agent's defaults).
     let selection: SelectorPrefs
-    /// The prompt id of the attempt cut short — its echo means it arrived.
-    var lastAttempt: String? = nil
+    /// The attempt in doubt, if any.
+    var attempt: Attempt?
+    /// What hasn't gone out: the question never sent, a revision of it, or
+    /// one the user stopped. Kept apart from the attempt — confirming the
+    /// attempt never takes the revision with it.
+    var unsent: Payload?
+    /// Reopening sends `unsent` by itself: only a question never tried and
+    /// never stopped. Anything in doubt, revised or stopped goes back to the
+    /// composer instead, for the user to decide.
+    var autoSend: Bool
+
+    init(conversationID: Int, agentType: AgentType, selection: SelectorPrefs,
+         attempt: Attempt? = nil, unsent: Payload? = nil, autoSend: Bool = false) {
+        self.conversationID = conversationID
+        self.agentType = agentType
+        self.selection = selection
+        self.attempt = attempt
+        self.unsent = unsent
+        self.autoSend = autoSend
+    }
 
     /// What a screen reopening the conversation does with it.
     enum Resolution: Equatable, Sendable {
-        /// The prompt arrived: forget it.
+        /// Nothing is left: forget it.
         case drop
-        /// Back into the composer, for the user to send (or not).
-        case restore
+        /// Back into the composer, for the user to send (or not); `fromAttempt`
+        /// names the attempt it repeats, whose late echo may take it back out.
+        case restore(Payload, fromAttempt: String?)
         /// Send it now.
-        case send
+        case send(Payload)
     }
 
-    /// `promptArrived`: the conversation holds a persisted user message, or
-    /// the prompt's echo was seen. NOT its status — an ask's row is created
+    /// `promptArrived`: the conversation holds a persisted user message — the
+    /// attempt (if any) went in. NOT its status: an ask's row is created
     /// `in_progress` before anything is sent.
     func resolution(promptArrived: Bool) -> Resolution {
-        if promptArrived { return .drop }
-        return phase == .notTried ? .send : .restore
+        if let unsent, !unsent.isEmpty {
+            if !promptArrived, autoSend, attempt == nil { return .send(unsent) }
+            return .restore(unsent, fromAttempt: nil)
+        }
+        if !promptArrived, let attempt { return .restore(attempt.payload, fromAttempt: attempt.clientMessageID) }
+        return .drop
+    }
+
+    /// The attempt went in: what is left is only the unsent part.
+    func confirmingAttempt() -> PendingAsk? {
+        var next = self
+        next.attempt = nil
+        guard let unsent = next.unsent, !unsent.isEmpty else { return nil }
+        next.autoSend = false
+        return next
     }
 
     /// Whether a transcript read shows a user message (the ask starts empty,
