@@ -573,12 +573,25 @@ final class TaskWrites {
         Task {
             let blocks = await prepare()
             updateIfOpen(open.id) { d in
-                // A note's images are all picked here: they share the budget.
-                let fit = addingImages(blocks, to: d.images, picked: d.images)
+                // Added only while the request they go out in stays under the server's limit.
+                let fit = addingImages(blocks, to: d.images) { images in
+                    Self.noteRequestBytes(d, images: images) <= taskRequestByteLimit
+                }
                 d.preparing = max(0, d.preparing - 1)
                 d.imagesTrimmed = blocks.count < requested || fit.count < d.images.count + blocks.count
                 d.images = fit
             }
+        }
+    }
+
+    /// The bytes the open note's request would send with `images`.
+    private static func noteRequestBytes(_ d: TaskDialog, images: [JSONValue]) -> Int {
+        switch d.kind {
+        case .followUp:
+            WorkTaskRequests.followUp(WorkTaskReturnBody(id: d.task.id, feedback: d.text, intent: d.intent.wire, blocks: images)).count
+        default:
+            WorkTaskRequests.restart(WorkTaskRestartBody(id: d.task.id, note: d.note, blocks: images, allowDuplicateSource: true,
+                                                         continueSession: true)).count
         }
     }
 
@@ -858,7 +871,8 @@ final class TaskWrites {
     /// is adopted with its destination, uncommitted files and thread comment
     /// read again (the comment against what the failed attempt saved), and
     /// shown for an explicit look — the typed title and choices kept — before
-    /// a confirm delivers that round (true: handled, nothing sent).
+    /// a confirm delivers that round (true: handled, nothing sent). One the
+    /// timeline shows went through closes the form as delivered.
     private func reviewAfterFailedDelivery(_ d: TaskDialog) async -> Bool {
         updateIfOpen(d.id) { $0.sending = true; $0.failure = nil }
         do {
@@ -870,13 +884,42 @@ final class TaskWrites {
                 updateIfOpen(d.id) { $0.sending = false; $0.failedDeliveryRound = nil }
                 return false
             }
-            guard fresh.status == .review, fresh.archivedAt == nil, fresh.mergeQueued == nil,
-                  isStillOffered(.deliverPr, fresh) else { throw TaskChangedElsewhere(fields: [.runSeq, .status]) }
+            // Only the round the failed attempt itself started: a later run
+            // (sent back from the desktop, more commits) is another round to
+            // look at from scratch, not this form's. And a delivery that went
+            // through after all (its answer lost) is never offered again.
+            var events: [WorkTaskEvent] = []
+            if fresh.runSeq == d.task.runSeq + 1 {
+                events = try await backend.workTaskEvents(taskID: fresh.id, limit: failedDeliveryEventLimit)
+                try gate(d.reading)
+            }
+            switch readFailedDelivery(shownRound: d.task.runSeq, fresh: fresh, events: events) {
+            case .published(let url):
+                if dialog?.id == d.id { dialog = nil }
+                if isLive(d.reading) {
+                    tell(.delivered(url: url, pushBack: d.pushBack, intoOpen: d.intoOpen, mergeRequests: d.mergeRequests))
+                }
+                onWritten()
+                return true
+            case .elsewhere:
+                throw TaskChangedElsewhere(fields: [.runSeq, .status])
+            case .rejected:
+                break
+            }
+            guard fresh.mergeQueued == nil, isStillOffered(.deliverPr, fresh) else {
+                throw TaskChangedElsewhere(fields: [.runSeq, .status])
+            }
             let files: FilesRead = fresh.isWorktreeGone ? .notNeeded : .ready(try await backend.workTaskUncommittedFiles(id: fresh.id))
             let remote: RemoteRead = fresh.deliversToFolderRemote ? .ready(try await backend.folderForgeRemote(folderID: fresh.folderId)) : .notNeeded
             try gate(d.reading)
             updateIfOpen(d.id) { k in
-                if DeliveryMode(fresh) != DeliveryMode(k.task) { k.closes = fresh.defaultCloses }
+                // The server pins the issues a delivery closes before its
+                // first push: once fixed, those are what it closes — shown, read-only.
+                if let fixed = fresh.fixedCloses {
+                    k.closes = fixed
+                } else if DeliveryMode(fresh) != DeliveryMode(k.task) {
+                    k.closes = fresh.defaultCloses
+                }
                 k.task = fresh
                 k.files = files
                 k.remote = remote
@@ -1296,11 +1339,14 @@ final class TaskWrites {
                     state.imagesTrimmed = blocks.count < requested
                     return
                 }
-                // The images the description already has all stay; only the
-                // ones picked in this edit count against the budget.
-                let stored = DescriptionBlocks.parse(state.draft.original?.promptBlocks)?.images ?? []
+                // The images the description already has all stay; a new one
+                // only while the save request — saved inline images included —
+                // stays under the server's limit.
                 let current = state.draft.images
-                let fit = addingImages(blocks, to: current, picked: current.filter { !stored.contains($0) })
+                let draft = state.draft
+                let fit = addingImages(blocks, to: current) { images in
+                    draft.saveRequestBytes(images: images) <= taskRequestByteLimit
+                }
                 state.draft = state.draft.with(images: fit)
                 state.imagesTrimmed = blocks.count < requested || fit.count < current.count + blocks.count
             }
@@ -1451,6 +1497,26 @@ final class TaskWrites {
             }
             let replaces = fresh.conversationSelection?.replacesConversation == true
             let body = try draft.updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces)
+            // The request as it would go out — the row's images and the rest
+            // of its config as they are now — must stay under the server's
+            // limit: the images picked here that no longer fit are left out,
+            // said, and the save waits for another look.
+            if draft.touched.contains(.attachments), WorkTaskRequests.update(body).count > taskRequestByteLimit {
+                let saved = DescriptionBlocks.parse(fresh.promptBlocks)?.images ?? []
+                let kept = droppingPicks(draft.images, saved: saved) { images in
+                    guard let trimmed = try? draft.with(images: images)
+                        .updateBody(fresh: fresh, selectionFlags: flags, replacesConversation: replaces) else { return false }
+                    return WorkTaskRequests.update(trimmed).count <= taskRequestByteLimit
+                }
+                if kept != draft.images {
+                    editEditor(id) { state in
+                        state.saving = false
+                        state.draft = state.draft.with(images: kept)
+                        state.imagesTrimmed = true
+                    }
+                    return
+                }
+            }
             await beforeSend?(.edit)
             try gate(reading)
             _ = try await backend.workTaskUpdate(body)
@@ -1482,7 +1548,16 @@ final class TaskWrites {
                 state.errorText = nil
                 state.conflict = false
                 // Rebuilt from the row as it is now; only edits to fields still editable on it carry over.
-                state.draft = state.draft.rebased(on: row, replacesConversation: replaces)
+                var next = state.draft.rebased(on: row, replacesConversation: replaces)
+                // The desktop's images joining the phone's may no longer fit
+                // one request: its saved ones stay, the picks that don't fit go.
+                let saved = DescriptionBlocks.parse(row.promptBlocks)?.images ?? []
+                let kept = droppingPicks(next.images, saved: saved) { next.saveRequestBytes(images: $0) <= taskRequestByteLimit }
+                if kept != next.images {
+                    next = next.with(images: kept)
+                    state.imagesTrimmed = true
+                }
+                state.draft = next
                 state.replacesConversation = replaces
             }
         } catch {

@@ -95,6 +95,8 @@ actor WorkTaskServer: WorkTaskBackend {
     /// `work_task_get` answers per task, oldest first; the last one repeats
     /// (overrides `rows` while set).
     var gets: [Int: [WorkTask]] = [:]
+    /// `work_task_events` answers per task.
+    var events: [Int: [WorkTaskEvent]] = [:]
     var mergeQueuedAnswer = false
     var startAllCount = 0
     var deliverURL = "https://github.com/o/r/pull/12"
@@ -118,6 +120,7 @@ actor WorkTaskServer: WorkTaskBackend {
     func set(templates: [WorkTaskTemplate]) { self.templates = templates }
     func fail(_ route: String, with error: Error?) { failures[route] = error }
     func failNext(_ route: String, _ errors: [Error?]) { failureQueue[route] = errors }
+    func set(events list: [WorkTaskEvent], for taskID: Int) { events[taskID] = list }
     func set(gets list: [WorkTask]) { if let id = list.first?.id { gets[id] = list } }
     func setMergeQueued(_ queued: Bool) { mergeQueuedAnswer = queued }
     func setStartAllCount(_ count: Int) { startAllCount = count }
@@ -183,9 +186,9 @@ actor WorkTaskServer: WorkTaskBackend {
         return row
     }
 
-    func workTaskEvents(taskID: Int) async throws -> [WorkTaskEvent] {
-        try await record("work_task_events", WorkTaskRequests.events(taskID: taskID))
-        return []
+    func workTaskEvents(taskID: Int, limit: Int) async throws -> [WorkTaskEvent] {
+        try await record("work_task_events", WorkTaskRequests.events(taskID: taskID, limit: limit))
+        return Array((events[taskID] ?? []).prefix(limit))
     }
 
     func workTaskChangedFiles(id: Int) async throws -> [WorkTaskChangedFile] {

@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Some images were left out: a to-do takes at most 10 images, and what it sends (its saved images included) must stay under the server’s 2 MB request limit." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分图片未添加：一个待办最多 10 张图片，且发送的内容（含已保存的图片）须在服务器 2 MB 的请求上限以内。"
+          }
+        }
+      }
+    },
     "Merge request" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -217,17 +228,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可选：当时为什么取消？这次要注意什么？"
-          }
-        }
-      }
-    },
-    "Some images were left out: a to-do takes at most 10 images and about 1.3 MB of new ones." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分图片未添加：一个待办最多 10 张图片，新加的图片总计约 1.3 MB 以内。"
           }
         }
       }

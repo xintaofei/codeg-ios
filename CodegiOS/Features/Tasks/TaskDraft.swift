@@ -67,22 +67,36 @@ struct DescriptionBlocks: Equatable, Sendable {
     }
 }
 
+/// The most a board request may weigh: the server's JSON body limit (axum's
+/// default 2 MiB on the `work_task_*` routes), less a margin for what the
+/// estimate can't see (a title or text typed after the pick, headers).
+let taskRequestByteLimit = 2 * 1024 * 1024 - 64 * 1024
+
 /// `existing` with as many of `new` (picked just now) as fit after it. Every
 /// existing image stays — a saved one, or one a template brought, is never
-/// dropped to make room. The caps apply to the additions only: at most
-/// `AttachmentPrep.maxCount` images in all, and the bytes of the images
-/// picked in this edit (`picked`, the ones of `existing` that count, plus the
-/// new ones) within `AttachmentPrep.maxTotalBytes`. A new image that doesn't
-/// fit is left out (the caller says so).
-func addingImages(_ new: [JSONValue], to existing: [JSONValue], picked: [JSONValue]) -> [JSONValue] {
-    func size(_ image: JSONValue) -> Int { (image["data"]?.stringValue?.utf8.count ?? 0) * 3 / 4 }
-    var bytes = picked.reduce(0) { $0 + size($1) }
+/// dropped to make room. A new one is added only while the images stay within
+/// `AttachmentPrep.maxCount` and the whole request they would travel in —
+/// `fits`, measured on the encoded body with every image (saved ones are sent
+/// back inline too) and the text — stays under `taskRequestByteLimit`. One
+/// that doesn't fit is left out (the caller says so).
+func addingImages(_ new: [JSONValue], to existing: [JSONValue], fits: ([JSONValue]) -> Bool) -> [JSONValue] {
     var out = existing
     for image in new {
         if out.count >= AttachmentPrep.maxCount { break }
-        if bytes + size(image) > AttachmentPrep.maxTotalBytes { continue }
-        bytes += size(image)
-        out.append(image)
+        if fits(out + [image]) { out.append(image) }
+    }
+    return out
+}
+
+/// `images` with the ones picked here — those not among `saved` — left out
+/// from the last back while the request they travel in doesn't `fit`. The
+/// saved images always stay: when only they are left, they go as they are.
+/// For a list put together earlier that no longer fits (a reload brought the
+/// desktop's new images, the row grew).
+func droppingPicks(_ images: [JSONValue], saved: [JSONValue], fits: ([JSONValue]) -> Bool) -> [JSONValue] {
+    var out = images
+    while !fits(out), let last = out.lastIndex(where: { !saved.contains($0) }) {
+        out.remove(at: last)
     }
     return out
 }
@@ -403,6 +417,20 @@ struct TaskDraft: Equatable, Sendable {
     private var trimmedBaseBranch: String? {
         let text = baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    /// The bytes a save of this draft would send with `images` as its
+    /// description's images: the stored config (an edit) or a new one, with
+    /// the description written as a save writes it.
+    func saveRequestBytes(images: [JSONValue]) -> Int {
+        var draft = self
+        draft.images = images
+        var config = original?.config ?? [:]
+        draft.putDescription(&config)
+        let body = WorkTaskUpdateBody(id: original?.id ?? 0,
+                                      draft: WorkTaskDraftBody(folderID: folderID ?? 0, title: title, config: config),
+                                      selectionUntouched: false, selectionReset: false)
+        return WorkTaskRequests.update(body).count
     }
 
     private func putDescription(_ config: inout [String: JSONValue]) {

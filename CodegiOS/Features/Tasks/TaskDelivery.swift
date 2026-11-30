@@ -265,3 +265,51 @@ func sameDestination(_ a: ForgeRemote?, _ b: ForgeRemote?) -> Bool {
     default: false
     }
 }
+
+/// The most events a failed delivery's check reads; a timeline that long
+/// can't be proven complete, so the check fails.
+let failedDeliveryEventLimit = 100_000
+
+/// What the timeline says became of a delivery the phone sent from round
+/// `shownRound` when it didn't hear back as a success.
+enum FailedDeliveryReading: Equatable {
+    /// The push was rejected and the task put back in review at the round
+    /// the attempt started, with nothing run since: the form is rebound to it.
+    case rejected
+    /// The delivery went through (a response lost, say): the server recorded
+    /// the pull request it reached. Never to be offered again.
+    case published(url: String)
+    /// Anything else: the task moved elsewhere.
+    case elsewhere
+}
+
+/// Read the delivery the phone sent from round `shownRound` off `fresh` and
+/// its timeline. The server bumps the round as a delivery begins (recording
+/// `deliver_attempt` and review → merging). A delivery that reached its pull
+/// request records `delivered_pr` — whether it then finished the task
+/// (merging → done) or kept it in review (merging → review, no error) — so
+/// one after the last attempt is proof it was published. A rejected push
+/// moves it merging → review at that round carrying the delivery's error.
+/// Anything else after the last attempt — another status change (a
+/// follow-up, a retry, a new run), a user action, an agent's result — a
+/// return without an error, or a round further on means the task moved
+/// elsewhere: the form isn't rebound to it.
+func readFailedDelivery(shownRound: Int, fresh: WorkTask, events: [WorkTaskEvent]) -> FailedDeliveryReading {
+    guard fresh.runSeq == shownRound + 1, events.count < failedDeliveryEventLimit else { return .elsewhere }
+    let ordered = events.sorted { $0.id < $1.id }
+    guard let attempt = ordered.lastIndex(where: { $0.kind == "deliver_attempt" }) else { return .elsewhere }
+    let since = ordered[(attempt + 1)...]
+    if let published = since.first(where: { $0.kind == "delivered_pr" }) {
+        return .published(url: published.payload?["pr_url"]?.stringValue ?? fresh.recordedPullRequest ?? "")
+    }
+    guard fresh.status == .review, fresh.archivedAt == nil else { return .elsewhere }
+    if since.contains(where: { $0.kind == "user_action" || $0.kind == "agent_verdict" || $0.kind == "agent_progress" }) {
+        return .elsewhere
+    }
+    let moves = since.filter { $0.kind == "status_changed" }
+    let path = moves.map { "\($0.payload?["from"]?.stringValue ?? "?")>\($0.payload?["to"]?.stringValue ?? "?")" }
+    guard path == ["review>merging", "merging>review"],
+          let error = moves.last?.payload?["error"]?.stringValue,
+          !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .elsewhere }
+    return .rejected
+}

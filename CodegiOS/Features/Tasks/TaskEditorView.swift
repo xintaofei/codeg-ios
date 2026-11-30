@@ -279,7 +279,7 @@ struct TaskEditorView: View {
                 }
             }
             if state.imagesTrimmed {
-                Text("Some images were left out: a to-do takes at most 10 images and about 1.3 MB of new ones.")
+                Text("Some images were left out: a to-do takes at most 10 images, and what it sends (its saved images included) must stay under the server’s 2 MB request limit.")
                     .font(.caption)
                     .foregroundStyle(Theme.danger)
             }

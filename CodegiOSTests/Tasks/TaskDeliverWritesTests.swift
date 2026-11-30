@@ -442,6 +442,7 @@ import Testing
         var round4 = Self.issues
         round4.runSeq = 4
         await server.set(gets: [Self.issues, round4])
+        await server.set(events: Self.failedAttempt(from: 1), for: 42)
         await server.failNext("work_task_deliver_pr", [Self.dbError("validation error: push rejected"), nil])
         await deliver(writes, Self.issues) { $0.prTitle = "Mine"; $0.draft = true; $0.closes = [4] }
         #expect(writes.dialog?.failedDeliveryRound == 3)
@@ -481,6 +482,141 @@ import Testing
         #expect(writes.dialog == nil)
         #expect(writes.notices.last == .changedElsewhere)
         #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
+
+    // MARK: Round 2 review fixes
+
+    /// The events a failed delivery leaves: the attempt, review → merging, merging → review.
+    private static func failedAttempt(from id: Int) -> [WorkTaskEvent] {
+        [WorkTaskEvent(id: id, taskId: 42, kind: "deliver_attempt", actor: "user"),
+         WorkTaskEvent(id: id + 1, taskId: 42, kind: "status_changed", actor: "user",
+                       payload: .object(["from": .string("review"), "to": .string("merging")])),
+         WorkTaskEvent(id: id + 2, taskId: 42, kind: "status_changed", actor: "engine",
+                       payload: .object(["from": .string("merging"), "to": .string("review"), "error": .string("push rejected")]))]
+    }
+
+    /// Fix 1: a later review — the desktop sent it back and the agent
+    /// committed more after the rejected push — isn't the failed attempt's
+    /// round: the form isn't rebound to it.
+    @Test func aRetryAfterARejectedPushDoesNotAdoptALaterAgentRun() async {
+        let writes = await writes("0.50.1")
+        var later = Self.issues
+        later.runSeq = 5
+        await server.set(gets: [Self.issues, later])
+        await server.set(events: Self.failedAttempt(from: 10) + [
+            WorkTaskEvent(id: 13, taskId: 42, kind: "user_action", actor: "user", payload: .object(["action": .string("return")])),
+            WorkTaskEvent(id: 14, taskId: 42, kind: "status_changed", payload: .object(["from": .string("review"), "to": .string("running")])),
+            WorkTaskEvent(id: 15, taskId: 42, kind: "status_changed", payload: .object(["from": .string("running"), "to": .string("review")])),
+        ], for: 42)
+        await server.fail("work_task_deliver_pr", with: Self.dbError("validation error: push rejected"))
+        await deliver(writes, Self.issues) { $0.prTitle = "Mine" }
+        await writes.confirmDialog()
+        #expect(writes.dialog == nil)
+        #expect(writes.notices.last == .changedElsewhere)
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
+    @Test func onlyTheRoundTheFailedAttemptStartedWithNothingRunSinceIsTheFormsToReview() {
+        var next = Self.issues
+        next.runSeq = 4
+        #expect(readFailedDelivery(shownRound: 3, fresh: next, events: Self.failedAttempt(from: 1)) == .rejected)
+        // A round further on, even with the same trail.
+        var further = next
+        further.runSeq = 5
+        #expect(.elsewhere == readFailedDelivery(shownRound: 3, fresh: further, events: Self.failedAttempt(from: 1)))
+        // A run since (the desktop sent it back), even at the expected round.
+        let rerun = Self.failedAttempt(from: 1) + [
+            WorkTaskEvent(id: 4, taskId: 42, kind: "status_changed", payload: .object(["from": .string("review"), "to": .string("queued")])),
+        ]
+        #expect(.elsewhere == readFailedDelivery(shownRound: 3, fresh: next, events: rerun))
+        let verdict = Self.failedAttempt(from: 1) + [WorkTaskEvent(id: 4, taskId: 42, kind: "agent_verdict")]
+        #expect(.elsewhere == readFailedDelivery(shownRound: 3, fresh: next, events: verdict))
+        // Nothing proves it: no attempt recorded, or a timeline cut short.
+        #expect(.elsewhere == readFailedDelivery(shownRound: 3, fresh: next, events: []))
+        let long = (0..<failedDeliveryEventLimit).map { WorkTaskEvent(id: $0, kind: "agent_progress") }
+        #expect(.elsewhere == readFailedDelivery(shownRound: 3, fresh: next, events: long))
+    }
+
+    /// The events a delivery that reached its pull request and kept the task
+    /// in review leaves: the attempt, review → merging, `delivered_pr`,
+    /// merging → review with no error.
+    private static func keptInReview(from id: Int, url: String = "https://github.com/o/r/pull/31") -> [WorkTaskEvent] {
+        [WorkTaskEvent(id: id, taskId: 42, kind: "deliver_attempt", actor: "user"),
+         WorkTaskEvent(id: id + 1, taskId: 42, kind: "status_changed", actor: "user",
+                       payload: .object(["from": .string("review"), "to": .string("merging")])),
+         WorkTaskEvent(id: id + 2, taskId: 42, kind: "delivered_pr", actor: "engine",
+                       payload: .object(["pr_url": .string(url), "kept_in_review": .bool(true)])),
+         WorkTaskEvent(id: id + 3, taskId: 42, kind: "status_changed", actor: "engine",
+                       payload: .object(["from": .string("merging"), "to": .string("review"), "pr_url": .string(url)]))]
+    }
+
+    /// Round 3 fix (a): a return to review is the rejected push's only when
+    /// it carries the delivery's error; a `delivered_pr` since the attempt
+    /// proves it was published — whatever the status went to.
+    @Test func aDeliveryIsRetriedOnlyOnAReturnCarryingItsErrorAndOneRecordedAsDeliveredIsPublished() {
+        var next = Self.issues
+        next.runSeq = 4
+        #expect(readFailedDelivery(shownRound: 3, fresh: next, events: Self.keptInReview(from: 1))
+                == .published(url: "https://github.com/o/r/pull/31"))
+        var done = next
+        done.status = .done
+        let finished = Array(Self.keptInReview(from: 1).prefix(3)) + [
+            WorkTaskEvent(id: 4, taskId: 42, kind: "status_changed", actor: "engine",
+                          payload: .object(["from": .string("merging"), "to": .string("done")])),
+        ]
+        #expect(readFailedDelivery(shownRound: 3, fresh: done, events: finished) == .published(url: "https://github.com/o/r/pull/31"))
+        // The same two moves without an error (or with a null one): not a rejected push.
+        var bare = Self.failedAttempt(from: 1)
+        bare[2] = WorkTaskEvent(id: 3, taskId: 42, kind: "status_changed", actor: "engine",
+                                payload: .object(["from": .string("merging"), "to": .string("review")]))
+        #expect(readFailedDelivery(shownRound: 3, fresh: next, events: bare) == .elsewhere)
+        bare[2] = WorkTaskEvent(id: 3, taskId: 42, kind: "status_changed", actor: "engine",
+                                payload: .object(["from": .string("merging"), "to": .string("review"), "error": .null]))
+        #expect(readFailedDelivery(shownRound: 3, fresh: next, events: bare) == .elsewhere)
+    }
+
+    /// Round 3 fix (a): a pull request update that went through with "Mark
+    /// done" unticked, its answer lost: the next round has the same pull
+    /// request and the same moves, but the server recorded the delivery — the
+    /// form closes as delivered and nothing is sent again.
+    @Test func anUpdateThatWentThroughWithItsAnswerLostIsReportedDeliveredNotOfferedAgain() async {
+        let writes = await writes("0.50.1")
+        var round4 = Self.ordinary
+        round4.runSeq = 4
+        await server.set(gets: [Self.ordinary, round4])
+        await server.set(events: Self.keptInReview(from: 7, url: "https://github.com/o/r/pull/5"), for: 42)
+        await server.failNext("work_task_deliver_pr", [URLError(.networkConnectionLost)])
+        await deliver(writes, Self.ordinary) { $0.markDone = false }
+        #expect(writes.dialog?.failedDeliveryRound == 3)
+        await writes.confirmDialog()
+        #expect(writes.dialog == nil)
+        #expect(writes.notices.last == .delivered(url: "https://github.com/o/r/pull/5", pushBack: false, intoOpen: true, mergeRequests: false))
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
+    /// Fix 2: the server pins the issues a delivery closes before its first
+    /// push — the reviewed round shows those, read-only, whatever was ticked.
+    @Test func aRetriedDeliveryShowsTheIssuesTheServerPinnedNotTheOnesTicked() async {
+        let writes = await writes("0.50.1")
+        var round4 = Self.issues
+        round4.runSeq = 4
+        round4.sourceMeta = .object(["provider": .string("github"), "owner_repo": .string("o/r"), "writeback": .bool(false),
+                                     "items": .array([.object(["number": .number(3), "title": .string("A")]),
+                                                      .object(["number": .number(4), "title": .string("B")])]),
+                                     "pr_closes": .array([.number(3)])])
+        await server.set(gets: [Self.issues, round4])
+        await server.set(events: Self.failedAttempt(from: 1), for: 42)
+        await server.failNext("work_task_deliver_pr", [Self.dbError("validation error: push rejected"), nil])
+        await deliver(writes, Self.issues) { $0.closes = [4] }
+        await writes.confirmDialog()
+        #expect(writes.dialog?.failure == .roundAdvanced)
+        #expect(writes.dialog?.closes == [3])
+        #expect(writes.dialog?.closesEditable == false)
+        writes.settleAll()
+        await writes.confirmDialog()
+        // A fixed list isn't the client's to send again.
+        #expect(await server.sentTo("work_task_deliver_pr").last?.contains("closes") == false)
     }
 
 }

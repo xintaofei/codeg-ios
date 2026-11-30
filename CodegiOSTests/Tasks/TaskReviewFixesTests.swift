@@ -267,33 +267,121 @@ import Testing
 
     // MARK: Review fixes (Codex, iOS P3/P4)
 
-    /// Fix 3: a description's images all stay when another is picked — two
-    /// saved inline images (600 KiB, 800 KiB) are over the picking budget
-    /// together, and must not be dropped for it; only new picks count, and a
-    /// pick over what is left is refused with the message.
-    @Test func addingAPhotoNeverDropsTheDescriptionsSavedImagesOnlyNewPicksShareTheBudget() async {
+    /// Round 1 fix 3: a description's images all stay when another is picked;
+    /// round 2 fix 3: a pick is admitted only while the whole save request —
+    /// saved inline images travel in it too — stays under the server's 2 MiB
+    /// body limit (with a margin), else it is left out with the notice.
+    @Test func addingAPhotoNeverDropsSavedImagesAndIsAdmittedOnlyWhileTheSaveRequestFitsTheServersLimit() async {
         func inline(_ kib: Int, _ fill: Character) -> JSONValue {
             DescriptionBlocks.image(base64: Data(repeating: UInt8(fill.asciiValue ?? 65), count: kib * 1024).base64EncodedString(), mimeType: "image/png")
         }
-        let saved = [inline(600, "a"), inline(800, "b")]
-        let opened = Self.withImages(saved)
         let writes = await writes()
+        // Two saved 400 KiB images and a 100 KiB pick: about 1.2 MB encoded — kept, and added.
+        let small = [inline(400, "a"), inline(400, "b")]
+        let opened = Self.withImages(small)
         await server.set(opened)
         writes.openEdit(opened)
-        let c = inline(100, "c"), d = inline(1250, "d")
+        let c = inline(100, "c")
         writes.attachEditorImages(requested: 1) { [c] }
         _ = await BoardTest.eventually { writes.editor?.draft.images.count == 3 }
-        #expect(writes.editor?.draft.images == saved + [inline(100, "c")])
+        #expect(writes.editor?.draft.images == small + [c])
         #expect(writes.editor?.imagesTrimmed == false)
-        // New picks share 1.3 MB: one that would pass it is left out, said, and nothing else goes.
+        writes.closeEditor()
+
+        // Two saved 600 KiB images and a 500 KiB pick: 2.32 MB encoded, past
+        // the limit — the saved ones stay, the pick is left out and said.
+        let big = [inline(600, "a"), inline(600, "b")]
+        let heavy = Self.withImages(big)
+        await server.set(heavy)
+        writes.openEdit(heavy)
+        let d = inline(500, "d")
         writes.attachEditorImages(requested: 1) { [d] }
         _ = await BoardTest.eventually { writes.editor?.preparingImages == 0 && writes.editor?.imagesTrimmed == true }
-        #expect(writes.editor?.draft.images == saved + [inline(100, "c")])
+        #expect(writes.editor?.draft.images == big)
         #expect(writes.editor?.imagesTrimmed == true)
+        // What is admitted always fits: the save request stays under the limit.
+        #expect((writes.editor?.draft.saveRequestBytes(images: big) ?? .max) <= taskRequestByteLimit)
+        #expect((writes.editor?.draft.saveRequestBytes(images: big + [d]) ?? 0) > taskRequestByteLimit)
+
         // The pure rule: existing images always stay, whatever their size or count.
         let many = (0..<12).map { Self.image("u\($0)") }
-        #expect(addingImages([Self.picked], to: many, picked: []) == many)
-        #expect(addingImages([inline(1400, "e")], to: [], picked: []).isEmpty)
+        #expect(addingImages([Self.picked], to: many) { _ in true } == many)
+        #expect(addingImages([Self.picked], to: big) { _ in false } == big)
+    }
+
+    private static func inline(_ kib: Int, _ fill: Character) -> JSONValue {
+        DescriptionBlocks.image(base64: Data(repeating: UInt8(fill.asciiValue ?? 65), count: kib * 1024).base64EncodedString(), mimeType: "image/png")
+    }
+
+    /// Round 3 fix (b): a pick that fit beside one saved 600 KiB image no
+    /// longer does once the desktop saved a second and a reload merged them —
+    /// the saved images stay, the pick is left out with the notice, and the
+    /// save that follows fits the server's limit.
+    @Test func aReloadThatBringsTheDesktopsNewImageLeavesOutThePickThatNoLongerFits() async {
+        let writes = await writes()
+        let a = Self.inline(600, "a"), b = Self.inline(600, "b"), c = Self.inline(500, "c")
+        let opened = Self.withImages([a])
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.attachEditorImages(requested: 1) { [c] }
+        _ = await BoardTest.eventually { writes.editor?.draft.images.count == 2 }
+        #expect(writes.editor?.draft.images == [a, c])
+        #expect(writes.editor?.imagesTrimmed == false)
+        let desktop = Self.withImages([a, b])
+        await server.set(desktop)
+        await writes.saveEditor()
+        #expect(writes.editor?.conflict == true)
+        await writes.reloadEditor()
+        #expect(writes.editor?.draft.images == [a, b])
+        #expect(writes.editor?.imagesTrimmed == true)
+        writes.updateDraft { $0.imagesReviewed() }
+        await writes.saveEditor()
+        let sent = await server.sentTo("work_task_update")
+        #expect(sent.count == 1)
+        #expect((sent.first?.utf8.count ?? .max) <= taskRequestByteLimit)
+        #expect(writes.editor == nil)
+    }
+
+    /// Round 3 fix (b): Save measures the request as it would go out — the
+    /// row's config as it is now — and leaves out the picks that no longer
+    /// fit (the saved images kept) instead of sending a body the server
+    /// refuses with 413; the next save sends the rest.
+    @Test func aSaveWhoseRequestGrewPastTheLimitLeavesOutThePicksAndSendsNothingUntilLookedAt() async {
+        let writes = await writes()
+        let a = Self.inline(600, "a"), c = Self.inline(500, "c")
+        let opened = Self.withImages([a])
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.attachEditorImages(requested: 1) { [c] }
+        _ = await BoardTest.eventually { writes.editor?.draft.images.count == 2 }
+        // The row grew elsewhere, outside the description (no conflict).
+        var grown = opened
+        grown.config["notes"] = .string(String(repeating: "n", count: 700 * 1024))
+        await server.set(grown)
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_update").isEmpty)
+        #expect(writes.editor?.draft.images == [a])
+        #expect(writes.editor?.imagesTrimmed == true)
+        #expect(writes.editor?.saving == false)
+        await writes.saveEditor()
+        let sent = await server.sentTo("work_task_update")
+        #expect(sent.count == 1)
+        #expect((sent.first?.utf8.count ?? .max) <= taskRequestByteLimit)
+        // The pure rule: picks go from the last back, saved ones never.
+        #expect(droppingPicks([a, c, Self.picked], saved: [a]) { $0.count <= 2 } == [a, c])
+        #expect(droppingPicks([a, c], saved: [a]) { _ in false } == [a])
+    }
+
+    /// A note's images too: a follow-up's pick that would push its request past the limit is left out.
+    @Test func aNotesImageIsAdmittedOnlyWhileItsRequestFitsTheServersLimit() async {
+        let writes = await writes()
+        await server.set(TaskRunWritesTests.review)
+        writes.requestFollowUp(TaskRunWritesTests.review)
+        let large = DescriptionBlocks.image(base64: Data(repeating: 1, count: 1_000 * 1024).base64EncodedString(), mimeType: "image/png")
+        writes.attachDialogImages(requested: 2) { [large, large] }
+        _ = await BoardTest.eventually { writes.dialog?.preparing == 0 }
+        #expect(writes.dialog?.images.count == 1)
+        #expect(writes.dialog?.imagesTrimmed == true)
     }
 
 }

@@ -327,12 +327,21 @@ struct ForgeTaskDraftBody: Equatable, Sendable {
 
 // MARK: - Backend
 
+extension WorkTaskBackend {
+    /// The timeline as a task page shows it (the server's default 500 rows).
+    func workTaskEvents(taskID: Int) async throws -> [WorkTaskEvent] {
+        try await workTaskEvents(taskID: taskID, limit: 500)
+    }
+}
+
 /// The board's server calls: `CodegClient` in the app, a server answered by
 /// hand in tests.
 protocol WorkTaskBackend: Sendable {
     func workTaskList(folderID: Int?) async throws -> [WorkTask]
     func workTaskGet(id: Int) async throws -> WorkTask
-    func workTaskEvents(taskID: Int) async throws -> [WorkTaskEvent]
+    /// The timeline, oldest first — the FIRST `limit` rows (the server
+    /// orders before it limits).
+    func workTaskEvents(taskID: Int, limit: Int) async throws -> [WorkTaskEvent]
     func workTaskChangedFiles(id: Int) async throws -> [WorkTaskChangedFile]
     func workTaskDiff(id: Int, file: String?) async throws -> String
     func workTaskTemplateList() async throws -> [WorkTaskTemplate]
@@ -393,8 +402,8 @@ extension CodegClient: WorkTaskBackend {
         try rawDecode(WorkTask.self, try await send("work_task_get", rawBody: WorkTaskRequests.id(id)))
     }
 
-    func workTaskEvents(taskID: Int) async throws -> [WorkTaskEvent] {
-        try rawDecode([WorkTaskEvent].self, try await send("work_task_events", rawBody: WorkTaskRequests.events(taskID: taskID)))
+    func workTaskEvents(taskID: Int, limit: Int) async throws -> [WorkTaskEvent] {
+        try rawDecode([WorkTaskEvent].self, try await send("work_task_events", rawBody: WorkTaskRequests.events(taskID: taskID, limit: limit)))
     }
 
     func workTaskChangedFiles(id: Int) async throws -> [WorkTaskChangedFile] {
