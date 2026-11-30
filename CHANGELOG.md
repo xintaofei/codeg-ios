@@ -12,6 +12,14 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [1.2.0] - 2026-11-30
+
+### Added
+
 - **Server version check** — the app reads each server's version and, on a
   server older than codeg 0.46, shows a standing notice to upgrade it;
   features that depend on a newer server stay off until the version is
