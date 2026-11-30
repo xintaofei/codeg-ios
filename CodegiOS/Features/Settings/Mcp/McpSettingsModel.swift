@@ -32,9 +32,22 @@ final class McpFlow {
 
     let ticket: ServerCapabilities.ReadingTicket
     /// The inventory when the dialog opened: what every entry it touches is
-    /// measured against before each review (`McpDrift`). Moved to the current
-    /// inventory only when the user keeps their version.
+    /// measured against before each review (`McpDrift`).
     var opened: McpInventory?
+    /// Entries the user saw changed and kept their version over, with the
+    /// state they accepted — only those; everything else is still measured
+    /// against `opened`.
+    var accepted: [McpDrift.Target: McpDrift.State] = [:]
+    /// The changes the last drift warning named (with what they were then):
+    /// what "keep my version" accepts.
+    var pendingDrift: [McpDrift.Target: McpDrift.State] = [:]
+
+    /// What a target is measured against.
+    func baseline(_ target: McpDrift.Target) -> McpDrift.State {
+        if let state = accepted[target] { return state }
+        guard let opened else { return McpDrift.State(value: nil) }
+        return McpDrift.state(opened, target)
+    }
     var step: Step = .input
     var plan: McpPlan?
     var preflight: McpApplyResult?
@@ -405,23 +418,26 @@ final class McpSettingsModel {
     /// Back to editing, naming the agents, when an entry the ops touch is no
     /// longer what the dialog opened on.
     private func stopsOnDrift(_ flow: McpFlow, _ ops: [McpOp], _ model: McpModel) -> Bool {
-        guard let opened = flow.opened else { return false }
-        let changed = McpDrift.changedAgents(ops, opened: opened, now: model.inventory)
-        guard !changed.isEmpty else { return false }
+        guard flow.opened != nil else { return false }
+        let changes = McpDrift.changes(ops, baseline: flow.baseline, now: model.inventory)
+        guard !changes.isEmpty else { return false }
+        flow.pendingDrift = changes
         flow.request += 1
         flow.step = .input
         flow.plan = nil
         flow.preflight = nil
         flow.result = nil
-        flow.notice = .drifted(changed)
+        flow.notice = .drifted(McpDrift.agents(changes, ops: ops))
         return true
     }
 
-    /// The user saw what changed elsewhere and keeps their version: the
-    /// inventory on show becomes what the dialog is measured against.
+    /// The user saw what changed elsewhere and keeps their version: exactly
+    /// the entries that warning named are accepted as they were when it was
+    /// shown. Everything else is still measured against what the dialog
+    /// opened on — a later change, there or elsewhere, warns again.
     func keepMyVersion(_ flow: McpFlow) {
-        guard let model else { return }
-        flow.opened = model.inventory
+        flow.accepted.merge(flow.pendingDrift) { _, shown in shown }
+        flow.pendingDrift = [:]
         flow.notice = nil
     }
 

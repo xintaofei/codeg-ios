@@ -680,6 +680,18 @@ enum McpJSONDraft {
         case several
     }
 
+    /// A reading the user accepted "as read": only for exactly the input
+    /// that was shown and exactly what the engine made of it.
+    struct Acceptance: Equatable {
+        let text: String
+        let definition: McpDefinition
+        let issues: [McpIssue]
+
+        func covers(text: String, definition: McpDefinition, issues: [McpIssue]) -> Bool {
+            self.text == text && self.definition == definition && self.issues == issues
+        }
+    }
+
     static func reading(_ snippet: McpSnippet) -> Reading {
         if snippet.servers.count > 1 { return .several }
         if let server = snippet.servers.first {
@@ -701,34 +713,83 @@ enum McpJSONDraft {
 /// definition replaced, an entry removed. The engine's basis only says a file
 /// changed; this says the user's own target did.
 enum McpDrift {
-    /// What `agent` holds under `key`: each entry's fingerprint (or, for an
-    /// entry Codeg can't describe, its problems and fields), in file order;
-    /// `[]` when absent; nil when the agent isn't listed or its file can't
-    /// be read.
-    static func state(_ inventory: McpInventory, agent: McpAppType, key: String) -> [String]? {
-        guard let row = inventory.agents.first(where: { $0.agent == agent }), row.config.status != "unreadable" else {
-            return nil
-        }
-        return row.entries.filter { $0.key == key }.map { entry in
-            entry.fingerprint
-                ?? "undescribed:\(entry.problems.map(\.code))\(JSONValue.object(entry.extra).canonicalString)"
-        }
+    /// How much of an entry counts. A `set` replaces only the definition
+    /// (the engine keeps the entry's own fields), so a change there is what
+    /// matters; a `remove` or `rename` takes the whole entry, so ANY change
+    /// to it — a `tool_timeout_sec` edited on the desktop, the switch — does.
+    enum Depth: Hashable, Sendable { case definition, entry }
+
+    struct Target: Hashable, Sendable {
+        let agent: McpAppType
+        let key: String
+        let depth: Depth
     }
 
-    static func targets(_ ops: [McpOp]) -> [(agent: McpAppType, key: String)] {
-        ops.flatMap { op -> [(agent: McpAppType, key: String)] in
-            if case .rename(let newKey) = op.action { return [(op.agent, op.key), (op.agent, newKey)] }
-            return [(op.agent, op.key)]
-        }
+    /// What a target holds, as compared: nil when the agent isn't listed or
+    /// its file can't be read; `[]` when the key is absent.
+    struct State: Hashable, Sendable { let value: [String]? }
+
+    static func state(_ inventory: McpInventory, _ target: Target) -> State {
+        guard let row = inventory.agents.first(where: { $0.agent == target.agent }),
+              row.config.status != "unreadable" else { return State(value: nil) }
+        return State(value: row.entries.filter { $0.key == target.key }.map { entry in
+            switch target.depth {
+            case .definition:
+                entry.fingerprint
+                    ?? "undescribed:\(entry.problems.map(\.code))\(JSONValue.object(entry.extra).canonicalString)"
+            case .entry:
+                whole(entry)
+            }
+        })
     }
 
-    /// The agents whose touched entries differ, each once, in op order.
-    static func changedAgents(_ ops: [McpOp], opened: McpInventory, now: McpInventory) -> [McpAppType] {
+    /// The whole entry, every field the inventory reports.
+    private static func whole(_ entry: McpEntry) -> String {
+        JSONValue.object([
+            "definition": .string(entry.definition?.prettyJSON ?? ""),
+            "extra": .object(entry.extra),
+            "enabled": .bool(entry.enabled),
+            "read_only": .bool(entry.readOnly),
+            "reserved": .bool(entry.reserved),
+            "legacy": .bool(entry.legacy),
+            "problems": .array(entry.problems.map {
+                .string("\($0.code)|\($0.field ?? "")|\($0.detail ?? "")")
+            }),
+        ]).canonicalString
+    }
+
+    static func targets(_ ops: [McpOp]) -> [Target] {
+        var seen = Set<Target>()
+        return ops.flatMap { op -> [Target] in
+            switch op.action {
+            case .set: [Target(agent: op.agent, key: op.key, depth: .definition)]
+            case .remove, .setEnabled: [Target(agent: op.agent, key: op.key, depth: .entry)]
+            case .rename(let newKey): [Target(agent: op.agent, key: op.key, depth: .entry),
+                                       Target(agent: op.agent, key: newKey, depth: .entry)]
+            }
+        }.filter { seen.insert($0).inserted }
+    }
+
+    /// The targets whose state now differs from `baseline`, with the state
+    /// they have now (what "keep my version" accepts).
+    static func changes(_ ops: [McpOp], baseline: (Target) -> State, now: McpInventory) -> [Target: State] {
+        var out: [Target: State] = [:]
+        for target in targets(ops) {
+            let current = state(now, target)
+            if baseline(target) != current { out[target] = current }
+        }
+        return out
+    }
+
+    /// The agents among `changes`, each once, in op order.
+    static func agents(_ changes: [Target: State], ops: [McpOp]) -> [McpAppType] {
         var seen = Set<McpAppType>()
         return targets(ops).compactMap { target in
-            guard state(opened, agent: target.agent, key: target.key) != state(now, agent: target.agent, key: target.key),
-                  seen.insert(target.agent).inserted else { return nil }
-            return target.agent
+            changes[target] != nil && seen.insert(target.agent).inserted ? target.agent : nil
         }
+    }
+
+    static func changedAgents(_ ops: [McpOp], opened: McpInventory, now: McpInventory) -> [McpAppType] {
+        agents(changes(ops, baseline: { state(opened, $0) }, now: now), ops: ops)
     }
 }

@@ -172,8 +172,9 @@ private struct McpEditorSheet: View {
     /// The text was read with problems: what the engine made of it, until
     /// the user corrects the text or accepts it as read.
     @State private var readWithIssues: (definition: McpDefinition, issues: [McpIssue])?
-    /// The text whose problematic reading the user accepted.
-    @State private var acceptedText: String?
+    /// The reading the user accepted as read — exactly the input shown and
+    /// what the engine made of it. Any edit to the text drops it.
+    @State private var accepted: McpJSONDraft.Acceptance?
 
     init(model: McpSettingsModel, flow: McpFlow, editing: (key: String, fingerprint: String)?) {
         self.model = model
@@ -245,7 +246,7 @@ private struct McpEditorSheet: View {
                     .frame(minHeight: 180)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .onChange(of: text) { _, _ in readError = []; parsed = nil; readWithIssues = nil }
+                    .onChange(of: text) { _, _ in readError = []; parsed = nil; readWithIssues = nil; accepted = nil }
             }
             ForEach(readError, id: \.self) { message in
                 Text(verbatim: message).font(.caption).foregroundStyle(Theme.danger)
@@ -264,7 +265,7 @@ private struct McpEditorSheet: View {
                     .padding(.horizontal, 16).padding(.top, 11)
                     McpDefinitionView(definition: read.definition)
                     Button("Use it as read") {
-                        acceptedText = text
+                        accepted = McpJSONDraft.Acceptance(text: text, definition: read.definition, issues: read.issues)
                         readWithIssues = nil
                         review()
                     }
@@ -304,7 +305,9 @@ private struct McpEditorSheet: View {
             case .definition(let definition, let issues):
                 // Read with problems (headers given as a list…): not what
                 // was typed — shown, and saved only once accepted as read.
-                if !issues.isEmpty, acceptedText != text {
+                // Accepted only for this very input and this very reading.
+                if !issues.isEmpty, accepted?.covers(text: text, definition: definition, issues: issues) != true {
+                    accepted = nil
                     readWithIssues = (definition, issues)
                     return
                 }
@@ -335,7 +338,10 @@ private struct McpEditorSheet: View {
         origin = McpEditorOrigin(server: server, group: group)
         targets = Set(group.holders.compactMap { $0.info.known ? $0.info.agent : nil })
         flow.opened = inventory.inventory
+        flow.accepted = [:]
+        flow.pendingDrift = [:]
         flow.notice = nil
+        accepted = nil
     }
 
     private func build(_ definition: McpDefinition) -> (McpModel) -> [McpOp]? {

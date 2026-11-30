@@ -134,7 +134,7 @@ private struct McpFileProblemBanner: View {
             if case .related(_, let reason)? = info.editBlock { return reason }
             return nil
         }()
-        guard let detail = McpText.safeDetail(issue?.detail) else { return text }
+        guard let issue, let detail = McpText.shownDetail(code: issue.code, issue.detail) else { return text }
         return "\(text) (\(detail))"
     }
 

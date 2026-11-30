@@ -52,11 +52,15 @@ enum McpText {
                 ? String(localized: "The new name has characters a server's name cannot use.")
                 : String(localized: "This name has characters a new server's name cannot use.")
         case "key_reserved": return String(localized: "codeg-mcp is reserved for Codeg's built-in server.")
-        case "unsupported_type": return String(localized: "Its type, \(or(detail)), is not one Codeg knows.")
+        case "unsupported_type":
+            // The server echoes the type as written — it could be anything,
+            // a URL with credentials included: shown only when it is a word.
+            guard let word = safeWord(detail) else { return String(localized: "Its type is not one Codeg knows.") }
+            return String(localized: "Its type, \(word), is not one Codeg knows.")
         case "invalid_enabled_flag": return String(localized: "Its on/off setting, \(or(field)), is not true or false; the agent treats it as on.")
         case "unsupported_transport":
-            return String(localized: "This agent cannot run \(transport(or(detail))) servers, so it does not use this entry.")
-        case "transport_unsupported": return String(localized: "This agent cannot hold \(transport(or(detail))) servers.")
+            return String(localized: "This agent cannot run \(knownTransport(detail)) servers, so it does not use this entry.")
+        case "transport_unsupported": return String(localized: "This agent cannot hold \(knownTransport(detail)) servers.")
         case "container_invalid": return String(localized: "\(or(detail)) in this file is not a list of servers, so Codeg leaves the file alone.")
         case "related_file_unreadable": return String(localized: "\(or(field)) has to change along with it, and it cannot be read or edited.")
         case "key_exists": return String(localized: "There is already a server named \(or(detail)) here.")
@@ -200,6 +204,36 @@ enum McpText {
         case .reserved: String(localized: "codeg-mcp is the name of Codeg's built-in server. Choose another.")
         case .invalid: String(localized: "Use only letters, digits, - and _, up to 64 characters.")
         }
+    }
+
+    /// A known transport's name; "?" for anything else (never echoed).
+    private static func knownTransport(_ value: String?) -> String {
+        guard let value, mcpTransportOrder.contains(value) else { return "?" }
+        return transport(value)
+    }
+
+    /// A short identifier-like word, or nil.
+    private static func safeWord(_ value: String?) -> String? {
+        guard let value, value.range(of: #"^[A-Za-z][A-Za-z0-9_.-]{0,31}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return value
+    }
+
+    /// The codes whose `detail` is technical text worth showing (an OS or
+    /// parser error, a lock path) — scrubbed by `safeDetail`. Every other
+    /// code's detail is either already in its message or a value echoed from
+    /// the file (a type, a name), and is never shown on its own.
+    static let codesWithTechnicalDetail: Set<String> = [
+        "io_permission_denied", "io_error", "not_utf8", "invalid_json", "invalid_toml", "invalid_yaml",
+        "edit_failed", "write_failed", "backup_failed", "restore_failed", "lock_held",
+        "codex_lock_busy", "codex_lock_held", "codex_repair_needed", "outside_mcp_servers",
+    ]
+
+    /// The detail to show under an issue: only for `codesWithTechnicalDetail`,
+    /// and scrubbed.
+    static func shownDetail(code: String, _ detail: String?) -> String? {
+        codesWithTechnicalDetail.contains(code) ? safeDetail(detail) : nil
     }
 
     /// An issue's technical `detail`, fit to show: a parser's source

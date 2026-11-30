@@ -260,6 +260,53 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(await server.applies.count == 1)
     }
 
+    /// A remove takes the whole entry: a desktop edit to one of its own
+    /// fields (same definition, same fingerprint) is a change. A set keeps
+    /// those fields, so for it only the definition counts.
+    @Test func removeComparesTheWholeEntry() throws {
+        let before = McpEntry(key: "fs", definition: Self.mine, extra: ["tool_timeout_sec": .number(30)])
+        let after = McpEntry(key: "fs", definition: Self.mine, extra: ["tool_timeout_sec": .number(90)])
+        #expect(before.fingerprint == after.fingerprint)
+        let opened = Self.inventory([Self.row(.codex, [before])])
+        let now = Self.inventory([Self.row(.codex, [after])])
+        #expect(McpDrift.changedAgents(McpOps.remove("fs", [.codex]), opened: opened, now: now) == [.codex])
+        #expect(McpDrift.changedAgents(McpOps.set("fs", Self.mine, [.codex]), opened: opened, now: now).isEmpty)
+        let toggled = Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine,
+                                                                 extra: ["tool_timeout_sec": .number(30)], enabled: false)])])
+        #expect(McpDrift.changedAgents(McpOps.remove("fs", [.codex]), opened: opened, now: toggled) == [.codex])
+    }
+
+    /// "Keep my version" accepts exactly what that warning named; a later
+    /// change — to another target, or to the accepted one again — warns again.
+    @Test func keepingMyVersionAcceptsOnlyWhatWasShown() async throws {
+        let server = McpServerStub(Self.inventory([Self.row(.codex, []), Self.row(.gemini, [])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        let build: (McpModel) -> [McpOp]? = { _ in McpOps.set("fs", Self.mine, [.codex, .gemini]) }
+        await server.set(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.theirs)]),
+                                         Self.row(.gemini, [])]))
+        await model.load()
+        await model.review(flow, build: build)
+        #expect(flow.notice == .drifted([.codex]))
+        model.keepMyVersion(flow)
+        // Then Gemini gets one too: that one wasn't seen.
+        await server.set(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.theirs)]),
+                                         Self.row(.gemini, [McpEntry(key: "fs", definition: Self.theirs)])]))
+        await model.load()
+        await model.review(flow, build: build)
+        #expect(flow.notice == .drifted([.gemini]))
+        model.keepMyVersion(flow)
+        // And Codex's changes again after it was accepted.
+        let other = McpDefinition.stdio(command: "third", args: [], env: [:])
+        await server.set(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: other)]),
+                                         Self.row(.gemini, [McpEntry(key: "fs", definition: Self.theirs)])]))
+        await model.load()
+        await model.review(flow, build: build)
+        #expect(flow.notice == .drifted([.codex]))
+        #expect(await server.applies.isEmpty)
+    }
+
     @Test func renameChecksItsTargetName() throws {
         let opened = Self.inventory([Self.row(.codex, [McpEntry(key: "old", definition: Self.mine)])])
         let now = Self.inventory([Self.row(.codex, [McpEntry(key: "old", definition: Self.mine),

@@ -173,4 +173,29 @@ import Testing
         #expect(McpText.safeDetail("EACCES: /h/.gemini/settings.json") == "EACCES: /h/.gemini/settings.json")
         #expect(McpText.safeDetail("  |\n  ^^^ ") == nil)
     }
+
+    /// "Use it as read" covers only the exact input and reading shown.
+    @Test func acceptanceIsBoundToWhatWasShown() {
+        let def = McpDefinition.http(url: "https://h", headers: [:])
+        let issues = [McpIssue(code: "invalid_headers", field: "headers")]
+        let accepted = McpJSONDraft.Acceptance(text: "{a}", definition: def, issues: issues)
+        #expect(accepted.covers(text: "{a}", definition: def, issues: issues))
+        #expect(!accepted.covers(text: "{a} ", definition: def, issues: issues))
+        #expect(!accepted.covers(text: "{a}", definition: .http(url: "https://other", headers: [:]), issues: issues))
+        #expect(!accepted.covers(text: "{a}", definition: def, issues: issues + [McpIssue(code: "invalid_env")]))
+    }
+
+    /// A value the server echoes from the file (an unsupported type) is never
+    /// shown: it could be anything, a URL with credentials included.
+    @Test func echoedValuesStayOut() {
+        let leaky = McpIssue(code: "unsupported_type", field: "type", detail: "https://user:pa55@host/x")
+        #expect(!McpText.issue(leaky, .entry).contains("pa55"))
+        #expect(McpText.issue(McpIssue(code: "unsupported_type", detail: "websocket"), .entry).contains("websocket"))
+        #expect(McpText.issue(McpIssue(code: "unsupported_transport", detail: "https://u:p@h"), .entry).contains("?"))
+        #expect(!McpText.issue(McpIssue(code: "transport_unsupported", detail: "x=secret"), .op).contains("secret"))
+        #expect(McpText.shownDetail(code: "unsupported_type", leaky.detail) == nil)
+        #expect(McpText.shownDetail(code: "rejected_by_agent", "streamable") == nil)
+        #expect(McpText.shownDetail(code: "invalid_toml", "TOML parse error at line 1, column 2\n1 | token = \"x\"\n  | ^")
+            == "TOML parse error at line 1, column 2")
+    }
 }

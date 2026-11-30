@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Its type is not one Codeg knows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的类型不是 Codeg 认识的。"
+          }
+        }
+      }
+    },
     "This provider no longer exists on the server." : {
       "extractionState" : "manual",
       "localizations" : {
