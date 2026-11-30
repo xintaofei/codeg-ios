@@ -30,29 +30,40 @@ enum ProviderEditing {
     }
 
     /// A base URL as compared with a saved one, worked on the text itself
-    /// (no decoding: `%2F` stays `%2F`, never `/`): trimmed; the scheme and
-    /// host lower-cased (an internationalised host as typed, lower-cased the
-    /// same way); the path's literal trailing slashes dropped; the path and
-    /// query otherwise exactly as written.
+    /// (no decoding: `%2F` stays `%2F`): trimmed; the scheme and host with
+    /// their ASCII letters lower-cased and nothing else touched; the path's
+    /// literal trailing slashes dropped; the path and query otherwise exactly
+    /// as written. Split the way Codeg's URL parser (WHATWG) splits an
+    /// http(s) URL: the host ends at the first `/`, `\`, `?` or `#` — a
+    /// backslash is a path separator there, never part of the host.
     static func normalizedUrl(_ url: String) -> String {
         let text = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let schemeEnd = text.range(of: "://"),
               text[..<schemeEnd.lowerBound].range(of: #"^[A-Za-z][A-Za-z0-9+.-]*$"#, options: .regularExpression) != nil
         else { return trimTrailingSlashes(text) }
-        let scheme = text[..<schemeEnd.lowerBound].lowercased()
+        let scheme = asciiLowercased(text[..<schemeEnd.lowerBound])
+        let special = ["http", "https", "ws", "wss", "ftp", "file"].contains(scheme)
         let afterScheme = text[schemeEnd.upperBound...]
-        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? afterScheme.endIndex
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" || (special && $0 == "\\") })
+            ?? afterScheme.endIndex
         let authority = afterScheme[..<authorityEnd]
-        // Credentials before the host keep their case; the host doesn't.
+        // Credentials before the host keep their case; the host's ASCII doesn't.
         let host: String
         if let at = authority.lastIndex(of: "@") {
-            host = String(authority[...at]) + authority[authority.index(after: at)...].lowercased()
+            host = String(authority[...at]) + asciiLowercased(authority[authority.index(after: at)...])
         } else {
-            host = authority.lowercased()
+            host = asciiLowercased(authority)
         }
         let rest = afterScheme[authorityEnd...]
         let pathEnd = rest.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? rest.endIndex
         return scheme + "://" + host + trimTrailingSlashes(String(rest[..<pathEnd])) + rest[pathEnd...]
+    }
+
+    /// Only A–Z folded: no Unicode case mapping, no normalization.
+    private static func asciiLowercased<S: StringProtocol>(_ text: S) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
+            (65...90).contains(scalar.value) ? Unicode.Scalar(scalar.value + 32)! : scalar
+        }))
     }
 
     private static func trimTrailingSlashes(_ text: String) -> String {
@@ -61,14 +72,20 @@ enum ProviderEditing {
         return out
     }
 
+    /// Byte for byte — Swift's `==` treats canonically equivalent text
+    /// (composed and decomposed `café`) as equal; Codeg encodes them apart.
+    private static func sameBytes(_ a: String, _ b: String) -> Bool {
+        a.utf8.elementsEqual(b.utf8)
+    }
+
     /// `url` is one of `savedUrls`, as `normalizedUrl` compares them.
     static func isSavedUrl(_ url: String, _ savedUrls: [String]) -> Bool {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         // An unchanged saved URL always matches, however it is written.
-        if savedUrls.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) { return true }
+        if savedUrls.contains(where: { sameBytes($0.trimmingCharacters(in: .whitespacesAndNewlines), trimmed) }) { return true }
         let target = normalizedUrl(trimmed)
-        return savedUrls.contains { normalizedUrl($0) == target }
+        return savedUrls.contains { sameBytes(normalizedUrl($0), target) }
     }
 
     /// The URLs a provider row is saved with (its endpoints; a V1 row's URL).

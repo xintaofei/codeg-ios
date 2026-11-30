@@ -195,6 +195,22 @@ private actor ProvidersServer: ModelProvidersBackend {
         #expect(!ProviderEditing.isSavedUrl("", [""]))
     }
 
+    /// Round 3 #1: split as Codeg's WHATWG parser splits http(s) — a
+    /// backslash ends the host — and compared byte for byte, without Unicode
+    /// normalization.
+    @Test func urlBoundariesAndBytes() {
+        #expect(!ProviderEditing.isSavedUrl(#"https://gw.example\TeamA/v1"#, [#"https://gw.example\teama/v1"#]))
+        #expect(ProviderEditing.isSavedUrl(#"https://GW.example\TeamA/v1"#, [#"https://gw.example\TeamA/v1"#]))
+        let composed = "https://gw.example/caf\u{E9}/v1"
+        let decomposed = "https://gw.example/cafe\u{301}/v1"
+        #expect(composed == decomposed)   // Swift's own == says equal…
+        #expect(!ProviderEditing.isSavedUrl(composed, [decomposed]))   // …Codeg doesn't.
+        #expect(!ProviderEditing.isSavedUrl("https://gw.example/v1?q=caf\u{E9}", ["https://gw.example/v1?q=cafe\u{301}"]))
+        // Only ASCII letters fold in the host.
+        #expect(!ProviderEditing.isSavedUrl("https://\u{130}.example/v1", ["https://i\u{307}.example/v1"]))
+        #expect(ProviderEditing.isSavedUrl("HTTPS://Gw.Example/v1", ["https://gw.example/v1"]))
+    }
+
     // MARK: The list
 
     @Test func filterByFormat() {
