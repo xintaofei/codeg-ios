@@ -719,10 +719,11 @@ enum McpDrift {
     /// to it — a `tool_timeout_sec` edited on the desktop, the switch — does.
     ///
     /// `file`: the agent's whole config file (its basis), for a destructive
-    /// op (a remove, a set over an entry that's there). A file can change in
-    /// a way the inventory doesn't show — Codex's `[mcp.servers.fs]` added
-    /// beside a listed `[mcp_servers.fs]` — and a remove over the new basis
-    /// deletes both. ANY move of that basis since the dialog opened needs the
+    /// op (a remove, a rename's source, a set over an entry that's there). A
+    /// file can change in a way the inventory doesn't show — Codex's
+    /// `[mcp.servers.fs]` added beside a listed `[mcp_servers.fs]` — and a
+    /// remove or rename over the new basis takes the shadowed entry too. ANY
+    /// move of that basis since the dialog opened needs the
     /// user's say for that agent and key before the newer basis is used:
     /// another entry visibly edited in the same file doesn't explain away a
     /// shadowed one.
@@ -776,7 +777,10 @@ enum McpDrift {
             case .remove: [Target(agent: op.agent, key: op.key, depth: .entry),
                            Target(agent: op.agent, key: op.key, depth: .file)]
             case .setEnabled: [Target(agent: op.agent, key: op.key, depth: .entry)]
+            // The server renames every entry under the source key it finds in
+            // the file, a shadowed one too: the source's file is watched.
             case .rename(let newKey): [Target(agent: op.agent, key: op.key, depth: .entry),
+                                       Target(agent: op.agent, key: op.key, depth: .file),
                                        Target(agent: op.agent, key: newKey, depth: .entry)]
             }
         }.filter { seen.insert($0).inserted }
@@ -784,8 +788,8 @@ enum McpDrift {
 
     /// The targets whose state now differs from `baseline`, with the state
     /// they have now (what "keep my version" accepts). A `file` target counts
-    /// for a remove, and for a set only over an entry that's there (a set
-    /// that creates replaces nothing).
+    /// for a remove and a rename's source, and for a set only over an entry
+    /// that's there (a set that creates replaces nothing).
     static func changes(_ ops: [McpOp], baseline: (Target) -> State, opened: McpInventory?,
                         now: McpInventory) -> [Target: State] {
         var out: [Target: State] = [:]

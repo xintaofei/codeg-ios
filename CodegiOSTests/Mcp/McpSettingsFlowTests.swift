@@ -245,20 +245,26 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(await server.applies.isEmpty)
     }
 
-    /// A rename, or a switch, isn't destructive: a file that moved under
-    /// them is the engine's basis check, not a question.
-    @Test func aBasisMoveDoesntStopARename() async throws {
+    /// Round 4 #1: the server renames every entry under the source key it
+    /// finds in the file — a shadowed one too: a moved basis under a rename
+    /// asks, separately from a change to the visible entry.
+    @Test func aBasisMoveStopsARename() async throws {
         let server = McpServerStub(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine)])]))
         let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
         await model.load()
         let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
-        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.mine),
-                                                                         McpEntry(key: "other", definition: Self.theirs)])]))
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.mine)])]))
         await model.load()
-        await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
-        await model.review(flow, build: { _ in McpOps.rename("fs", to: "files", [.codex]) })
-        #expect(flow.notice == nil)
-        #expect(await server.applies.count == 1)
+        let build: (McpModel) -> [McpOp]? = { _ in McpOps.rename("fs", to: "files", [.codex]) }
+        await model.review(flow, build: build)
+        #expect(flow.driftedTargets == [McpDrift.Target(agent: .codex, key: "fs", depth: .file)])
+        #expect(await server.applies.isEmpty)
+        // The visible entry changing too is its own, separate item.
+        await server.set(Self.inventory([Self.row(.codex, basis: "b3", [McpEntry(key: "fs", definition: Self.theirs)])]))
+        await model.load()
+        await model.review(flow, build: build)
+        #expect(flow.driftedTargets == [McpDrift.Target(agent: .codex, key: "fs", depth: .entry),
+                                        McpDrift.Target(agent: .codex, key: "fs", depth: .file)])
     }
 
     /// A preflight's changed_elsewhere re-reads — and when that shows the
