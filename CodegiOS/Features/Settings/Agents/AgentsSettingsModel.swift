@@ -257,7 +257,7 @@ final class AgentsSettingsModel {
         let latest = try await latestRow(.codex, backend)
         let current = latest.codexConfigToml ?? ""
         let next = AgentTOML.setRootBoolOrRemove(current, AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
-        if next != current {
+        if !next.sameBytes(current) {
             surfaceAffected(try await backend.updateAgentConfig(UpdateAgentConfigBody(agentType: .codex, codexConfigToml: next)))
         }
         await loadBody()
@@ -346,7 +346,7 @@ final class AgentsSettingsModel {
             body.grokStructured = GrokStructuredConfig(
                 permissionMode: draft.grokPermissionMode.isEmpty ? nil : draft.grokPermissionMode,
                 defaultReasoningEffort: draft.grokReasoningEffort.isEmpty ? nil : draft.grokReasoningEffort)
-            if draft.grokConfigTomlText != (original.grokConfigToml ?? "") {
+            if !draft.grokConfigTomlText.sameBytes(original.grokConfigToml ?? "") {
                 body.grokConfigToml = draft.grokConfigTomlText
             }
         case .cursor:
@@ -362,7 +362,7 @@ final class AgentsSettingsModel {
                     .filter { !$0.isEmpty },
                 permissionsDeny: draft.cursorDenyRules.map { $0.trimmingCharacters(in: .whitespaces) }
                     .filter { !$0.isEmpty })
-            if draft.cursorCliConfigText != (original.cursorCliConfigJson ?? "") {
+            if !draft.cursorCliConfigText.sameBytes(original.cursorCliConfigJson ?? "") {
                 body.cursorCliConfigJson = draft.cursorCliConfigText
             }
         default:

@@ -470,10 +470,13 @@ struct ModelProviderEditorV2Sheet: View {
         presetId: String?? = nil, fetched: [ProviderModelEntry] = []
     ) -> ModelProviderChange {
         var change = ModelProviderChange(id: existing.id)
-        change.name = name != existing.name ? name : nil
+        // Byte for byte: an edit to canonically equivalent text is an edit.
+        change.name = name.sameBytes(existing.name) ? nil : name
         change.apiKey = apiKey.isEmpty ? nil : apiKey
-        change.endpoints = endpoints != existing.endpoints ? endpoints : nil
-        if modelIds != existing.models.map(\.id) {
+        let sameEndpoints = endpoints.count == existing.endpoints.count
+            && zip(endpoints, existing.endpoints).allSatisfy { $0.sameBytes($1) }
+        change.endpoints = sameEndpoints ? nil : endpoints
+        if !modelIds.sameBytes(existing.models.map(\.id)) {
             change.models = ProviderEditing.entries(modelIds, known: existing.models + fetched)
         }
         // `presetId` nil: the template wasn't part of this edit.

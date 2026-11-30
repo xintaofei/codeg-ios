@@ -336,8 +336,8 @@ struct ModelProviderEditorSheet: View {
     static func change(for existing: ModelProviderInfo, name trimmedName: String, apiUrl trimmedURL: String,
                        apiKey trimmedKey: String, agentType: AgentType, modelValue: String?) -> ModelProviderChange {
         var change = ModelProviderChange(id: existing.id)
-        change.name = trimmedName != existing.name ? trimmedName : nil
-        if trimmedURL != existing.apiUrl.trimmingCharacters(in: .whitespacesAndNewlines) {
+        change.name = trimmedName.sameBytes(existing.name) ? nil : trimmedName
+        if !trimmedURL.sameBytes(existing.apiUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
             change.endpoints = ModelProviderInfo.legacyEndpoints(agent: agentType, apiUrl: trimmedURL)
         }
         change.apiKey = trimmedKey.isEmpty ? nil : trimmedKey
@@ -351,7 +351,7 @@ struct ModelProviderEditorSheet: View {
         } else {
             prevModel = (existing.legacyModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        change.legacyModel = nextModel != prevModel ? nextModel : nil
+        change.legacyModel = nextModel.sameBytes(prevModel) ? nil : nextModel
         return change
     }
 }

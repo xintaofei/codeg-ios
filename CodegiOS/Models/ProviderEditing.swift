@@ -4,6 +4,25 @@ import Foundation
 /// `model-provider-dialog.tsx` / `model-provider-settings.tsx`): templates,
 /// model fetching, the list's format filter, and the local checks made before
 /// a write the server would refuse.
+extension String {
+    /// Byte for byte, unlike `==` (which treats canonically equivalent text —
+    /// a composed and a decomposed "é" — as equal): what decides whether a
+    /// value the server stores changed, and so whether a write goes out.
+    func sameBytes(_ other: String) -> Bool { utf8.elementsEqual(other.utf8) }
+}
+
+extension Array where Element == String {
+    func sameBytes(_ other: [String]) -> Bool {
+        count == other.count && zip(self, other).allSatisfy { $0.sameBytes($1) }
+    }
+}
+
+extension ProviderEndpoint {
+    func sameBytes(_ other: ProviderEndpoint) -> Bool {
+        self.protocol == other.protocol && baseUrl.sameBytes(other.baseUrl)
+    }
+}
+
 enum ProviderEditing {
     // MARK: Templates
 
@@ -18,7 +37,8 @@ enum ProviderEditing {
     /// `presetId` for an update: nil when unchanged, `""` to clear one.
     static func presetChange(existing: String?, chosen: String?) -> String? {
         let before = existing.flatMap { $0.isEmpty ? nil : $0 }
-        guard before != chosen else { return nil }
+        if let before, let chosen, before.sameBytes(chosen) { return nil }
+        if before == nil, chosen == nil { return nil }
         return chosen ?? ""
     }
 

@@ -211,6 +211,24 @@ private actor ProvidersServer: ModelProvidersBackend {
         #expect(ProviderEditing.isSavedUrl("HTTPS://Gw.Example/v1", ["https://gw.example/v1"]))
     }
 
+    /// Round 4 #3: an edit to canonically equivalent text is still an edit.
+    @Test func providerEditsCompareBytes() {
+        let existing = Self.provider(7, "Caf\u{E9}", endpoints: [.openaiChat])
+        let decomposedName = "Cafe\u{301}"
+        let endpoints = [ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/openai_chat")]
+        let change = ModelProviderEditorV2Sheet.change(for: existing, name: decomposedName, apiKey: "",
+                                                       endpoints: endpoints, modelIds: [])
+        #expect(change.name.map { $0.utf8.elementsEqual(decomposedName.utf8) } == true)
+        let moved = [ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/caf\u{E9}")]
+        let base = ModelProviderInfo(id: 8, name: "B", schema: .v2,
+                                     endpoints: [ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/cafe\u{301}")])
+        #expect(ModelProviderEditorV2Sheet.change(for: base, name: "B", apiKey: "", endpoints: moved, modelIds: []).endpoints != nil)
+        let v1 = ModelProviderInfo(id: 9, name: "V", schema: .v1, legacyAgentType: .gemini,
+                                   legacyModel: "caf\u{E9}", legacyApiUrl: "https://g")
+        #expect(ModelProviderEditorSheet.change(for: v1, name: "V", apiUrl: "https://g", apiKey: "",
+                                                agentType: .gemini, modelValue: "cafe\u{301}").legacyModel != nil)
+    }
+
     // MARK: The list
 
     @Test func filterByFormat() {
