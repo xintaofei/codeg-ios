@@ -65,18 +65,11 @@ import Testing
         for status in WorkTaskStatus.known { #expect(covered.contains(status), "missing \(status)") }
     }
 
-    /// P1 + P2: the read-only board with its conversation, and create / edit /
-    /// delete / schedule / start / cancel; nothing of P3 / P4 is offered.
-    @Test func thisBuildOffersTheP1AndP2ActionsOnly() {
-        let todo = taskActions(Self.cases[1].task).limited(to: TaskActionSet.implemented)
-        #expect(todo == Self.set(.start, [.edit, .schedule], [.delete]))
-        let review = taskActions(Self.task(.review)).limited(to: TaskActionSet.implemented)
-        #expect(review == Self.set(nil, [.viewSession], [.delete]))
-        let awaiting = taskActions(Self.task(.awaitingInput)).limited(to: TaskActionSet.implemented)
-        #expect(awaiting == Self.set(.respond, [.cancelTask], [.delete]))
-        let failed = taskActions(Self.task(.failed)).limited(to: TaskActionSet.implemented)
-        #expect(failed == Self.set(nil, [.edit, .viewSession], [.delete]))
-        let running = taskActions(Self.cases[5].task).limited(to: TaskActionSet.implemented)
-        #expect(running == Self.set(.cancel, [.viewSession], [.delete]))
+    /// P1–P4: every action, the pull-request delivery included (Android
+    /// `this build offers every action, the pull-request delivery included`).
+    @Test func thisBuildOffersEveryActionThePullRequestDeliveryIncluded() {
+        #expect(TaskActionSet.implemented == Set(TaskAction.allCases))
+        let pr = Self.task(.review) { $0.sourceKind = "forge_pr" }
+        #expect(taskActions(pr).limited(to: TaskActionSet.implemented).primary == .deliverPr)
     }
 }

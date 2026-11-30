@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// A board confirmation, opened on one row as shown — what its confirm is
-/// checked against — and bound to the reading it was opened under.
+/// checked against — and bound to the reading it was opened under. One flat
+/// form for every kind; each kind reads only its own fields.
 struct TaskDialog: Identifiable, Equatable {
     enum Kind: Equatable {
         case cancel
@@ -10,19 +11,82 @@ struct TaskDialog: Identifiable, Equatable {
         case cancelTask
         case delete
         case schedule
+        case retry
+        case requeue
+        case followUp
+        case stopWaiting
+        case merge
+        case complete
+        case removeWorktree
+        case deliverPr
+    }
+
+    /// Why the last confirm didn't go through, shown beside what was typed.
+    enum Failure: Equatable {
+        /// The thread comment changed on the server: the latest is shown.
+        case writebackChanged
+        /// Where the delivery goes, or what it commits, changed: the latest is shown.
+        case deliveryChanged
+        case failed(String)
     }
 
     let id: Int
     let kind: Kind
-    let task: WorkTask
+    /// The row as shown (a delivery that became an update adopts the fresh one).
+    var task: WorkTask
     let reading: TaskReading
     /// Cancel's optional reason.
     var reason = ""
-    /// Cancel / delete: also delete the worktree (and work branch). Off by default.
+    /// Cancel / delete: also delete the worktree (off by default). Merge /
+    /// complete / deliver: seeded from the folder's default once read.
     var deleteWorktree = false
     /// Schedule: the planned start; nil clears the plan.
     var scheduledAt: Date?
     var sending = false
+
+    // Retry / requeue.
+    /// A requeue on 0.50.1+ of a task with a session to continue.
+    var offerSession = false
+    var note = ""
+    /// The requeue continues the canceled session (the default).
+    var continueSession = true
+    /// The guard refused: another live task holds the same item; the next
+    /// confirm sends past it.
+    var duplicate: DuplicateSource?
+
+    // Follow-up.
+    var intent: FollowUpIntent = .revise
+    var text = ""
+
+    // A note's images (retry / requeue / follow-up), as `image` blocks.
+    var images: [JSONValue] = []
+    /// Picked images still being prepared: the confirm waits.
+    var preparing = 0
+    /// Some picked images were left out (unreadable, or over the caps).
+    var imagesTrimmed = false
+
+    // Merge.
+    var anotherMerging = false
+    var autoMessage = true
+    var message = ""
+    var instructions = ""
+    /// The user answered the worktree box (a default read late stays a default).
+    var worktreeAnswered = false
+    /// The folder's worktree default was read (the confirm waits for it).
+    var seeded = false
+    /// A forge-sourced task's thread comment, stored before the acceptance.
+    var writeback: WritebackDraft?
+
+    // Delivery.
+    var prTitle = ""
+    var draft = false
+    var markDone = true
+    var files: FilesRead = .notNeeded
+    var commitMessage = ""
+    var closes: Set<Int> = []
+    var remote: RemoteRead = .notNeeded
+
+    var failure: Failure?
 
     var action: TaskAction {
         switch kind {
@@ -30,6 +94,86 @@ struct TaskDialog: Identifiable, Equatable {
         case .cancelTask: .cancelTask
         case .delete: .delete
         case .schedule: .schedule
+        case .retry: .retry
+        case .requeue: .requeue
+        case .followUp: .followUp
+        case .stopWaiting: .stopWaiting
+        case .merge: .merge
+        case .complete: .complete
+        case .removeWorktree: .removeWorktree
+        case .deliverPr: .deliverPr
+        }
+    }
+
+    /// The box was answered by the user.
+    mutating func answerWorktree(_ value: Bool) {
+        deleteWorktree = value
+        worktreeAnswered = true
+    }
+
+    // Delivery's derived state.
+    var pushBack: Bool { task.mustDeliverToPr }
+    var intoOpen: Bool { task.deliversIntoOpenPr }
+    var opensOne: Bool { !pushBack && !intoOpen }
+    var several: Bool { task.sourceKind == "forge_issue" && task.numberedSourceItems.count > 1 }
+    var closesEditable: Bool { several && task.fixedCloses == nil && opensOne }
+    var leftovers: [WorkTaskUncommittedFile]? {
+        if case .ready(let files) = files { return files }
+        return nil
+    }
+    var filesKnown: Bool {
+        switch files {
+        case .ready, .notNeeded: true
+        case .loading, .failed: false
+        }
+    }
+    var commits: Bool { !(leftovers ?? []).isEmpty }
+    var remoteBlocked: Bool { task.deliversToFolderRemote && remote.remote?.supported != true }
+    var mergeRequests: Bool { task.usesMergeRequests(folderProvider: remote.remote?.provider) }
+
+    /// Whether the confirm does anything now (a follow-up needs text unless
+    /// it is a self-check, an acceptance waits for the folder's default, …).
+    var canConfirm: Bool {
+        guard !sending else { return false }
+        switch kind {
+        case .retry, .requeue: return preparing == 0
+        case .followUp: return preparing == 0 && (!images.isEmpty || intent.accepts(text))
+        case .merge: return seeded && (autoMessage || !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        case .complete: return seeded
+        case .deliverPr:
+            return seeded && filesKnown && !remoteBlocked
+                && !(commits && commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        default: return true
+        }
+    }
+}
+
+/// A bulk confirmation (appendix E §E.5 "全部开始 / 全部归档"), opened on the
+/// column as shown: `tasks` are the rows it would act on.
+struct BulkConfirm: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// Every unplanned to-do of the project (nil: of every project) — `work_task_start_all`.
+        case startAll(folderID: Int?)
+        /// Every finished to-do shown under Done (one `work_task_archive` each).
+        case archiveAll
+    }
+
+    let id: Int
+    let kind: Kind
+    let tasks: [WorkTask]
+    let reading: TaskReading
+    var sending = false
+}
+
+/// A template action the editor asks about first.
+enum TemplateConfirm: Equatable {
+    /// Saving under `template`'s name replaces it.
+    case overwrite(WorkTaskTemplate)
+    case delete(WorkTaskTemplate)
+
+    var template: WorkTaskTemplate {
+        switch self {
+        case .overwrite(let t), .delete(let t): t
         }
     }
 }
@@ -57,6 +201,17 @@ struct TaskEditorState: Identifiable, Equatable {
     var templatesLoading = false
     /// `conversation_selection.replaces_conversation` of the row as last read (unlocks the agent).
     var replacesConversation = false
+    /// A template save or delete is out.
+    var templateBusy = false
+    /// A template action waiting for the user's yes.
+    var templateConfirm: TemplateConfirm?
+    var templateError: String?
+    /// Picked images still being prepared: Save, Save as template and Reload wait.
+    var preparingImages = 0
+    /// Some picked images were left out (unreadable, or over the caps).
+    var imagesTrimmed = false
+    /// Opened from a chat message: the created to-do is said, not opened.
+    var fromMessage = false
 }
 
 /// Something to tell the user once.
@@ -67,6 +222,16 @@ enum TaskNotice: Equatable {
     case conversationStarting
     case noConversation
     case failed(String)
+    /// The merge joined the project's queue: it starts once the current merge finishes.
+    case mergeQueued
+    /// "Start all" claimed this many to-dos.
+    case startedAll(Int)
+    /// "Archive all" archived `count`; `skipped` had changed since and were left as they are.
+    case archivedAll(count: Int, skipped: Int)
+    /// The delivery landed at `url` (a pull / merge request).
+    case delivered(url: String, pushBack: Bool, intoOpen: Bool, mergeRequests: Bool)
+    /// A to-do made from a chat message was created.
+    case createdFromMessage(title: String)
 }
 
 /// Where a write sends the user.
@@ -78,8 +243,11 @@ enum TaskNavigation: Equatable {
 }
 
 /// The board's writes for one screen — create, edit, delete, reorder,
-/// schedule, start, cancel — and opening a task's conversation. Shared by the
-/// board and the detail models.
+/// schedule, start, cancel (P2); retry, requeue, follow-up, stop waiting,
+/// merge, unqueue, complete, defer, archive, worktree cleanup, start all and
+/// archive all (P3); deliver to a pull request, templates, a to-do from a
+/// chat message (P4) — and opening a task's conversation. Shared by the
+/// board, the detail and the conversation screens.
 ///
 /// Every write:
 /// - is bound to the reading it was opened under (``TaskReading``): a request
@@ -97,6 +265,7 @@ enum TaskNavigation: Equatable {
 @Observable
 final class TaskWrites {
     private(set) var dialog: TaskDialog?
+    private(set) var bulk: BulkConfirm?
     private(set) var editor: TaskEditorState?
     /// Notices not shown yet, oldest first.
     private(set) var notices: [TaskNotice] = []
@@ -109,6 +278,8 @@ final class TaskWrites {
     @ObservationIgnored private let onWritten: @MainActor () -> Void
     /// The newest list read of the rows (its stamp and reading), if any.
     @ObservationIgnored private let latestRead: @MainActor () -> (stamp: UInt64, reading: TaskReading)?
+    /// The board's rows as last read (whether another task of a project is merging).
+    @ObservationIgnored private let rows: @MainActor () -> [WorkTask]
     /// Test hook: runs after the re-read compared clean, right before the request.
     @ObservationIgnored var beforeSend: (@MainActor (TaskAction) async -> Void)?
 
@@ -121,11 +292,13 @@ final class TaskWrites {
         capabilities: ServerCapabilities,
         backendFor: @escaping @MainActor (ServerIdentity) -> WorkTaskBackend = { CodegClient(baseURL: $0.baseURL, token: $0.token) },
         latestRead: @escaping @MainActor () -> (stamp: UInt64, reading: TaskReading)? = { nil },
+        rows: @escaping @MainActor () -> [WorkTask] = { [] },
         onWritten: @escaping @MainActor () -> Void = {}
     ) {
         self.capabilities = capabilities
         self.backendFor = backendFor
         self.latestRead = latestRead
+        self.rows = rows
         self.onWritten = onWritten
     }
 
@@ -143,6 +316,7 @@ final class TaskWrites {
                 guard let store, let stamp = store.listedAt, let reading = store.reading else { return nil }
                 return (stamp, reading)
             },
+            rows: { [weak store] in store?.tasks ?? [] },
             onWritten: onWritten ?? { [weak store] in store?.refreshNow() }
         )
     }
@@ -207,6 +381,7 @@ final class TaskWrites {
     func readingChanged() {
         let now = capabilities.ticket()
         if let open = dialog, open.reading != now, !open.sending { dialog = nil }
+        if let open = bulk, open.reading != now, !open.sending { bulk = nil }
         guard let open = editor, let now else {
             if editor != nil { editor = nil }
             return
@@ -253,10 +428,150 @@ final class TaskWrites {
         return true
     }
 
-    private func openDialog(_ kind: TaskDialog.Kind, _ task: WorkTask) -> Bool {
+    /// Retry (failed) or requeue (canceled); a requeue offers the session
+    /// choice on 0.50.1+ only, for a task that has a session to continue.
+    @discardableResult
+    func requestRestart(_ task: WorkTask, kind: RestartKind) -> Bool {
+        openDialog(kind == .retry ? .retry : .requeue, task) {
+            $0.offerSession = kind == .requeue && self.offersSessionChoice(task)
+        }
+    }
+
+    @discardableResult
+    func requestFollowUp(_ task: WorkTask) -> Bool { openDialog(.followUp, task) }
+
+    /// The desktop stops waiting directly; here it asks first (a stray tap).
+    @discardableResult
+    func requestStopWaiting(_ task: WorkTask) -> Bool { openDialog(.stopWaiting, task) }
+
+    @discardableResult
+    func requestRemoveWorktree(_ task: WorkTask) -> Bool { openDialog(.removeWorktree, task) }
+
+    @discardableResult
+    func requestMerge(_ task: WorkTask) -> Bool {
+        let merging = isAnotherTaskMerging(rows(), task)
+        guard openDialog(.merge, task, {
+            $0.anotherMerging = merging
+            $0.message = task.title
+            $0.writeback = WritebackDraft.of(task)
+        }) else { return false }
+        seedWorktreeDefault()
+        return true
+    }
+
+    @discardableResult
+    func requestComplete(_ task: WorkTask) -> Bool {
+        guard openDialog(.complete, task, { $0.writeback = WritebackDraft.of(task) }) else { return false }
+        seedWorktreeDefault()
+        return true
+    }
+
+    /// Deliver `task` to its forge. Reads what it needs on open: the folder's
+    /// worktree default, what the worktree holds uncommitted, and — for an
+    /// ordinary task's first delivery — the project's `origin`, fresh (a
+    /// remembered one could name another repository than the push).
+    @discardableResult
+    func requestDeliver(_ task: WorkTask) -> Bool {
+        guard openDialog(.deliverPr, task, {
+            $0.prTitle = task.title
+            $0.commitMessage = task.title
+            $0.closes = task.defaultCloses
+            $0.files = task.isWorktreeGone ? .notNeeded : .loading
+            $0.remote = task.deliversToFolderRemote ? .loading : .notNeeded
+            $0.writeback = WritebackDraft.of(task)
+        }), let open = dialog else { return false }
+        seedWorktreeDefault()
+        if !task.isWorktreeGone { readUncommitted(open.id, task, open.reading) }
+        if task.deliversToFolderRemote {
+            let backend = backendFor(open.reading.snapshot.identity)
+            Task {
+                let read: RemoteRead
+                do { read = .ready(try await backend.folderForgeRemote(folderID: task.folderId)) }
+                catch { read = .failed }
+                updateIfOpen(open.id) { $0.remote = read }
+            }
+        }
+        return true
+    }
+
+    /// Read what the worktree holds uncommitted; a failure is said, with `retryUncommittedFiles`.
+    private func readUncommitted(_ id: Int, _ task: WorkTask, _ reading: TaskReading) {
+        let backend = backendFor(reading.snapshot.identity)
+        Task {
+            let read: FilesRead
+            do { read = .ready(try await backend.workTaskUncommittedFiles(id: task.id)) }
+            catch { read = .failed(Self.message(error)) }
+            updateIfOpen(id) { if !$0.sending { $0.files = read } }
+        }
+    }
+
+    /// Read the open delivery's uncommitted files again after a failed read.
+    func retryUncommittedFiles() {
+        guard let open = dialog, open.kind == .deliverPr, !open.sending, case .failed = open.files else { return }
+        dialog?.files = .loading
+        readUncommitted(open.id, open.task, open.reading)
+    }
+
+    /// Seed the open acceptance's "delete the worktree" box from the folder's
+    /// effective default — true when it can't be read, as the desktop does.
+    /// Lands only on the same dialog, and only on a box the user hasn't
+    /// answered yet.
+    private func seedWorktreeDefault() {
+        guard let open = dialog else { return }
+        let backend = backendFor(open.reading.snapshot.identity)
+        Task {
+            let settings = try? await backend.workTaskSettingsEffective(folderID: open.task.folderId)
+            let value = deleteWorktreeDefault(settings)
+            updateIfOpen(open.id) { d in
+                d.seeded = true
+                if !d.worktreeAnswered { d.deleteWorktree = value }
+            }
+        }
+    }
+
+    /// Apply a late read to dialog `id` if it is still the one open (even while it sends: reads only).
+    private func updateIfOpen(_ id: Int, _ transform: (inout TaskDialog) -> Void) {
+        guard var open = dialog, open.id == id else { return }
+        transform(&open)
+        dialog = open
+    }
+
+    /// Whether a requeue of `task` can continue its canceled session: it has
+    /// one, and the server takes `continueSession` (0.50.1; an older one
+    /// ignores it and always starts over).
+    func offersSessionChoice(_ task: WorkTask) -> Bool {
+        task.conversationId != nil && capabilities.state(.workTaskContinueSession) == .supported
+    }
+
+    /// Prepare images picked for the open note (retry / requeue / follow-up)
+    /// off the main work; the confirm waits until they are in. `requested` is
+    /// how many were picked; fewer coming back (unreadable, over the caps) is said.
+    func attachDialogImages(requested: Int, prepare: @escaping @Sendable () async -> [JSONValue]) {
+        guard let open = dialog, !open.sending, [.retry, .requeue, .followUp].contains(open.kind) else { return }
+        updateIfOpen(open.id) { $0.preparing += 1 }
+        Task {
+            let blocks = await prepare()
+            updateIfOpen(open.id) { d in
+                let all = d.images + blocks
+                let fit = fitImages(all)
+                d.preparing = max(0, d.preparing - 1)
+                d.images = fit
+                d.imagesTrimmed = blocks.count < requested || fit.count < all.count
+            }
+        }
+    }
+
+    /// Drop the open note's image at `index`.
+    func removeDialogImage(at index: Int) {
+        editDialog { d in if d.images.indices.contains(index) { d.images.remove(at: index) } }
+    }
+
+    private func openDialog(_ kind: TaskDialog.Kind, _ task: WorkTask, _ setUp: (inout TaskDialog) -> Void = { _ in }) -> Bool {
         guard let reading = capabilities.ticket() else { return false }
         seq += 1
-        dialog = TaskDialog(id: seq, kind: kind, task: task, reading: reading)
+        var d = TaskDialog(id: seq, kind: kind, task: task, reading: reading)
+        setUp(&d)
+        dialog = d
         return true
     }
 
@@ -274,10 +589,12 @@ final class TaskWrites {
 
     /// Whether the open dialog's confirm can go out now: a confirmed version
     /// (while it isn't, the dialog — reason, time, checkboxes — stays as typed).
-    var canConfirmDialog: Bool { dialog.map { !$0.sending } == true && writable == .supported }
+    var canConfirmDialog: Bool { dialog?.canConfirm == true && writable == .supported }
 
-    /// Whether the editor's Save can go out now.
-    var canSaveEditor: Bool { editor.map { !$0.saving } == true && writable == .supported }
+    /// Whether the editor's Save can go out now (not while images are prepared).
+    var canSaveEditor: Bool {
+        editor.map { !$0.saving && !$0.templateBusy && $0.preparingImages == 0 } == true && writable == .supported
+    }
 
     /// The version check's Retry from a board screen: re-read `/health`,
     /// then follow the reading it confirms — the open editor rebinds to it
@@ -287,6 +604,7 @@ final class TaskWrites {
         await capabilities.fetchTask?.value
         let now = capabilities.ticket()
         if let open = dialog, open.reading != now, !open.sending { dialog = nil }
+        if let open = bulk, open.reading != now, !open.sending { bulk = nil }
         guard let open = editor else { return }
         guard let now, open.reading.snapshot == now.snapshot else {
             editor = nil
@@ -297,16 +615,32 @@ final class TaskWrites {
         }
     }
 
+    /// What one confirm learned on the way, read after it settles.
+    private final class ConfirmBox {
+        var kept: TaskDialog?
+        var queued = false
+        var delivered: String?
+        /// What this confirm stored as the thread comment before its
+        /// acceptance failed: the comment's new baseline.
+        var savedComment: WorkTaskSetWritebackBody?
+    }
+
     /// Confirm the open dialog. A second tap while it is sending does nothing.
     /// Closed whatever happens — a refusal is told as a notice and the rows are
-    /// read again — except a pause for the version check, which keeps it as
-    /// typed for a confirm once the version is back.
+    /// read again — except a pause for the version check (kept as typed for a
+    /// confirm once the version is back), and a dialog holding typed text or a
+    /// duplicate's override, kept open with the reason beside it.
     func confirmDialog() async {
-        guard var open = dialog, !open.sending, writable == .supported else { return }
+        guard var open = dialog, open.canConfirm, writable == .supported else { return }
         open.sending = true
+        open.failure = nil
         dialog = open
         let d = open
-        let outcome = await guarded(d.action, d.task, d.reading, pauseOnVersion: true) { backend, fresh in
+        let box = ConfirmBox()
+        let outcome = await guarded(d.action, d.task, d.reading, pauseOnVersion: true, onFailure: { error in
+            box.kept = self.kept(d, after: error, savedComment: box.savedComment)
+            return box.kept != nil || (d.kind == .stopWaiting && isNotWaitingForBackgroundWork(error))
+        }) { backend, fresh in
             switch d.kind {
             case .cancel, .cancelTask:
                 let reason = d.reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -320,19 +654,174 @@ final class TaskWrites {
                 try await backend.workTaskDelete(id: d.task.id, deleteWorktree: d.deleteWorktree && !fresh.isWorktreeGone)
             case .schedule:
                 try await backend.workTaskSchedule(id: d.task.id, at: d.scheduledAt)
+            case .retry, .requeue:
+                try await self.restart(backend, d)
+            case .followUp:
+                try await backend.workTaskReturn(WorkTaskReturnBody(
+                    id: d.task.id,
+                    feedback: d.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    intent: d.intent.wire,
+                    blocks: d.images
+                ))
+            case .stopWaiting:
+                try await backend.workTaskStopBackgroundWait(id: d.task.id)
+            case .merge:
+                let message = d.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let instructions = d.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = WorkTaskMergeBody(
+                    id: d.task.id,
+                    message: d.autoMessage ? nil : message,
+                    deleteWorktree: d.deleteWorktree,
+                    instructions: instructions.isEmpty ? nil : instructions,
+                    expectRunSeq: try self.expectRunSeq(d.task)
+                )
+                try await self.accept(backend, d, fresh, box) { box.queued = try await backend.workTaskMerge(body) }
+            case .complete:
+                let deleteWorktree = d.deleteWorktree && !fresh.isWorktreeGone
+                try await self.accept(backend, d, fresh, box) {
+                    try await backend.workTaskComplete(id: d.task.id, deleteWorktree: deleteWorktree)
+                }
+            case .removeWorktree:
+                try await backend.workTaskCleanup(id: d.task.id)
+            case .deliverPr:
+                box.delivered = try await self.deliver(backend, d, fresh, box)
             }
         }
+        // Reconciled by the dialog's id, not its value: a late read may have replaced it.
         if dialog?.id == d.id {
             if outcome == .paused {
                 dialog?.sending = false
             } else {
-                dialog = nil
+                dialog = box.kept
             }
         }
-        if outcome == .sent && d.kind == .delete { navigations.append(.deleted(taskID: d.task.id)) }
+        guard outcome == .sent else { return }
+        if d.kind == .delete { navigations.append(.deleted(taskID: d.task.id)) }
+        if box.queued { tell(.mergeQueued) }
+        if d.kind == .deliverPr, let url = box.delivered {
+            tell(.delivered(url: url, pushBack: d.pushBack, intoOpen: d.intoOpen, mergeRequests: d.mergeRequests))
+        }
     }
 
-    /// The round the dialog showed, for the routes that take it: from 0.50.0
+    /// The dialog to keep open after `error` — typed text and its reason, the
+    /// server's thread comment or delivery to look at, a duplicate's override
+    /// — or nil to close it.
+    private func kept(_ d: TaskDialog, after error: Error, savedComment: WorkTaskSetWritebackBody?) -> TaskDialog? {
+        var k = d
+        k.sending = false
+        let acceptance = d.kind == .merge || d.kind == .complete || d.kind == .deliverPr
+        if let changed = error as? WritebackChanged, acceptance {
+            // Nothing was written: the server's comment is shown, and the
+            // next confirm sends what is on screen then.
+            k.writeback = changed.updated
+            k.failure = .writebackChanged
+            return k
+        }
+        if let changed = error as? DeliveryChanged, d.kind == .deliverPr {
+            if let fresh = changed.task {
+                k.task = fresh
+                // An update of the pull request the desktop opened closes what
+                // that one fixed — possibly none — not what this dialog ticked.
+                k.closes = fresh.defaultCloses
+            }
+            if let files = changed.leftovers { k.files = .ready(files) }
+            if let remote = changed.remote { k.remote = remote }
+            k.failure = .deliveryChanged
+            return k
+        }
+        switch d.kind {
+        case .retry, .requeue:
+            if let duplicate = duplicateActiveSource(error) {
+                k.duplicate = duplicate
+                return k
+            }
+            k.failure = .failed(Self.message(error))
+            return k
+        case .followUp:
+            k.failure = .failed(Self.message(error))
+            return k
+        case .merge, .complete, .deliverPr:
+            // The form stays; what this attempt saved is the comment's new baseline.
+            if let saved = savedComment { k.writeback = k.writeback?.saved(as: saved) }
+            k.failure = .failed(Self.message(error))
+            return k
+        default:
+            return nil
+        }
+    }
+
+    /// `work_task_retry` / `work_task_requeue`. A requeue's `continueSession`
+    /// travels on 0.50.1+ only — the choice made, or false when there was no
+    /// session to offer; never below it.
+    private func restart(_ backend: WorkTaskBackend, _ d: TaskDialog) async throws {
+        let note = d.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body = WorkTaskRestartBody(id: d.task.id, note: note.isEmpty ? nil : note, blocks: d.images,
+                                       allowDuplicateSource: d.duplicate != nil)
+        if d.kind == .retry {
+            try await backend.workTaskRetry(body)
+            return
+        }
+        switch capabilities.state(.workTaskContinueSession) {
+        case .supported: body.continueSession = d.offerSession && d.continueSession
+        case .unsupported: body.continueSession = nil
+        case .unknown: throw CapabilityGateError.versionUnknown
+        }
+        try await backend.workTaskRequeue(body)
+    }
+
+    /// Run `acceptance` after storing a forge-sourced task's thread comment
+    /// (`work_task_set_writeback` with the round shown): an acceptance is what
+    /// posts it. A task with no source thread sends no comment (the server
+    /// would refuse it); one that failed to save, or changed on the server
+    /// since it was shown (``WritebackChanged``), stops the acceptance.
+    private func accept(_ backend: WorkTaskBackend, _ d: TaskDialog, _ fresh: WorkTask, _ box: ConfirmBox,
+                        _ acceptance: () async throws -> Void) async throws {
+        if let comment = d.writeback {
+            let body = try comment.body(shown: d.task, fresh: fresh)
+            try await backend.workTaskSetWriteback(body)
+            box.savedComment = body
+            try gate(d.reading)
+        }
+        try await acceptance()
+    }
+
+    /// `work_task_deliver_pr` of the round shown, after the thread comment.
+    /// Neither the project's `origin` nor the worktree's leftovers move the
+    /// round, so both are read again first and must still be what the dialog
+    /// shows (``DeliveryChanged`` otherwise — nothing is written); nor does a
+    /// pull request the desktop opened in the same round. A push into an
+    /// existing pull request names nothing (no title, no draft); the closing
+    /// list travels only on the delivery that fixes it; a commit message only
+    /// when there is something to commit.
+    private func deliver(_ backend: WorkTaskBackend, _ d: TaskDialog, _ fresh: WorkTask, _ box: ConfirmBox) async throws -> String {
+        if DeliveryMode(fresh) != DeliveryMode(d.task) { throw DeliveryChanged(task: fresh) }
+        let nowFiles = fresh.isWorktreeGone ? [] : try await backend.workTaskUncommittedFiles(id: d.task.id)
+        let filesMoved = !sameFiles(nowFiles, d.leftovers ?? [])
+        let nowRemote = d.task.deliversToFolderRemote ? try await backend.folderForgeRemote(folderID: d.task.folderId) : nil
+        let remoteMoved = d.task.deliversToFolderRemote && !sameDestination(nowRemote, d.remote.remote)
+        if filesMoved || remoteMoved {
+            throw DeliveryChanged(leftovers: filesMoved ? nowFiles : nil, remote: remoteMoved ? .ready(nowRemote) : nil)
+        }
+        try gate(d.reading)
+        let picked = d.task.numberedSourceItems.compactMap(\.number).filter { d.closes.contains($0) }
+        let title = d.prTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = WorkTaskDeliverPrBody(
+            id: d.task.id,
+            prTitle: d.opensOne && !title.isEmpty ? title : nil,
+            draft: d.opensOne && d.draft,
+            deleteWorktree: !fresh.isWorktreeGone && d.markDone && d.deleteWorktree,
+            markDone: d.markDone,
+            closes: d.closesEditable ? picked : nil,
+            commitMessage: d.commits ? d.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            expectRunSeq: try expectRunSeq(d.task)
+        )
+        var url = ""
+        try await accept(backend, d, fresh, box) { url = try await backend.workTaskDeliverPr(body) }
+        return url
+    }
+
+    /// The round the dialog showed, for the routes that take it (cancel,
+    /// merge, deliver): from 0.50.0
     /// the server refuses a run started since; below that only the client's
     /// comparison guards it, and the field isn't sent.
     private func expectRunSeq(_ shown: WorkTask) throws -> Int? {
@@ -349,6 +838,138 @@ final class TaskWrites {
     func start(_ task: WorkTask) async {
         guard let reading = capabilities.ticket(), !pending.contains(task.id) else { return }
         _ = await guarded(.start, task, reading) { backend, _ in try await backend.workTaskStart(id: task.id) }
+    }
+
+    /// The one-tap actions — archive / unarchive, handle later / back, leave
+    /// the merge queue, retry a failed cleanup — each after checking the task
+    /// is still the one shown.
+    func act(_ task: WorkTask, _ action: TaskAction) async {
+        let send: (WorkTaskBackend) async throws -> Void
+        switch action {
+        case .archive: send = { try await $0.workTaskArchive(id: task.id, archived: true) }
+        case .unarchive: send = { try await $0.workTaskArchive(id: task.id, archived: false) }
+        case .defer: send = { try await $0.workTaskDefer(id: task.id, deferred: true) }
+        case .undefer: send = { try await $0.workTaskDefer(id: task.id, deferred: false) }
+        case .unqueueMerge: send = { try await $0.workTaskMergeUnqueue(id: task.id) }
+        case .retryCleanup: send = { try await $0.workTaskCleanup(id: task.id) }
+        default: return
+        }
+        guard let reading = capabilities.ticket(), !pending.contains(task.id) else { return }
+        _ = await guarded(action, task, reading) { backend, _ in try await send(backend) }
+    }
+
+    // MARK: Bulk
+
+    /// Ask to start the to-dos of `todoColumn` (the column as shown, unfiltered
+    /// by search or time) in `folderID` (nil: every project).
+    func requestStartAll(folderID: Int?, todoColumn: [WorkTask]) {
+        let targets = startAllTargets(todoColumn)
+        if targets.isEmpty { return }
+        openBulk(.startAll(folderID: folderID), targets)
+    }
+
+    /// Ask to archive the finished to-dos of `doneColumn` (as shown).
+    func requestArchiveAll(doneColumn: [WorkTask]) {
+        let targets = archiveAllTargets(doneColumn)
+        if targets.isEmpty { return }
+        openBulk(.archiveAll, targets)
+    }
+
+    private func openBulk(_ kind: BulkConfirm.Kind, _ tasks: [WorkTask]) {
+        guard let reading = capabilities.ticket() else { return }
+        seq += 1
+        bulk = BulkConfirm(id: seq, kind: kind, tasks: tasks, reading: reading)
+    }
+
+    func dismissBulk() {
+        guard bulk?.sending != true else { return }
+        bulk = nil
+    }
+
+    func confirmBulk() async {
+        guard let b = beginBulk() else { return }
+        await runBulk(b)
+    }
+
+    /// The bulk confirm from an alert's button: marked sending at once (the
+    /// alert's own dismissal can't drop it), run after.
+    func confirmBulkInBackground() {
+        guard let b = beginBulk() else { return }
+        Task { await runBulk(b) }
+    }
+
+    private func beginBulk() -> BulkConfirm? {
+        guard var open = bulk, !open.sending, writable == .supported else { return nil }
+        open.sending = true
+        bulk = open
+        return open
+    }
+
+    private func runBulk(_ b: BulkConfirm) async {
+        let ids = Set(b.tasks.map(\.id))
+        inFlight.formUnion(ids)
+        defer {
+            inFlight.subtract(ids)
+            if bulk?.id == b.id { bulk = nil }
+            onWritten()
+        }
+        do {
+            try gate(b.reading)
+            let backend = backendFor(b.reading.snapshot.identity)
+            switch b.kind {
+            case .startAll(let folderID): try await startAll(backend, b, folderID: folderID)
+            case .archiveAll: try await archiveAll(backend, b)
+            }
+        } catch is TaskChangedElsewhere {
+            if isLive(b.reading) { tell(.changedElsewhere) }
+        } catch is CancellationError {
+        } catch {
+            if isLive(b.reading) || (error as? CapabilityGateError) == .identityChanged { tell(.failed(Self.message(error))) }
+        }
+    }
+
+    /// `work_task_start_all` claims every unplanned to-do of the scope the
+    /// server finds, so the scope is listed again first and must still hold
+    /// exactly the to-dos shown — one added on the desktop since would start
+    /// unseen, and one moved to another project would start there.
+    private func startAll(_ backend: WorkTaskBackend, _ b: BulkConfirm, folderID: Int?) async throws {
+        let fresh = try await backend.workTaskList(folderID: folderID)
+        try gate(b.reading)
+        struct Key: Hashable { let id: Int; let folderID: Int; let status: String; let runSeq: Int }
+        func key(_ t: WorkTask) -> Key { Key(id: t.id, folderID: t.folderId, status: t.status.wire, runSeq: t.runSeq) }
+        let now = startAllTargets(fresh.filter { folderID == nil || $0.folderId == folderID })
+        guard Set(now.map(key)) == Set(b.tasks.map(key)) else { throw TaskChangedElsewhere(fields: [.runSeq, .status]) }
+        await beforeSend?(.start)
+        try gate(b.reading)
+        let count = try await backend.workTaskStartAll(folderID: folderID)
+        for task in b.tasks { markAcked(task.id, b.reading) }
+        tell(.startedAll(count))
+    }
+
+    /// One archive per row, each only while the row is still the one shown
+    /// (re-read and compared like a single archive); a row that changed is
+    /// left alone and counted.
+    private func archiveAll(_ backend: WorkTaskBackend, _ b: BulkConfirm) async throws {
+        var archived = 0
+        var skipped = 0
+        for task in b.tasks {
+            let fresh = try? await backend.workTaskGet(id: task.id)
+            try gate(b.reading)
+            guard let fresh, TaskSnapshot(task, action: .archive).matches(fresh), isStillOffered(.archive, fresh) else {
+                skipped += 1
+                continue
+            }
+            do {
+                try await backend.workTaskArchive(id: task.id, archived: true)
+                archived += 1
+                markAcked(task.id, b.reading)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                skipped += 1
+            }
+        }
+        tell(.archivedAll(count: archived, skipped: skipped))
     }
 
     /// Move `task` one place up (`by` -1) or down (+1) among its folder's
@@ -401,6 +1022,8 @@ final class TaskWrites {
         _ shown: WorkTask,
         _ reading: TaskReading,
         pauseOnVersion: Bool = false,
+        /// A failure the caller answers itself (true): no notice is shown for it.
+        onFailure: (Error) -> Bool = { _ in false },
         send: (WorkTaskBackend, WorkTask) async throws -> Void
     ) async -> Outcome {
         inFlight.insert(shown.id)
@@ -412,6 +1035,8 @@ final class TaskWrites {
             try gate(reading)
             let changed = TaskSnapshot(shown, action: action).changed(in: fresh)
             if !changed.isEmpty { throw TaskChangedElsewhere(fields: changed) }
+            // The same round can stop offering it (changes appeared, the merge was queued).
+            if !isStillOffered(action, fresh) { throw TaskChangedElsewhere(fields: [.status]) }
             await beforeSend?(action)
             try gate(reading)
             try await send(backend, fresh)
@@ -429,7 +1054,7 @@ final class TaskWrites {
             // A late failure for a reading that is gone isn't this screen's to
             // show — but a refusal because the connection changed is.
             if isLive(reading) || (error as? CapabilityGateError) == .identityChanged {
-                tell(.failed(Self.message(error)))
+                if !(isLive(reading) && onFailure(error)) { tell(.failed(Self.message(error))) }
                 onWritten()
             }
         }
@@ -473,6 +1098,26 @@ final class TaskWrites {
         guard let reading = capabilities.ticket() else { return }
         let id = bindEditor(TaskDraft.forNew(folderID: folderID), reading)
         Task { await loadEditorLists(id) }
+    }
+
+    /// A new to-do from a chat message (desktop `TaskFromMessageHost`): the
+    /// text as its description, its first line as the title, in the
+    /// conversation's project — resolved on a fresh folder list (a worktree's
+    /// conversation goes to its project), unless the user picked one meanwhile.
+    func openFromMessage(_ text: String, conversationFolderID: Int?) {
+        guard let reading = capabilities.ticket(),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let id = bindEditor(TaskDraft.fromMessage(text, folderID: nil), reading)
+        editEditor(id) { $0.fromMessage = true }
+        Task {
+            await loadEditorLists(id)
+            guard let folders = try? await backendFor(reading.snapshot.identity).listFolders(),
+                  let project = projectFolderFor(conversationFolderID, folders: folders) else { return }
+            editEditor(id) { state in
+                if state.saving || state.draft.touched.contains(.folder) { return }
+                state.draft.folderID = project
+            }
+        }
     }
 
     func openEdit(_ task: WorkTask) {
@@ -549,12 +1194,126 @@ final class TaskWrites {
         updateDraft { $0.with(template: template) }
     }
 
+    /// Prepare images picked for the description off the main work: Save,
+    /// Save as template and Reload wait while any are out. `requested` is how
+    /// many were picked; fewer coming back (unreadable, over the caps) is said.
+    func attachEditorImages(requested: Int, prepare: @escaping @Sendable () async -> [JSONValue]) {
+        guard let open = editor, !open.saving else { return }
+        editEditor(open.id) { $0.preparingImages += 1; $0.imagesTrimmed = false }
+        Task {
+            let blocks = await prepare()
+            editEditor(open.id) { state in
+                state.preparingImages = max(0, state.preparingImages - 1)
+                if state.problem == .imagesPreparing { state.problem = nil }
+                guard !blocks.isEmpty else {
+                    state.imagesTrimmed = requested > 0
+                    return
+                }
+                // The description may have become locked (a reload) meanwhile:
+                // the images then wait, shown, with any already waiting —
+                // never in a list a save drops.
+                guard state.draft.descriptionEditable else {
+                    for block in blocks where !state.draft.pendingImages.contains(block) { state.draft.pendingImages.append(block) }
+                    state.imagesTrimmed = blocks.count < requested
+                    return
+                }
+                let all = state.draft.images + blocks
+                let fit = fitImages(all)
+                state.draft = state.draft.with(images: fit)
+                state.imagesTrimmed = blocks.count < requested || fit.count < all.count
+            }
+        }
+    }
+
+    /// Save the draft as a template, named by its title. The list is read
+    /// again first: a template of that name — someone else's, maybe made
+    /// since — is replaced only after the user says so.
+    func saveTemplate(overwrite: Bool = false) async {
+        guard let open = editor, !open.saving, !open.templateBusy else { return }
+        if open.preparingImages > 0 {
+            editEditor(open.id) { $0.problem = .imagesPreparing }
+            return
+        }
+        if let problem = open.draft.problem, [.title, .description, .imagesToReview, .imagesPending].contains(problem) {
+            editEditor(open.id) { $0.problem = problem }
+            return
+        }
+        let body = open.draft.templateBody()
+        editEditor(open.id) { $0.templateBusy = true; $0.templateConfirm = nil; $0.templateError = nil }
+        do {
+            try gate(open.reading)
+            let backend = backendFor(open.reading.snapshot.identity)
+            let existing = try await backend.workTaskTemplateList()
+            try gate(open.reading)
+            if let clash = existing.first(where: { $0.name == body.name }), !overwrite {
+                editEditor(open.id) { $0.templateBusy = false; $0.templates = existing; $0.templateConfirm = .overwrite(clash) }
+                return
+            }
+            try await backend.workTaskTemplateSave(body)
+            let list = try? await backend.workTaskTemplateList()
+            editEditor(open.id) { $0.templateBusy = false; if let list { $0.templates = list } }
+        } catch {
+            editEditor(open.id) { $0.templateBusy = false; $0.templateError = Self.message(error) }
+        }
+    }
+
+    func requestDeleteTemplate(_ template: WorkTaskTemplate) {
+        guard let open = editor, !open.templateBusy else { return }
+        editEditor(open.id) { $0.templateConfirm = .delete(template) }
+    }
+
+    func dismissTemplateConfirm() {
+        guard let open = editor, !open.templateBusy else { return }
+        editEditor(open.id) { $0.templateConfirm = nil }
+    }
+
+    /// Answer yes to the open template question.
+    func confirmTemplate() async {
+        guard let open = editor, let confirm = open.templateConfirm else { return }
+        switch confirm {
+        case .overwrite: await saveTemplate(overwrite: true)
+        case .delete(let template): await deleteTemplate(open.id, template)
+        }
+    }
+
+    /// The template question's yes from an alert's button: taken at once (the
+    /// alert's own dismissal can't drop it), run after.
+    func confirmTemplateInBackground() {
+        guard let open = editor, let confirm = open.templateConfirm, !open.templateBusy else { return }
+        editEditor(open.id) { $0.templateConfirm = nil }
+        Task {
+            switch confirm {
+            case .overwrite: await saveTemplate(overwrite: true)
+            case .delete(let template): await deleteTemplate(open.id, template)
+            }
+        }
+    }
+
+    private func deleteTemplate(_ id: Int, _ template: WorkTaskTemplate) async {
+        guard let open = editor, open.id == id, !open.templateBusy else { return }
+        editEditor(id) { $0.templateBusy = true; $0.templateConfirm = nil; $0.templateError = nil }
+        do {
+            try gate(open.reading)
+            try await backendFor(open.reading.snapshot.identity).workTaskTemplateDelete(id: template.id)
+            editEditor(id) { state in
+                state.templateBusy = false
+                state.templates = state.templates?.filter { $0.id != template.id }
+            }
+        } catch {
+            editEditor(id) { $0.templateBusy = false; $0.templateError = Self.message(error) }
+        }
+    }
+
     /// Save the draft. A new task is created as typed; an edit is merged onto
     /// the row read right now (`TaskDraft.updateBody`) — refused, keeping the
     /// draft, when a field it changes was changed elsewhere or the task can no
     /// longer be edited.
     func saveEditor() async {
         guard var open = editor, !open.saving else { return }
+        if open.preparingImages > 0 {
+            editEditor(open.id) { $0.problem = .imagesPreparing }
+            return
+        }
         if let problem = open.draft.problem {
             editEditor(open.id) { $0.problem = problem }
             return
@@ -597,6 +1356,7 @@ final class TaskWrites {
                 if editor?.id == id { editor = nil }
                 onWritten()
                 navigations.append(.created(taskID: created.id))
+                if open.fromMessage { tell(.createdFromMessage(title: created.title)) }
                 return
             }
             let fresh = try await backend.workTaskGet(id: original.id)
@@ -629,7 +1389,8 @@ final class TaskWrites {
     /// changes over onto it, so the next save applies them to what is there
     /// now — knowingly, since the user saw why.
     func reloadEditor() async {
-        guard let open = editor, let original = open.draft.original, !open.saving else { return }
+        // Picked images still being prepared would land after the rebuild: wait for them.
+        guard let open = editor, let original = open.draft.original, !open.saving, open.preparingImages == 0 else { return }
         editEditor(open.id) { $0.saving = true }
         do {
             let row = try await backendFor(open.reading.snapshot.identity).workTaskGet(id: original.id)

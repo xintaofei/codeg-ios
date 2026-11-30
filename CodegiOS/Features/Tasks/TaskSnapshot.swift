@@ -27,13 +27,16 @@ enum TaskSnapshotField: Hashable, Sendable, CaseIterable {
         let runAndStatus: Set<TaskSnapshotField> = [.runSeq, .status]
         let worktree: Set<TaskSnapshotField> = [.worktreeFolderID, .worktreeMissing, .cleanupState]
         switch action {
-        case .cancel, .cancelTask, .deliverPr:
+        case .cancel, .cancelTask:
             return runAndStatus
-        case .merge, .unqueueMerge:
-            return runAndStatus.union([.mergeQueued])
-        case .retry, .requeue, .followUp, .complete, .defer, .undefer:
-            return runAndStatus
-        case .archive, .unarchive:
+        // The same round can change under an open acceptance or restart
+        // without its status moving: the desktop queues it for merge (a
+        // follow-up or a delivery would clear that queue), or archives it (a
+        // retry would revive it). Both are compared, besides the action still
+        // being on offer for the row as it is now (`isStillOffered`).
+        case .merge, .unqueueMerge, .deliverPr, .followUp, .complete, .defer, .undefer:
+            return runAndStatus.union([.mergeQueued, .archived])
+        case .retry, .requeue, .archive, .unarchive:
             return runAndStatus.union([.archived])
         case .removeWorktree, .retryCleanup:
             return runAndStatus.union(worktree)
@@ -110,5 +113,19 @@ struct TaskChangedElsewhere: LocalizedError, Equatable {
 
     var errorDescription: String? {
         String(localized: "This to-do changed elsewhere. Please try again.")
+    }
+}
+
+/// Whether `action` is still on offer for `fresh` — the row as just re-read —
+/// by the same rules the board decided it on. Stop-waiting is exempt (a
+/// re-read never carries `background_wait`; the server answers for it), and a
+/// cancel counts whichever of its two labels the row shows. A delivery is
+/// judged as if the project's `origin` were a forge: that is checked on its own.
+func isStillOffered(_ action: TaskAction, _ fresh: WorkTask) -> Bool {
+    if action == .stopWaiting || action.isRead { return true }
+    let offered = taskActions(fresh, folderRemoteSupported: true).all
+    switch action {
+    case .cancel, .cancelTask: return offered.contains(.cancel) || offered.contains(.cancelTask)
+    default: return offered.contains(action)
     }
 }

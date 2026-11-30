@@ -53,13 +53,9 @@ struct TaskActionSet: Equatable, Sendable {
         )
     }
 
-    /// The actions this build wires up: the read-only board with its
-    /// conversation (P1) and create / edit / delete / reorder / schedule /
-    /// start / cancel (P2). The run-and-accept actions come with P3, the
-    /// pull-request delivery with P4.
-    static let implemented: Set<TaskAction> = [
-        .start, .edit, .schedule, .cancel, .cancelTask, .respond, .viewSession, .delete,
-    ]
+    /// The actions this build wires up: every one (P1–P4). Kept as a filter
+    /// for a port that lags.
+    static let implemented: Set<TaskAction> = Set(TaskAction.allCases)
 }
 
 /// The action set of `task` — appendix E §E.4's table: the desktop's
@@ -70,7 +66,12 @@ struct TaskActionSet: Equatable, Sendable {
 /// The session viewer is always last among the secondaries once a session
 /// exists, unless the primary already opens it ("Respond"). A failed worktree
 /// cleanup adds "retry cleanup".
-func taskActions(_ task: WorkTask) -> TaskActionSet {
+///
+/// Delivering to a pull request is a second way to accept a reviewed task that
+/// came from an issue, or delivered once already — or, given
+/// `folderRemoteSupported` (the task page reads the project's `origin`), an
+/// ordinary one; a pull request's own task has it as its primary.
+func taskActions(_ task: WorkTask, folderRemoteSupported: Bool = false) -> TaskActionSet {
     var secondaries: [TaskAction] = []
     var menu: [TaskAction] = []
     var primary: TaskAction?
@@ -102,6 +103,9 @@ func taskActions(_ task: WorkTask) -> TaskActionSet {
                 secondaries.append(.undefer)
             } else {
                 primary = task.hasNothingToMerge ? .complete : task.mustDeliverToPr ? .deliverPr : .merge
+                if !task.mustDeliverToPr && task.canDeliverToPr(remoteSupported: folderRemoteSupported) {
+                    secondaries.append(.deliverPr)
+                }
                 if task.canDefer { secondaries.append(.defer) }
                 secondaries.append(.followUp)
             }

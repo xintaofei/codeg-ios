@@ -19,7 +19,7 @@ enum AgentChoice: Hashable, Sendable {
 /// An editor field the user changed. Only these are written; everything else
 /// comes from the server's row.
 enum DraftField: Hashable, Sendable {
-    case title, description, folder, baseBranch, agent
+    case title, description, attachments, folder, baseBranch, agent
 }
 
 /// Why a draft can't be saved.
@@ -29,6 +29,57 @@ enum DraftProblem: Hashable, Sendable {
     case folder
     /// The picked project is no longer a live project folder on the server.
     case folderGone
+    /// Images were changed here and elsewhere: look at the merged set first.
+    case imagesToReview
+    /// Images picked here wait: the description became the desktop's to edit.
+    case imagesPending
+    /// Picked images are still being prepared.
+    case imagesPreparing
+}
+
+/// A description's blocks as the editor can take them: at most one leading
+/// `text` block followed by `image` blocks (`images` kept raw — a stored image
+/// has an `uri`, a picked one its `data`). Anything else — an inline
+/// reference, an embedded resource, text after an image — is the desktop's to
+/// edit: `parse` is nil.
+struct DescriptionBlocks: Equatable, Sendable {
+    var text: String?
+    var images: [JSONValue]
+
+    static func parse(_ blocks: [JSONValue]?) -> DescriptionBlocks? {
+        guard let blocks, !blocks.isEmpty else { return DescriptionBlocks(text: nil, images: []) }
+        var text: String?
+        var images: [JSONValue] = []
+        for (index, block) in blocks.enumerated() {
+            guard block.isObject else { return nil }
+            switch block["type"]?.stringValue {
+            case "text" where index == 0: text = block["text"]?.stringValue ?? ""
+            case "image": images.append(block)
+            default: return nil
+            }
+        }
+        return DescriptionBlocks(text: text, images: images)
+    }
+
+    /// A picked image as a prompt block (`PromptInputBlock::Image`).
+    static func image(base64: String, mimeType: String) -> JSONValue {
+        .object(["type": .string("image"), "data": .string(base64), "mime_type": .string(mimeType)])
+    }
+}
+
+/// The leading images that fit one request's caps — the count, and the bytes
+/// of the ones picked here (a stored image is a reference, not bytes).
+func fitImages(_ images: [JSONValue]) -> [JSONValue] {
+    var bytes = 0
+    var out: [JSONValue] = []
+    for image in images {
+        if out.count >= AttachmentPrep.maxCount { break }
+        let size = (image["data"]?.stringValue?.utf8.count ?? 0) * 3 / 4
+        if bytes + size > AttachmentPrep.maxTotalBytes { break }
+        bytes += size
+        out.append(image)
+    }
+    return out
 }
 
 /// The new / edit to-do form. Plain data so it lives in the model (a sheet
@@ -50,9 +101,18 @@ struct TaskDraft: Equatable, Sendable {
     var baseBranch: String
     var agent: AgentChoice
     var touched: Set<DraftField> = []
-    /// The description's blocks when a template brought ones that aren't
-    /// plain text (kept verbatim).
+    /// The description's blocks when a template brought ones this editor
+    /// can't take apart (kept verbatim).
     var templateBlocks: [JSONValue]?
+    /// The description's images, raw `image` blocks: the stored ones, then any picked here.
+    var images: [JSONValue] = []
+    /// A reload merged this draft's image changes with ones made elsewhere:
+    /// the user looks at the result (`imagesReviewed()`) before it can be saved.
+    var imagesToReview = false
+    /// Images picked here that a reload couldn't keep in the description — it
+    /// became one with references, which is the desktop's to edit. Kept, and
+    /// shown, until the user discards them; the draft can't be saved before.
+    var pendingImages: [JSONValue] = []
 
     var isEdit: Bool { original != nil }
 
@@ -61,15 +121,22 @@ struct TaskDraft: Equatable, Sendable {
     /// the user to look at again.
     var projectChangedElsewhere = false
 
-    /// The stored description holds attachments or references: only the
-    /// desktop edits it — not this editor's typing, nor a template.
+    /// The stored description holds references or embedded files: only the
+    /// desktop edits it — not this editor's typing, its images, nor a template.
     var descriptionLocked: Bool {
-        original.map { !Self.isPlainTextBlocks($0.promptBlocks) } ?? false
+        original.map { DescriptionBlocks.parse($0.promptBlocks) == nil } ?? false
     }
 
-    /// The description can be typed here: plain text only — attachments or
-    /// references are the desktop's.
+    /// The description can be edited here: text with images (added or removed
+    /// here) — not one holding references or embedded files.
     var descriptionEditable: Bool { templateBlocks == nil && !descriptionLocked }
+
+    /// The description's text or its images were changed here: its blocks are written.
+    private var descriptionTouched: Bool { touched.contains(.description) || touched.contains(.attachments) }
+
+    func imagesReviewed() -> TaskDraft { var next = self; next.imagesToReview = false; return next }
+
+    func discardingPendingImages() -> TaskDraft { var next = self; next.pendingImages = []; return next }
 
     /// Moving to another folder: a new task, or a pristine to-do without forge provenance.
     var folderEditable: Bool {
@@ -98,6 +165,11 @@ struct TaskDraft: Equatable, Sendable {
         var next = self; next.description = value; next.touched.insert(.description); return next
     }
 
+    func with(images value: [JSONValue]) -> TaskDraft {
+        guard !descriptionLocked else { return self }
+        var next = self; next.images = value; next.touched.insert(.attachments); return next
+    }
+
     func with(folderID value: Int) -> TaskDraft {
         var next = self; next.folderID = value; next.touched.insert(.folder); return next
     }
@@ -110,18 +182,20 @@ struct TaskDraft: Equatable, Sendable {
         var next = self; next.agent = value; next.touched.insert(.agent); return next
     }
 
-    /// A template brings its title and description only (never an agent or
-    /// a folder) — and over a locked description, its title only: the stored
-    /// attachments are never replaced.
+    /// A template brings its title and description (its text and images) only
+    /// (never an agent or a folder) — and over a locked description, its title
+    /// only: the stored references are never replaced.
     func with(template: WorkTaskTemplate) -> TaskDraft {
         var next = self
         next.title = template.title.trimmingCharacters(in: .whitespaces).isEmpty ? title : template.title
         next.touched.insert(.title)
         guard !descriptionLocked else { return next }
-        next.description = template.displayText
         let blocks = template.promptBlocks
-        next.templateBlocks = (blocks.map { Self.isPlainTextBlocks($0) } ?? true) ? nil : blocks
-        next.touched.formUnion([.title, .description])
+        let parsed = DescriptionBlocks.parse(blocks)
+        next.description = template.displayText
+        next.templateBlocks = parsed == nil ? blocks : nil
+        next.images = parsed?.images ?? []
+        next.touched.formUnion([.description, .attachments])
         return next
     }
 
@@ -132,12 +206,15 @@ struct TaskDraft: Equatable, Sendable {
     private var hasPrompt: Bool {
         if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         if let templateBlocks, !templateBlocks.isEmpty { return true }
-        guard !touched.contains(.description), let stored = original?.promptBlocks, !stored.isEmpty else { return false }
+        if !images.isEmpty { return true }
+        guard !descriptionTouched, let stored = original?.promptBlocks, !stored.isEmpty else { return false }
         return !Self.isPlainTextBlocks(stored)
     }
 
     /// Why it can't be saved, or nil.
     var problem: DraftProblem? {
+        if !pendingImages.isEmpty { return .imagesPending }
+        if imagesToReview { return .imagesToReview }
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .title }
         if !hasPrompt { return .description }
         if folderID == nil { return .folder }
@@ -152,9 +229,28 @@ struct TaskDraft: Equatable, Sendable {
     func rebased(on fresh: WorkTask, replacesConversation: Bool = false) -> TaskDraft {
         var next = TaskDraft.forEdit(fresh)
         if touched.contains(.title) { next = next.with(title: title) }
-        if touched.contains(.description) && !next.descriptionLocked {
+        // The text and the image set carry over separately: changing the text
+        // here must not take back an image the desktop added meanwhile.
+        if touched.contains(.description) && next.descriptionEditable {
             next = next.with(description: description)
             next.templateBlocks = templateBlocks
+        }
+        // The phone's image changes are re-applied to the fresh list — its
+        // removals taken out, its additions put after — so an image the desktop
+        // added meanwhile stays. When both sides changed the images, the editor
+        // asks for a look before the next save.
+        let before = DescriptionBlocks.parse(original?.promptBlocks)?.images ?? []
+        var added: [JSONValue] = []
+        for image in images.filter({ !before.contains($0) }) + pendingImages where !added.contains(image) { added.append(image) }
+        if touched.contains(.attachments) && next.descriptionEditable {
+            let removed = before.filter { !images.contains($0) }
+            let freshImages = next.images
+            let merged = freshImages.filter { !removed.contains($0) } + added.filter { !freshImages.contains($0) }
+            next = next.with(images: merged)
+            next.imagesToReview = freshImages != before
+        } else if !added.isEmpty && !next.descriptionEditable {
+            // The description is no longer this editor's: the picked images wait, shown, for the user.
+            next.pendingImages = added
         }
         if touched.contains(.folder), next.folderEditable, let folderID { next = next.with(folderID: folderID) }
         // Moved to another project elsewhere: what was picked for the old one
@@ -168,6 +264,26 @@ struct TaskDraft: Equatable, Sendable {
             next = next.with(agent: agent)
         }
         return next
+    }
+
+    /// A template's config from this draft (desktop `saveTemplate`): the
+    /// description as it would be saved, and the agent only when one was
+    /// picked (otherwise it stays inherited). Never a base branch — a template
+    /// is global, and a branch of one repository means nothing in another.
+    func templateBody() -> WorkTaskTemplateDraftBody {
+        var config: [String: JSONValue] = [:]
+        if let opened = original, !descriptionTouched {
+            if let blocks = opened.promptBlocks { config["prompt_blocks"] = .array(blocks) }
+            config["display_text"] = .string(opened.displayText)
+        } else {
+            putDescription(&config)
+        }
+        config["agent_type"] = agent.wire.map(JSONValue.string) ?? .null
+        config["mode_id"] = .null
+        config["config_values"] = .object([:])
+        if case .agent(_, let label) = agent { config["label_snapshot"] = Self.labelSnapshot(label) }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return WorkTaskTemplateDraftBody(name: name, title: name, config: config)
     }
 
     /// `work_task_create`'s draft. An inherited agent travels as
@@ -196,8 +312,9 @@ struct TaskDraft: Equatable, Sendable {
         if !changed.isEmpty { throw TaskChangedElsewhere(fields: changed) }
 
         var config = fresh.config
-        // A locked description is the desktop's: never replaced from here.
-        if touched.contains(.description) && !descriptionLocked && Self.isPlainTextBlocks(fresh.promptBlocks) {
+        // A locked description is the desktop's: never replaced from here —
+        // the lock holds in the builder whatever the draft claims.
+        if descriptionTouched && !descriptionLocked && DescriptionBlocks.parse(fresh.promptBlocks) != nil {
             putDescription(&config)
         }
         if touched.contains(.baseBranch) {
@@ -255,11 +372,12 @@ struct TaskDraft: Equatable, Sendable {
     func conflicts(with fresh: WorkTask, replacesConversation: Bool = false) -> Set<TaskSnapshotField> {
         guard let opened = original else { return [] }
         var out = TaskSnapshot(opened, action: .edit).changed(in: fresh)
-        if !Self.editable.contains(fresh.status) { out.insert(.status) }
+        // Still editable as the board has it now: not archived, in an editable status.
+        if !Self.editable.contains(fresh.status) || !isStillOffered(.edit, fresh) { out.insert(.status) }
         let drifted = touched.contains { field in
             switch field {
             case .title: fresh.title != opened.title
-            case .description: fresh.promptBlocks != opened.promptBlocks || fresh.displayText != opened.displayText
+            case .description, .attachments: fresh.promptBlocks != opened.promptBlocks || fresh.displayText != opened.displayText
             case .folder: fresh.folderId != opened.folderId || fresh.worktreeFolderId != nil
             // A branch names one project's repo: a task moved to another
             // project elsewhere needs it picked again there.
@@ -289,7 +407,10 @@ struct TaskDraft: Equatable, Sendable {
             return
         }
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        config["prompt_blocks"] = .array([.object(["type": .string("text"), "text": .string(text)])])
+        // Prose first, then the images — the order a chat send composes them
+        // in. An image-only brief has no empty text block in front.
+        let prose: [JSONValue] = [.object(["type": .string("text"), "text": .string(text)])]
+        config["prompt_blocks"] = .array(!images.isEmpty && text.isEmpty ? images : prose + images)
         config["display_text"] = .string(text)
     }
 
@@ -309,8 +430,18 @@ struct TaskDraft: Equatable, Sendable {
             description: task.displayText,
             folderID: task.folderId,
             baseBranch: task.requestedBaseBranch ?? "",
-            agent: .untouched
+            agent: .untouched,
+            images: DescriptionBlocks.parse(task.promptBlocks)?.images ?? []
         )
+    }
+
+    /// A to-do made from a chat message (`TaskFromMessageHost`): its text,
+    /// the first line (80 characters at most) as the title.
+    static func fromMessage(_ text: String, folderID: Int?) -> TaskDraft {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstLine = body.split(separator: "\n", omittingEmptySubsequences: false).first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        return forNew(folderID: folderID).with(title: String(firstLine.prefix(80))).with(description: body)
     }
 
     /// No blocks, or exactly one `text` block.

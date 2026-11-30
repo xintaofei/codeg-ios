@@ -10,6 +10,10 @@ import Observation
 final class TaskBoardModel {
     let store: WorkTaskStore
     let writes: TaskWrites
+    /// The task-settings sheet (the project's, or the global defaults).
+    let settings: TaskSettingsEditor
+    /// The "from an issue or pull request" sheet.
+    let forge: ForgeTaskCreator
     let fixedFolderID: Int?
     /// Identifies this view to the store's visibility count.
     let token = UUID()
@@ -35,6 +39,8 @@ final class TaskBoardModel {
         self.fixedFolderID = fixedFolderID
         self.defaults = defaults
         writes = TaskWrites(capabilities: capabilities, store: store, backendFor: backendFor)
+        settings = TaskSettingsEditor(capabilities: capabilities, backendFor: backendFor, onSaved: { [weak store] in store?.refreshNow() })
+        forge = ForgeTaskCreator(capabilities: capabilities, backendFor: backendFor, onCreated: { [weak store] in store?.refreshNow() })
         loadFilter()
     }
 
@@ -112,6 +118,27 @@ final class TaskBoardModel {
         guard view.reorderable else { return }
         await writes.move(task, by: by, todoColumn: shown)
     }
+
+    /// The settings a gear opens: the fixed or filtered project's, else the global defaults.
+    var settingsFolder: Int { fixedFolderID ?? view.effectiveFolder ?? globalTaskSettings }
+
+    /// Ask to start the unplanned to-dos of the column as shown — only when it
+    /// isn't narrowed by a search or a time window (the server starts every
+    /// one of the scope).
+    func requestStartAll() {
+        let view = view
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty, filter.time == .all else { return }
+        writes.requestStartAll(folderID: fixedFolderID ?? view.effectiveFolder, todoColumn: view.tasks(in: .todo))
+    }
+
+    /// Whether "Start all" is on offer for the column as shown.
+    var offersStartAll: Bool {
+        query.trimmingCharacters(in: .whitespaces).isEmpty && filter.time == .all && !startAllTargets(view.tasks(in: .todo)).isEmpty
+    }
+
+    var offersArchiveAll: Bool { !archiveAllTargets(view.tasks(in: .done)).isEmpty }
+
+    func requestArchiveAll() { writes.requestArchiveAll(doneColumn: view.tasks(in: .done)) }
 
     /// Where "New to-do" starts: the fixed or filtered folder, else the first project.
     var newTaskFolder: Int? { fixedFolderID ?? view.effectiveFolder ?? folders.first?.id }

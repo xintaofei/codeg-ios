@@ -70,11 +70,12 @@ struct TaskDetailView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if let task = model.task {
-            let set = taskActions(task).limited(to: TaskActionSet.implemented)
+            let set = taskActions(task, folderRemoteSupported: model.folderRemote?.supported == true).limited(to: TaskActionSet.implemented)
             if !set.menu.isEmpty || set.secondaries.contains(.edit) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        TaskActionMenu(task: task, writes: model.writes, pending: model.writes.pending.contains(task.id))
+                        TaskActionMenu(task: task, writes: model.writes, pending: model.writes.pending.contains(task.id),
+                                       folderRemote: model.folderRemote)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -166,7 +167,7 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func actions(_ task: WorkTask) -> some View {
-        let set = taskActions(task).limited(to: TaskActionSet.implemented)
+        let set = taskActions(task, folderRemoteSupported: model.folderRemote?.supported == true).limited(to: TaskActionSet.implemented)
         let pending = model.writes.pending.contains(task.id)
         let canWrite = model.writes.writable == .supported && !pending
         let buttons = (set.primary.map { [$0] } ?? []) + set.secondaries
@@ -177,9 +178,9 @@ struct TaskDetailView: View {
                     ForEach(buttons, id: \.self) { action in
                         let enabled = canWrite || action.isRead
                         Button(role: action.isDestructive ? .destructive : nil) {
-                            perform(action, writes: model.writes, task: task)
+                            perform(action, writes: model.writes, task: task, openURL: openURL)
                         } label: {
-                            Label(action.label, systemImage: action.systemImage)
+                            Label(action.label(for: task, folderProvider: model.folderRemote?.provider), systemImage: action.systemImage)
                                 .font(.subheadline.weight(.semibold))
                         }
                         .buttonStyle(.bordered)

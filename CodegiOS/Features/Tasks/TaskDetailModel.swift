@@ -29,6 +29,10 @@ final class TaskDetailModel {
     /// Deleted elsewhere (an event, or the server no longer knows it).
     private(set) var deleted = false
     private(set) var diff: TaskDiffState?
+    /// The project's `origin`, read for a reviewed ordinary task not delivered
+    /// yet: when it is a forge, delivering is offered beside the merge.
+    private(set) var folderRemote: ForgeRemote?
+    @ObservationIgnored private var remoteRead: (reading: TaskReading, folderID: Int)?
 
     @ObservationIgnored private let capabilities: ServerCapabilities
     @ObservationIgnored private let store: WorkTaskStore
@@ -107,6 +111,7 @@ final class TaskDetailModel {
             let (e, f) = await (events, files)
             guard generation == loadGeneration, capabilities.ticket() == reading else { return }
             fetched = task
+            if task.status == .review && task.deliversToFolderRemote { loadRemote(reading, task.folderId) }
             if let e { self.events = e }
             if let f { self.files = f }
             loading = false
@@ -164,11 +169,25 @@ final class TaskDetailModel {
         guard let reading, let now = capabilities.ticket(), now.snapshot != reading.snapshot else { return }
         self.reading = nil
         fetched = nil
+        folderRemote = nil
+        remoteRead = nil
         events = []
         files = nil
         loading = true
         error = nil
         diff = nil
+    }
+
+    /// Read the project's `origin` once per reading and project.
+    private func loadRemote(_ reading: TaskReading, _ folderID: Int) {
+        if let read = remoteRead, read.reading == reading, read.folderID == folderID { return }
+        remoteRead = (reading, folderID)
+        let backend = backendFor(reading.snapshot.identity)
+        Task {
+            let remote = try? await backend.folderForgeRemote(folderID: folderID)
+            guard capabilities.ticket() == reading, remoteRead?.folderID == folderID else { return }
+            folderRemote = remote ?? nil
+        }
     }
 
     // MARK: Diff

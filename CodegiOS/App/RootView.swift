@@ -57,6 +57,10 @@ struct RootView: View {
         .environment(\.openCodegConversation, OpenConversationAction { model.open(.conversation($0)) })
         // A to-do's conversation, opened from the to-do.
         .environment(\.openTaskConversation, OpenTaskConversationAction { model.open(.taskConversation(conversationID: $0, taskID: $1)) })
+        // A to-do's page, as its `codeg://task/<id>` link opens it.
+        .environment(\.openWorkTask, OpenWorkTaskAction { id in
+            if let url = URL(string: "codeg://task/\(id)") { model.handle(url: url) }
+        })
         // The selected server's capabilities, for every screen and sheet.
         .environment(model.capabilities)
         .environment(model.events)

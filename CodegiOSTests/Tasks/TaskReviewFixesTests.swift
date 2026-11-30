@@ -1,0 +1,284 @@
+import Foundation
+import Testing
+@testable import Codeg
+
+/// Regressions for the Android P3/P4 review rounds, built in from the start
+/// here: same-round changes stop an open action, a reload keeps the desktop's
+/// images (and waits for the phone's still being prepared), a save waits for
+/// images being prepared, start all / archive all, images on a follow-up or
+/// retry, an edit of a task archived or moved since. Names follow the Android
+/// `TaskReviewFixesTest` and `TaskReviewRound2Test`.
+@MainActor
+@Suite struct TaskReviewFixesTests {
+    let server = WorkTaskServer()
+
+    private func writes() async -> TaskWrites {
+        let caps = await BoardTest.capabilities("0.50.1")
+        let server = self.server
+        return TaskWrites(capabilities: caps, backendFor: { _ in server })
+    }
+
+    private static let queued: JSONValue = .object(["delete_worktree": .bool(true), "queued_at": .string("2026-11-29T03:00:00Z")])
+    private static let picked = DescriptionBlocks.image(base64: "QUJD", mimeType: "image/png")
+
+    // MARK: 1. Same-round changes
+
+    @Test func aFollowUpIsNotSentOnceTheDesktopQueuedTheTaskForMergeInTheSameRound() async {
+        let writes = await writes()
+        var queued = TaskRunWritesTests.review
+        queued.mergeQueued = Self.queued
+        await server.set(queued)
+        writes.requestFollowUp(TaskRunWritesTests.review)
+        writes.editDialog { $0.text = "one more thing" }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_return").isEmpty)
+        #expect(writes.notices == [.changedElsewhere])
+    }
+
+    @Test func aRetryDoesNotReviveATaskArchivedAfterTheDialogOpened() async {
+        let writes = await writes()
+        let failed = TaskRunWritesTests.task(.failed)
+        var archived = failed
+        archived.archivedAt = BoardTest.date("2026-11-29T04:00:00Z")
+        await server.set(archived)
+        writes.requestRestart(failed, kind: .retry)
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_retry").isEmpty)
+    }
+
+    @Test func anActionNoLongerOnOfferForTheFreshRowIsNotSentACompleteOnceChangesAppeared() async {
+        let writes = await writes()
+        var empty = TaskRunWritesTests.review
+        empty.filesChanged = 0
+        var changed = empty
+        changed.filesChanged = 3
+        await server.set(changed)
+        writes.requestComplete(empty)
+        _ = await BoardTest.eventually { writes.dialog?.seeded == true }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_complete").isEmpty)
+        #expect(isStillOffered(.stopWaiting, TaskRunWritesTests.task(.running)))
+        #expect(isStillOffered(.cancel, TaskRunWritesTests.task(.awaitingInput)))
+        var parked = TaskRunWritesTests.review
+        parked.mergeQueued = Self.queued
+        #expect(!isStillOffered(.followUp, parked))
+    }
+
+    // MARK: Images in the editor
+
+    private static func image(_ uri: String) -> JSONValue { .object(["type": .string("image"), "uri": .string(uri)]) }
+
+    static func withImages(_ images: [JSONValue]) -> WorkTask {
+        var t = TaskRunWritesTests.task(.failed)
+        t.conversationId = nil
+        t.config = ["prompt_blocks": .array([.object(["type": .string("text"), "text": .string("see")])] + images),
+                    "display_text": .string("see")]
+        return t
+    }
+
+    @Test func aReloadReAppliesThePhonesImageChangesToTheDesktopsListAndAsksForALook() throws {
+        let opened = Self.withImages([Self.image("a"), Self.image("b")])
+        // Phone: removed b, added c. Desktop meanwhile: added d.
+        let draft = TaskDraft.forEdit(opened).with(images: [Self.image("a"), Self.image("c")])
+        let fresh = Self.withImages([Self.image("a"), Self.image("b"), Self.image("d")])
+        let rebased = draft.rebased(on: fresh)
+        #expect(rebased.images == [Self.image("a"), Self.image("d"), Self.image("c")])
+        #expect(rebased.imagesToReview)
+        #expect(rebased.problem == .imagesToReview)
+        let blocks = try rebased.imagesReviewed().updateBody(fresh: fresh, selectionFlags: true).draft.config["prompt_blocks"]?.arrayValue ?? []
+        #expect(Array(blocks.dropFirst()) == [Self.image("a"), Self.image("d"), Self.image("c")])
+        // Nothing changed elsewhere: no question.
+        #expect(!draft.rebased(on: opened).imagesToReview)
+    }
+
+    @Test func saveAndSaveAsTemplateWaitWhilePickedImagesAreBeingPrepared() async {
+        let writes = await writes()
+        writes.openNew(folderID: 3)
+        writes.updateDraft { $0.with(title: "T").with(description: "D") }
+        let gate = Gate()
+        writes.attachEditorImages(requested: 1) { await gate.wait(); return [Self.picked] }
+        #expect(writes.editor?.preparingImages == 1)
+        #expect(!writes.canSaveEditor)
+        await writes.saveEditor()
+        await writes.saveTemplate()
+        #expect(await server.sentTo("work_task_create").isEmpty)
+        #expect(await server.sentTo("work_task_template_list").isEmpty)
+        #expect(writes.editor?.problem == .imagesPreparing)
+        await gate.open()
+        _ = await BoardTest.eventually { writes.editor?.preparingImages == 0 }
+        await writes.saveEditor()
+        #expect(await server.sentTo("work_task_create").first?.contains(#""data":"QUJD""#) == true)
+    }
+
+    // MARK: Start all, archive all, note images
+
+    private static func todo(_ id: Int, folder: Int = 3, planned: Bool = false) -> WorkTask {
+        WorkTask(id: id, folderId: folder, title: "T\(id)", status: .todo,
+                 scheduledAt: planned ? BoardTest.date("2026-12-01T09:00:00Z") : nil)
+    }
+
+    @Test func startAllClaimsTheUnplannedToDosShownOnlyWhileTheProjectStillHoldsExactlyThose() async {
+        let writes = await writes()
+        let column = [Self.todo(1), Self.todo(2), Self.todo(3, planned: true)]
+        await server.set(lists: [column, column + [Self.todo(4)]])
+        await server.setStartAllCount(2)
+        writes.requestStartAll(folderID: 3, todoColumn: column)
+        #expect(writes.bulk?.tasks.map(\.id) == [1, 2])
+        await writes.confirmBulk()
+        #expect(await server.sentTo("work_task_start_all") == [#"{"folderId":3}"#])
+        #expect(writes.notices.last == .startedAll(2))
+        #expect(writes.bulk == nil)
+        // A to-do added on the desktop since: nothing is started.
+        writes.settleAll()
+        writes.requestStartAll(folderID: 3, todoColumn: column)
+        await writes.confirmBulk()
+        #expect(await server.sentTo("work_task_start_all").count == 1)
+        #expect(writes.notices.last == .changedElsewhere)
+    }
+
+    @Test func aGlobalStartAllStopsOnAToDoMovedToAnotherProjectMeanwhile() async {
+        let writes = await writes()
+        await server.set(lists: [[Self.todo(1, folder: 4)]])
+        writes.requestStartAll(folderID: nil, todoColumn: [Self.todo(1)])
+        await writes.confirmBulk()
+        #expect(await server.sentTo("work_task_start_all").isEmpty)
+        #expect(await server.sentTo("work_task_list") == ["{}"])
+    }
+
+    @Test func archiveAllArchivesTheFinishedRowsShownAndLeavesOneThatChanged() async {
+        let writes = await writes()
+        let done = WorkTask(id: 5, folderId: 3, status: .done)
+        let canceled = WorkTask(id: 6, folderId: 3, status: .canceled)
+        let deferredReview = WorkTask(id: 7, folderId: 3, status: .review, deferredAt: BoardTest.date("2026-11-29T04:00:00Z"))
+        await server.set(done)
+        // Task 6 was requeued on the desktop since: it is a to-do now.
+        var requeued = canceled
+        requeued.status = .todo
+        await server.set(requeued)
+        writes.requestArchiveAll(doneColumn: [done, canceled, deferredReview])
+        #expect(writes.bulk?.tasks.map(\.id) == [5, 6])
+        await writes.confirmBulk()
+        #expect(await server.sentTo("work_task_archive") == [#"{"archived":true,"id":5}"#])
+        #expect(writes.notices.last == .archivedAll(count: 1, skipped: 1))
+    }
+
+    @Test func aFollowUpAndARetryCarryTheirImagesAsBlocksAndWaitWhileTheyArePrepared() async {
+        let writes = await writes()
+        let review = TaskRunWritesTests.review
+        await server.set(review)
+        writes.requestFollowUp(review)
+        let gate = Gate()
+        writes.attachDialogImages(requested: 1) { await gate.wait(); return [Self.picked] }
+        #expect(writes.dialog?.canConfirm == false)
+        await gate.open()
+        _ = await BoardTest.eventually { writes.dialog?.preparing == 0 }
+        // An image alone is a follow-up (the server takes blocks without text).
+        #expect(writes.dialog?.canConfirm == true)
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_return") == [
+            #"{"blocks":[{"data":"QUJD","mime_type":"image/png","type":"image"}],"feedback":"","id":42,"intent":"revise"}"#,
+        ])
+
+        let failed = TaskRunWritesTests.task(.failed)
+        await server.set(failed)
+        writes.settleAll()
+        writes.requestRestart(failed, kind: .retry)
+        writes.attachDialogImages(requested: 1) { [Self.picked] }
+        _ = await BoardTest.eventually { writes.dialog?.images.count == 1 }
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_retry").first?.contains(#""blocks":[{"data":"QUJD","mime_type":"image/png","type":"image"}]"#) == true)
+    }
+
+    // MARK: Round 2
+
+    @Test func anEditOfATaskArchivedOrMovedSinceIsAConflictAndAReloadTakesTheNewProjectsValues() throws {
+        let editable = WorkTask(id: 42, folderId: 3, title: "T", config: ["base_branch": .string("main")], status: .todo)
+        var failed = editable
+        failed.status = .failed
+        var archived = failed
+        archived.archivedAt = BoardTest.date("2026-11-29T04:00:00Z")
+        #expect(TaskDraft.forEdit(failed).with(title: "x").conflicts(with: archived).contains(.status))
+        var moved = editable
+        moved.folderId = 4
+        moved.config = ["base_branch": .string("develop")]
+        let draft = TaskDraft.forEdit(editable).with(baseBranch: "release").with(agent: .inherit)
+        #expect(!draft.conflicts(with: moved).isEmpty)
+        // A title edit alone goes to the task where it is now.
+        #expect(TaskDraft.forEdit(editable).with(title: "x").conflicts(with: moved).isEmpty)
+        let rebased = draft.rebased(on: moved)
+        #expect(rebased.projectChangedElsewhere)
+        #expect(rebased.baseBranch == "develop")
+        #expect(rebased.agent == .untouched)
+        #expect(!rebased.touched.contains(.baseBranch))
+        // An explicit agent is the project's to keep either way.
+        let codex = AgentChoice.agent(wire: "codex", label: "Codex CLI")
+        #expect(TaskDraft.forEdit(editable).with(agent: codex).rebased(on: moved).agent == codex)
+    }
+
+    @Test func pickedImagesWaitShownWhenAReloadFindsTheDescriptionNowHoldsAReference() throws {
+        let opened = Self.withImages([])
+        let draft = TaskDraft.forEdit(opened).with(images: [Self.image("phone")])
+        var desktop = opened
+        let ref: [JSONValue] = [.object(["type": .string("text"), "text": .string("see")]),
+                                .object(["type": .string("resource_link"), "uri": .string("file:///a.kt"), "name": .string("a.kt")])]
+        desktop.config["prompt_blocks"] = .array(ref)
+        let rebased = draft.rebased(on: desktop)
+        #expect(!rebased.descriptionEditable)
+        #expect(rebased.pendingImages == [Self.image("phone")])
+        #expect(rebased.problem == .imagesPending)
+        // Discarded knowingly: the save goes ahead, the reference stays.
+        let saved = rebased.discardingPendingImages()
+        #expect(saved.problem == nil)
+        #expect(try saved.updateBody(fresh: desktop, selectionFlags: true).draft.config["prompt_blocks"] == .array(ref))
+    }
+
+    // MARK: Round 3
+
+    /// Reload waits for images still being prepared (they would land after
+    /// the rebuild); one that lands on a description a reload locked waits,
+    /// shown, with the pending ones — never in a list a save drops.
+    @Test func reloadWaitsForImagesBeingPreparedAndLateImagesOnALockedDescriptionWaitShown() async throws {
+        let writes = await writes()
+        let opened = Self.withImages([])
+        await server.set(opened)
+        writes.openEdit(opened)
+        writes.updateDraft { $0.with(title: "Renamed") }
+        let gate = Gate()
+        writes.attachEditorImages(requested: 1) { await gate.wait(); return [Self.picked] }
+        var desktop = opened
+        desktop.config["prompt_blocks"] = .array([.object(["type": .string("resource_link"), "uri": .string("file:///a.kt")])])
+        await server.set(desktop)
+        await writes.reloadEditor()
+        // Refused while the image is out: the draft is still the opened row's.
+        #expect(writes.editor?.draft.original == opened)
+        await gate.open()
+        _ = await BoardTest.eventually { writes.editor?.preparingImages == 0 }
+        #expect(writes.editor?.draft.images == [Self.picked])
+        await writes.reloadEditor()
+        #expect(writes.editor?.draft.original == desktop)
+        #expect(writes.editor?.draft.pendingImages == [Self.picked])
+        // An image picked after the lock waits with them, never into the hidden list.
+        writes.attachEditorImages(requested: 1) { [DescriptionBlocks.image(base64: "REVG", mimeType: "image/png")] }
+        _ = await BoardTest.eventually { writes.editor?.draft.pendingImages.count == 2 }
+        #expect(writes.editor?.draft.pendingImages.count == 2)
+        #expect(writes.editor?.draft.images.isEmpty == true)
+        #expect(writes.editor?.draft.problem == .imagesPending)
+    }
+}
+
+/// A gate a test opens: `wait()` returns once `open()` was called.
+actor Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+}

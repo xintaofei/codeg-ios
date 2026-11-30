@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension View {
-    /// Present `writes`' confirmation (cancel, delete, schedule) and its editor.
+    /// Present `writes`' confirmations (every board action that asks), its
+    /// bulk confirmations and its editor.
     /// Both close when the selected server changes.
     func taskWriteSheets(_ writes: TaskWrites, folders: [FolderDetail]) -> some View {
         modifier(TaskWriteSheets(writes: writes, folders: folders))
@@ -20,12 +21,31 @@ private struct TaskWriteSheets: ViewModifier {
                     .presentationDetents([.medium, .large])
                     .interactiveDismissDisabled(dialog.sending)
             }
+            .alert(bulkTitle, isPresented: Binding(
+                // Hidden while it sends (the alert's own dismissal can't drop it then).
+                get: { writes.bulk?.sending == false },
+                set: { if !$0 { writes.dismissBulk() } }
+            ), presenting: writes.bulk) { bulk in
+                Button(bulk.kind == .archiveAll ? "Archive all" : "Start all") { writes.confirmBulkInBackground() }
+                Button("Cancel", role: .cancel) { writes.dismissBulk() }
+            } message: { bulk in
+                bulk.kind == .archiveAll
+                    ? Text("Archived to-dos leave the board; show them with the Show archived filter. One that changed elsewhere since is left as it is.")
+                    : Text("Each starts as soon as its project's concurrency limit allows. A to-do planned for later keeps its time, and one added elsewhere since stops this.")
+            }
             .sheet(item: Binding(get: { writes.editor.map(EditorToken.init) }, set: { if $0 == nil { writes.dismissEditor() } })) { _ in
                 TaskEditorView(writes: writes, fallbackFolders: folders)
                     .interactiveDismissDisabled(writes.editor?.saving == true)
             }
             .onChange(of: capabilities.ticket()) { _, _ in writes.readingChanged() }
             .onChange(of: capabilities.isChecking) { _, _ in writes.readingChanged() }
+    }
+
+    private var bulkTitle: Text {
+        guard let bulk = writes.bulk else { return Text(verbatim: "") }
+        return bulk.kind == .archiveAll
+            ? Text("Archive \(bulk.tasks.count) finished to-do(s)?")
+            : Text("Start \(bulk.tasks.count) to-do(s)?")
     }
 
     /// The editor sheet's identity: the editor itself, not its every keystroke.
@@ -35,7 +55,7 @@ private struct TaskWriteSheets: ViewModifier {
     }
 }
 
-/// Cancel / delete / schedule, each asking about the row as shown.
+/// Every board confirmation, each asking about the row as shown.
 private struct TaskDialogSheet: View {
     let writes: TaskWrites
     let dialog: TaskDialog
@@ -71,10 +91,10 @@ private struct TaskDialogSheet: View {
                     if current.sending {
                         ProgressView()
                     } else {
-                        Button(role: dialog.kind == .schedule ? nil : .destructive) {
+                        Button(role: [.cancel, .cancelTask, .delete, .removeWorktree].contains(dialog.kind) ? .destructive : nil) {
                             Task { await writes.confirmDialog() }
                         } label: {
-                            Text(confirmLabel).fontWeight(.semibold)
+                            confirmLabel.fontWeight(.semibold)
                         }
                         .disabled(!writes.canConfirmDialog)
                     }
@@ -83,19 +103,43 @@ private struct TaskDialogSheet: View {
         }
     }
 
-    private var title: LocalizedStringKey {
-        switch dialog.kind {
-        case .cancel, .cancelTask: "Cancel task?"
-        case .delete: "Delete to-do?"
-        case .schedule: "Schedule start"
+    private var title: Text {
+        let d = current
+        switch d.kind {
+        case .cancel, .cancelTask: return Text("Cancel task?")
+        case .delete: return Text("Delete to-do?")
+        case .schedule: return Text("Schedule start")
+        case .retry: return Text("Retry task")
+        case .requeue: return Text("Requeue task")
+        case .followUp: return Text("Follow up")
+        case .stopWaiting: return Text("Stop waiting?")
+        case .merge: return Text("Merge task")
+        case .complete: return Text("Complete task")
+        case .removeWorktree: return Text("Delete worktree?")
+        case .deliverPr:
+            let mr = d.mergeRequests
+            if d.pushBack { return mr ? Text("Deliver back to the merge request") : Text("Deliver back to the pull request") }
+            if d.intoOpen { return mr ? Text("Update the merge request") : Text("Update the pull request") }
+            return mr ? Text("Deliver as a merge request") : Text("Deliver as a pull request")
         }
     }
 
-    private var confirmLabel: LocalizedStringKey {
-        switch dialog.kind {
-        case .cancel, .cancelTask: "Cancel task"
-        case .delete: "Delete"
-        case .schedule: "Save"
+    private var confirmLabel: Text {
+        let d = current
+        switch d.kind {
+        case .cancel, .cancelTask: return Text("Cancel task")
+        case .delete: return Text("Delete")
+        case .schedule: return Text("Save")
+        case .retry: return d.duplicate != nil ? Text("Restart anyway") : Text("Retry")
+        case .requeue: return d.duplicate != nil ? Text("Restart anyway") : Text("Requeue")
+        case .followUp: return Text("Send")
+        case .stopWaiting: return Text("Stop waiting")
+        case .merge: return d.anotherMerging ? Text("Add to merge queue") : Text("Merge")
+        case .complete: return Text("Complete")
+        case .removeWorktree: return Text("Delete worktree")
+        case .deliverPr:
+            if d.commits { return d.opensOne ? Text("Commit, push and open") : Text("Commit and push") }
+            return d.opensOne ? Text("Push and open") : Text("Push")
         }
     }
 
@@ -127,6 +171,8 @@ private struct TaskDialogSheet: View {
             }
         case .schedule:
             TaskScheduleFields(writes: writes, dialog: current)
+        default:
+            TaskAcceptFields(writes: writes, dialog: current)
         }
     }
 

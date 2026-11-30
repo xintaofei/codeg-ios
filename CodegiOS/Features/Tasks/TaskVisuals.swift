@@ -129,6 +129,17 @@ extension TaskAction {
         }
     }
 
+    /// The label on `task`: a delivery says what it does there (push back,
+    /// update, open) and what the forge calls it.
+    func label(for task: WorkTask, folderProvider: String? = nil) -> LocalizedStringKey {
+        guard self == .deliverPr else { return label }
+        let mr = task.usesMergeRequests(folderProvider: folderProvider)
+        if task.mustDeliverToPr { return mr ? "Push to the merge request" : "Push to the pull request" }
+        if task.deliversIntoOpenPr { return mr ? "Update merge request" : "Update pull request" }
+        // Not "Open pull request": that key is the done task's link (打开 PR, not 创建 PR).
+        return mr ? "Create merge request" : "Create pull request"
+    }
+
     var isDestructive: Bool { self == .delete || self == .removeWorktree || self == .cancel || self == .cancelTask }
 }
 
@@ -177,6 +188,19 @@ extension TaskNotice {
         case .conversationStarting: Text("The task is starting — try again once it is running")
         case .noConversation: Text("No conversation to open right now")
         case .failed(let message): Text(verbatim: message)
+        case .mergeQueued: Text("Added to the merge queue — it starts as soon as the current merge finishes.")
+        case .startedAll(let count): Text("Started \(count) to-do(s)")
+        case .archivedAll(let count, let skipped):
+            skipped > 0
+                ? Text("Archived \(count) to-do(s).") + Text(verbatim: " ") + Text("\(skipped) had changed elsewhere and were left as they are.")
+                : Text("Archived \(count) to-do(s).")
+        case .createdFromMessage(let title): Text("To-do created: \(title)")
+        case .delivered(_, let pushBack, let intoOpen, let mr):
+            if pushBack || intoOpen {
+                mr ? Text("Pushed to the merge request") : Text("Pushed to the pull request")
+            } else {
+                mr ? Text("Merge request opened") : Text("Pull request opened")
+            }
         }
     }
 }
@@ -290,6 +314,24 @@ extension EnvironmentValues {
     var openTaskConversation: OpenTaskConversationAction? {
         get { self[OpenTaskConversationKey.self] }
         set { self[OpenTaskConversationKey.self] = newValue }
+    }
+}
+
+/// Opens a to-do's page from anywhere (a to-do made from a forge item, the
+/// live one already handling it), the way a `codeg://task/<id>` link does.
+struct OpenWorkTaskAction {
+    let open: (_ taskID: Int) -> Void
+    func callAsFunction(_ taskID: Int) { open(taskID) }
+}
+
+private struct OpenWorkTaskKey: EnvironmentKey {
+    static let defaultValue: OpenWorkTaskAction? = nil
+}
+
+extension EnvironmentValues {
+    var openWorkTask: OpenWorkTaskAction? {
+        get { self[OpenWorkTaskKey.self] }
+        set { self[OpenWorkTaskKey.self] = newValue }
     }
 }
 

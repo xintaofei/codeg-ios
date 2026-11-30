@@ -10,6 +10,7 @@ struct TaskBoardView: View {
     @Environment(ServerCapabilities.self) private var capabilities
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openTaskConversation) private var openTaskConversation
+    @Environment(\.openWorkTask) private var openWorkTask
     @Environment(\.locale) private var locale
 
     init(store: WorkTaskStore, capabilities: ServerCapabilities, fixedFolderID: Int? = nil) {
@@ -39,6 +40,22 @@ struct TaskBoardView: View {
         .onChange(of: capabilities.identity) { _, _ in model.loadFilter() }
         .taskWriteSheets(model.writes, folders: model.folders)
         .taskNotices(model.writes)
+        .sheet(isPresented: Binding(get: { model.settings.state != nil }, set: { if !$0 { model.settings.dismiss() } })) {
+            TaskSettingsView(editor: model.settings,
+                             folderName: model.settings.state.flatMap { $0.folderID == globalTaskSettings ? nil : model.store.folderNames[$0.folderID] })
+                .interactiveDismissDisabled(model.settings.state?.saving == true)
+        }
+        .sheet(isPresented: Binding(get: { model.forge.state != nil }, set: { if !$0 { model.forge.dismiss() } })) {
+            ForgeCreateView(creator: model.forge, folders: model.folders) { id in openWorkTask?(id) }
+                .interactiveDismissDisabled(model.forge.state?.trigger?.creating == true)
+        }
+        .onChange(of: capabilities.ticket()) { _, _ in
+            model.settings.readingChanged()
+            model.forge.readingChanged()
+        }
+        .onChange(of: model.forge.created) { _, _ in
+            while let id = model.forge.takeCreated() { openWorkTask?(id) }
+        }
         .onChange(of: model.writes.navigations, initial: true) { _, _ in
             while let nav = model.writes.takeNavigation() {
                 if case .openConversation(let conversation, let task) = nav { openTaskConversation?(conversation, task) }
@@ -69,10 +86,26 @@ struct TaskBoardView: View {
             if model.fixedFolderID == nil { folderMenu }
             filterMenu
             Button {
-                model.writes.openNew(folderID: model.newTaskFolder)
+                Task { await model.settings.open(folderID: model.settingsFolder) }
+            } label: {
+                Image(systemName: "gearshape").foregroundStyle(Theme.textSecondary)
+            }
+            .disabled(model.writable != .supported)
+            .accessibilityLabel("Task settings")
+            Menu {
+                Button("New to-do", systemImage: "square.and.pencil") {
+                    model.writes.openNew(folderID: model.newTaskFolder)
+                }
+                if let folder = model.newTaskFolder {
+                    Button("From an issue or pull request", systemImage: "number") {
+                        Task { await model.forge.open(folderID: folder) }
+                    }
+                }
             } label: {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
+            } primaryAction: {
+                model.writes.openNew(folderID: model.newTaskFolder)
             }
             .disabled(model.writable != .supported)
             .tint(Theme.accent)
@@ -231,63 +264,113 @@ struct TaskBoardView: View {
         let pending = model.writes.pending
         let ranks = model.mergeRanks
         let reorder = column == .todo && view.reorderable && model.writable == .supported
-        return ScrollView {
-            LazyVStack(spacing: 8) {
-                if rows.isEmpty {
-                    Text(model.query.trimmingCharacters(in: .whitespaces).isEmpty ? column.emptyText : "No matches")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(24)
+        return List {
+            if let bulk = bulkAction(column) {
+                Button {
+                    if column == .todo { model.requestStartAll() } else { model.requestArchiveAll() }
+                } label: {
+                    Label(bulk, systemImage: column == .todo ? "play.fill" : "archivebox")
+                        .font(.subheadline.weight(.semibold))
                 }
-                ForEach(rows) { task in
-                    let folderRows = reorder ? rows.filter { $0.folderId == task.folderId } : []
-                    let index = folderRows.firstIndex { $0.id == task.id }
-                    NavigationLink(value: Route.workTask(task.id)) {
-                        TaskCardView(
-                            task: task,
-                            folderName: showFolder ? names[task.folderId] : nil,
-                            mergeRank: ranks[task.id],
-                            pending: pending.contains(task.id)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        TaskActionMenu(task: task, writes: model.writes, pending: pending.contains(task.id))
-                        if reorder, let index {
-                            Divider()
-                            // The column as this menu shows it, not as it reads by the tap.
-                            Button("Move up", systemImage: "arrow.up") { Task { await model.move(task, by: -1, shown: rows) } }
-                                .disabled(index == 0 || pending.contains(task.id))
-                            Button("Move down", systemImage: "arrow.down") { Task { await model.move(task, by: 1, shown: rows) } }
-                                .disabled(index >= folderRows.count - 1 || pending.contains(task.id))
-                        }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
+                .disabled(model.writable != .supported)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: sizeClass == .regular ? 0 : 16, bottom: 4, trailing: 16))
+            }
+            if rows.isEmpty {
+                Text(model.query.trimmingCharacters(in: .whitespaces).isEmpty ? column.emptyText : "No matches")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            ForEach(rows) { task in
+                let folderRows = reorder ? rows.filter { $0.folderId == task.folderId } : []
+                let index = folderRows.firstIndex { $0.id == task.id }
+                let isPending = pending.contains(task.id)
+                let swipes = taskSwipeActions(taskActions(task).limited(to: TaskActionSet.implemented))
+                TaskCardView(
+                    task: task,
+                    folderName: showFolder ? names[task.folderId] : nil,
+                    mergeRank: ranks[task.id],
+                    pending: isPending
+                )
+                // The page opens from the whole card, without a list row's chevron.
+                .background(NavigationLink(value: Route.workTask(task.id)) { EmptyView() }.opacity(0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: sizeClass == .regular ? 0 : 16, bottom: 4, trailing: sizeClass == .regular ? 0 : 16))
+                // A swipe only reveals the action: the tap runs it, and one that asks still asks.
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if let action = swipes.trailing { swipeButton(action, task, pending: isPending) }
+                }
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    if let action = swipes.leading { swipeButton(action, task, pending: isPending) }
+                }
+                .contextMenu {
+                    TaskActionMenu(task: task, writes: model.writes, pending: isPending)
+                    if reorder, let index {
+                        Divider()
+                        // The column as this menu shows it, not as it reads by the tap.
+                        Button("Move up", systemImage: "arrow.up") { Task { await model.move(task, by: -1, shown: rows) } }
+                            .disabled(index == 0 || isPending)
+                        Button("Move down", systemImage: "arrow.down") { Task { await model.move(task, by: 1, shown: rows) } }
+                            .disabled(index >= folderRows.count - 1 || isPending)
                     }
                 }
             }
-            .padding(.horizontal, sizeClass == .regular ? 0 : 16)
-            .padding(.vertical, 8)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
         .refreshable { model.refresh() }
+    }
+
+    /// "Start all" over the to-do column, "Archive all" over Done — when there is anything to take.
+    private func bulkAction(_ column: BoardColumn) -> LocalizedStringKey? {
+        switch column {
+        case .todo: model.offersStartAll ? "Start all" : nil
+        case .done: model.offersArchiveAll ? "Archive all" : nil
+        default: nil
+        }
+    }
+
+    private func swipeButton(_ action: TaskAction, _ task: WorkTask, pending: Bool) -> some View {
+        let enabled = (model.writes.writable == .supported && !pending) || action.isRead
+        return Button {
+            perform(action, writes: model.writes, task: task)
+        } label: {
+            Label(action.label(for: task), systemImage: action.systemImage)
+        }
+        .tint(action.isDestructive ? Theme.danger : action == .archive || action == .defer ? Theme.textSecondary : Theme.accent)
+        .disabled(!enabled)
     }
 }
 
 /// The actions this build offers for `task`, in the state machine's order.
 /// Writes are off while the version is unconfirmed or a write of this task is
-/// out; opening the conversation never is.
+/// out; opening the conversation or the pull request never is.
 struct TaskActionMenu: View {
     let task: WorkTask
     let writes: TaskWrites
     let pending: Bool
+    /// The project's `origin` is a forge (the task page reads it): an ordinary
+    /// reviewed task can be delivered too.
+    var folderRemote: ForgeRemote?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let set = taskActions(task).limited(to: TaskActionSet.implemented)
+        let set = taskActions(task, folderRemoteSupported: folderRemote?.supported == true).limited(to: TaskActionSet.implemented)
         let canWrite = writes.writable == .supported && !pending
         ForEach(set.all, id: \.self) { action in
             Button(role: action == .delete ? .destructive : nil) {
-                perform(action, writes: writes, task: task)
+                perform(action, writes: writes, task: task, openURL: openURL)
             } label: {
-                Label(action.label, systemImage: action.systemImage)
+                Label(action.label(for: task, folderProvider: folderRemote?.provider), systemImage: action.systemImage)
             }
             .disabled(!(canWrite || action.isRead))
         }
@@ -295,9 +378,10 @@ struct TaskActionMenu: View {
 }
 
 /// Run one action of `task`: a confirmation for the ones that ask, the editor
-/// for an edit, the request itself for a start, the conversation for a read.
+/// for an edit, the request itself for a one-tap one (still after a re-read),
+/// the conversation or the pull request for a read.
 @MainActor
-func perform(_ action: TaskAction, writes: TaskWrites, task: WorkTask) {
+func perform(_ action: TaskAction, writes: TaskWrites, task: WorkTask, openURL: OpenURLAction? = nil) {
     switch action {
     case .start: Task { await writes.start(task) }
     case .edit: writes.openEdit(task)
@@ -306,6 +390,17 @@ func perform(_ action: TaskAction, writes: TaskWrites, task: WorkTask) {
     case .cancelTask: writes.requestCancel(task, spelledOut: true)
     case .delete: writes.requestDelete(task)
     case .respond, .viewSession: Task { await writes.openConversation(task) }
-    default: break
+    case .retry: writes.requestRestart(task, kind: .retry)
+    case .requeue: writes.requestRestart(task, kind: .requeue)
+    case .followUp: writes.requestFollowUp(task)
+    case .stopWaiting: writes.requestStopWaiting(task)
+    case .merge: writes.requestMerge(task)
+    case .complete: writes.requestComplete(task)
+    case .deliverPr: writes.requestDeliver(task)
+    case .removeWorktree: writes.requestRemoveWorktree(task)
+    case .archive, .unarchive, .defer, .undefer, .unqueueMerge, .retryCleanup:
+        Task { await writes.act(task, action) }
+    case .openPr:
+        if let url = task.pullRequestURL.flatMap(URL.init(string:)) { openURL?(url) }
     }
 }

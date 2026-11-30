@@ -467,21 +467,21 @@ import Testing
 
     // MARK: Review fixes
 
-    /// Review fix 1, end to end: applying a template in the editor of an
-    /// attachment-only to-do sends its attachments back untouched.
-    @Test func aTemplateAppliedToAnAttachmentOnlyToDoSavesItsAttachments() async throws {
+    /// Review fix 1, end to end: applying a template in the editor of a to-do
+    /// whose description holds a reference sends its blocks back untouched.
+    @Test func aTemplateAppliedToAToDoWithReferencesSavesItsReferences() async throws {
         let caps = await BoardTest.capabilities("0.50.1")
         let writes = writes(caps)
         var shot = try editable
-        let image = JSONValue.object(["type": .string("image"), "uri": .string("upload://1")])
-        shot.config["prompt_blocks"] = .array([image])
+        let ref = JSONValue.object(["type": .string("resource_link"), "uri": .string("file:///a.kt"), "name": .string("a.kt")])
+        shot.config["prompt_blocks"] = .array([ref])
         shot.config["display_text"] = .string("")
         await server.set(shot)
         writes.openEdit(shot)
         writes.applyTemplate(WorkTaskTemplate(id: 1, name: "Lint", title: "Run lint", config: ["display_text": .string("pnpm lint")]))
         await writes.saveEditor()
         let body = try #require(await server.sentTo("work_task_update").first)
-        #expect(body.contains(#""prompt_blocks":[{"type":"image","uri":"upload://1"}]"#))
+        #expect(body.contains(#""prompt_blocks":[{"name":"a.kt","type":"resource_link","uri":"file:///a.kt"}]"#))
         #expect(body.contains(#""title":"Run lint""#))
         #expect(!body.contains("pnpm lint"))
     }

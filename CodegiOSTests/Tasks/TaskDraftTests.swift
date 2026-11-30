@@ -56,7 +56,7 @@ import Testing
         #expect(config["label_snapshot"] == opened.config["label_snapshot"])
     }
 
-    @Test func aDescriptionWithAttachmentsIsReadOnlyAndItsBlocksGoBackVerbatim() throws {
+    @Test func aDescriptionWithReferencesIsReadOnlyAndItsBlocksGoBackVerbatim() throws {
         var withRef = try opened
         let blocks: [JSONValue] = [
             .object(["type": .string("text"), "text": .string("see")]),
@@ -167,6 +167,66 @@ import Testing
         #expect(TaskDraft.forEdit(v046).baseBranchEditable)
     }
 
+    private static func image(_ uri: String) -> JSONValue { .object(["type": .string("image"), "uri": .string(uri)]) }
+
+    private var withImage: WorkTask {
+        get throws {
+            var t = try opened
+            t.config["prompt_blocks"] = .array([.object(["type": .string("text"), "text": .string("see")]), Self.image("upload://1")])
+            t.config["display_text"] = .string("see")
+            return t
+        }
+    }
+
+    @Test func aDescriptionWithImagesIsEditedHereTheTextReplacedTheImagesKeptAddedOrRemoved() throws {
+        let withImage = try withImage
+        let draft = TaskDraft.forEdit(withImage)
+        #expect(draft.descriptionEditable)
+        #expect(draft.images == [Self.image("upload://1")])
+        // Only the text: the stored image stays, after the new prose.
+        let text = try draft.with(description: "look here").updateBody(fresh: withImage, selectionFlags: true).draft.config
+        #expect(text["prompt_blocks"] == .array([.object(["type": .string("text"), "text": .string("look here")]), Self.image("upload://1")]))
+        // A picked image goes after the stored one, as its own block; the text is untouched.
+        let picked = DescriptionBlocks.image(base64: "QUJD", mimeType: "image/png")
+        let added = try draft.with(images: draft.images + [picked]).updateBody(fresh: withImage, selectionFlags: true).draft.config
+        #expect(added["prompt_blocks"] == .array([.object(["type": .string("text"), "text": .string("see")]), Self.image("upload://1"), picked]))
+        #expect(added["display_text"] == .string("see"))
+        // Removing the only image leaves plain text.
+        let removed = try draft.with(images: []).updateBody(fresh: withImage, selectionFlags: true).draft.config
+        #expect(removed["prompt_blocks"] == .array([.object(["type": .string("text"), "text": .string("see")])]))
+        // An image-only brief has no empty text block in front, and is a brief.
+        let only = try draft.with(description: "").updateBody(fresh: withImage, selectionFlags: true).draft.config
+        #expect(only["prompt_blocks"] == .array([Self.image("upload://1")]))
+        #expect(draft.with(description: "").problem == nil)
+        #expect(draft.with(description: "").with(images: []).problem == .description)
+    }
+
+    @Test func anImageChangeOverADescriptionTheDesktopChangedSinceStopsTheSaveAndAReloadKeepsTheDesktopsImages() throws {
+        let withImage = try withImage
+        var desktop = withImage
+        desktop.config["prompt_blocks"] = .array((withImage.promptBlocks ?? []) + [Self.image("upload://2")])
+        let draft = TaskDraft.forEdit(withImage).with(description: "phone text")
+        do {
+            _ = try draft.updateBody(fresh: desktop, selectionFlags: true)
+            Issue.record("expected a conflict")
+        } catch let error as TaskChangedElsewhere {
+            #expect(error.fields.contains(.editedFields))
+        }
+        // The text carries over knowingly; the image set the phone didn't touch is the desktop's.
+        let blocks = try draft.rebased(on: desktop).updateBody(fresh: desktop, selectionFlags: true).draft.config["prompt_blocks"]?.arrayValue ?? []
+        #expect(blocks.first?["text"]?.stringValue == "phone text")
+        #expect(Array(blocks.dropFirst()) == [Self.image("upload://1"), Self.image("upload://2")])
+    }
+
+    @Test func aTemplateWithImagesBringsThemAsTheDescriptionsImages() throws {
+        let template = WorkTaskTemplate(id: 1, name: "Shot", title: "Fix the layout",
+                                        config: ["display_text": .string("like this"), "prompt_blocks": .array(try withImage.promptBlocks ?? [])])
+        let d = TaskDraft.forNew(folderID: 3).with(template: template)
+        #expect(d.templateBlocks == nil)
+        #expect(d.images == [Self.image("upload://1")])
+        #expect(try d.createBody().config["prompt_blocks"] == .array([.object(["type": .string("text"), "text": .string("like this")]), Self.image("upload://1")]))
+    }
+
     /// Review item 6.
     @Test func anAttachmentOnlyTaskCanBeEditedItsBlocksKept() throws {
         var shot = try opened
@@ -180,8 +240,14 @@ import Testing
         #expect(TaskDraft.forEdit(try opened).with(description: "  ").problem == .description)
     }
 
-    /// Review item 7.
-    @Test func reloadAfterAConflictRebuildsOnTheFreshRowADescriptionThatGainedAnAttachmentIsLeftAlone() throws {
+    private static let reference: [JSONValue] = [
+        .object(["type": .string("text"), "text": .string("see")]),
+        .object(["type": .string("resource_link"), "uri": .string("file:///a.kt"), "name": .string("a.kt")]),
+    ]
+
+    /// Review item 7 (Android `reload after a conflict rebuilds on the fresh
+    /// row - the desktop's new image and reference stay`).
+    @Test func reloadAfterAConflictRebuildsOnTheFreshRowTheDesktopsNewImageAndReferenceStay() throws {
         let opened = try opened
         let draft = TaskDraft.forEdit(opened).with(title: "Phone title").with(description: "phone text")
         var fresh = opened
@@ -189,40 +255,44 @@ import Testing
         fresh.config["prompt_blocks"] = .array(Self.imageOnly)
         let rebased = draft.rebased(on: fresh)
         #expect(rebased.original == fresh)
-        #expect(!rebased.descriptionEditable)
-        #expect(!rebased.touched.contains(.description))
         #expect(rebased.title == "Phone title")
         let body = try rebased.updateBody(fresh: fresh, selectionFlags: true)
-        #expect(body.draft.config["prompt_blocks"] == .array(Self.imageOnly))
+        // The phone's text over the desktop's new image, which stays.
+        #expect(body.draft.config["prompt_blocks"]?.arrayValue?.last == Self.imageOnly[0])
         #expect(body.draft.title == "Phone title")
+        // A description that gained a reference is left as the server has it.
+        var withRef = opened
+        withRef.title = "Desktop title"
+        withRef.config["prompt_blocks"] = .array(Self.reference)
+        let locked = draft.rebased(on: withRef)
+        #expect(!locked.descriptionEditable)
+        #expect(!locked.touched.contains(.description))
+        #expect(try locked.updateBody(fresh: withRef, selectionFlags: true).draft.config["prompt_blocks"] == .array(Self.reference))
         // A description still plain text keeps the phone's edit.
         var plain = opened
         plain.title = "Desktop title"
         #expect(try draft.rebased(on: plain).updateBody(fresh: plain, selectionFlags: true).draft.config["display_text"] == .string("phone text"))
     }
 
-    /// Review fix 1: a template over a locked description brings its title
-    /// only — the stored attachments are never replaced.
-    @Test func aTemplateOverAnAttachmentOnlyDescriptionKeepsTheAttachments() throws {
-        var shot = try opened
-        shot.config["prompt_blocks"] = .array(Self.imageOnly)
-        shot.config["display_text"] = .string("")
-        let template = WorkTaskTemplate(id: 1, name: "Lint", title: "Run lint", config: ["display_text": .string("pnpm lint")])
-        let draft = TaskDraft.forEdit(shot).with(template: template)
+    /// Review fix 1 / Android round 2 item 5: a template over a description
+    /// with references brings its title only, and the builder never rewrites one.
+    @Test func aTemplateBringsOnlyItsTitleOntoADescriptionWithReferencesAndTheBuilderNeverRewritesOne() throws {
+        var task = try opened
+        task.config["prompt_blocks"] = .array(Self.reference)
+        task.config["display_text"] = .string("see")
+        let template = WorkTaskTemplate(id: 1, name: "Lint", title: "Run lint",
+                                        config: ["display_text": .string("pnpm lint"), "prompt_blocks": .array([.object(["type": .string("text"), "text": .string("pnpm lint")])])])
+        let draft = TaskDraft.forEdit(task).with(template: template)
         #expect(draft.descriptionLocked)
         #expect(draft.title == "Run lint")
-        #expect(draft.description == "")
         #expect(!draft.touched.contains(.description))
         #expect(draft.with(description: "typed") == draft)
-        let body = try draft.updateBody(fresh: shot, selectionFlags: true)
-        #expect(body.draft.config["prompt_blocks"] == .array(Self.imageOnly))
-        #expect(body.draft.config["display_text"] == .string(""))
-        // Even a draft that claims a description edit can't replace locked blocks.
-        var forced = TaskDraft.forEdit(shot)
+        #expect(try draft.updateBody(fresh: task, selectionFlags: true).draft.config["prompt_blocks"] == .array(Self.reference))
+        // Even a draft that claims a description edit can't rewrite it.
+        var forced = TaskDraft.forEdit(task)
         forced.description = "plain"
         forced.touched.insert(.description)
-        let forcedBody = try forced.updateBody(fresh: shot, selectionFlags: true)
-        #expect(forcedBody.draft.config["prompt_blocks"] == .array(Self.imageOnly))
+        #expect(try forced.updateBody(fresh: task, selectionFlags: true).draft.config["prompt_blocks"] == .array(Self.reference))
     }
 
     /// Review fix 4: a branch (or "inherit project settings") picked for one

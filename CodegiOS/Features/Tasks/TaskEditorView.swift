@@ -24,6 +24,15 @@ struct TaskEditorView: View {
                         TaskTemplatePicker(writes: writes)
                             .presentationDetents([.medium, .large])
                     }
+                    .alert(templateAlertTitle(state.templateConfirm), isPresented: Binding(
+                        get: { writes.editor?.templateConfirm != nil && !showTemplates },
+                        set: { if !$0 { writes.dismissTemplateConfirm() } }
+                    ), presenting: state.templateConfirm) { confirm in
+                        Button(confirmLabel(confirm), role: .destructive) { writes.confirmTemplateInBackground() }
+                        Button("Cancel", role: .cancel) { writes.dismissTemplateConfirm() }
+                    } message: { confirm in
+                        templateAlertMessage(confirm)
+                    }
             }
         }
     }
@@ -79,25 +88,46 @@ struct TaskEditorView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(verbatim: draft.description.isEmpty ? "—" : draft.description)
                                     .foregroundStyle(Theme.textSecondary)
-                                Text("This description has attachments or references — edit it on the desktop")
+                                Text("This description has references or embedded files — edit it on the desktop")
                                     .font(.caption)
                                     .foregroundStyle(Theme.textTertiary)
                             }
                         }
                     }
-                    // A template replaces the description, which a locked one never is.
-                    if !draft.descriptionLocked {
+                    if draft.descriptionEditable {
                         Divider().padding(.leading, 16)
-                        Button {
-                            showTemplates = true
-                            Task { await writes.loadTemplates() }
-                        } label: {
-                            Label("Templates", systemImage: "doc.on.doc")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
+                        images(state)
+                    }
+                    Divider().padding(.leading, 16)
+                    HStack(spacing: 16) {
+                        // A template replaces the description, which a locked one never is.
+                        if !draft.descriptionLocked {
+                            Button {
+                                showTemplates = true
+                                Task { await writes.loadTemplates() }
+                            } label: {
+                                Label("Templates", systemImage: "doc.on.doc")
+                            }
                         }
-                        .tint(Theme.accent)
+                        Button {
+                            Task { await writes.saveTemplate() }
+                        } label: {
+                            Label("Save as template", systemImage: "square.and.arrow.down")
+                        }
+                        .disabled(state.templateBusy || state.preparingImages > 0 || writes.writable != .supported)
+                        if state.templateBusy { ProgressView().controlSize(.small) }
+                        Spacer()
+                    }
+                    .font(.subheadline)
+                    .tint(Theme.accent)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    if let error = state.templateError {
+                        Text(verbatim: error)
+                            .font(.caption)
+                            .foregroundStyle(Theme.danger)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 10)
                     }
                 }
 
@@ -175,7 +205,8 @@ struct TaskEditorView: View {
                 Button("Reload") { Task { await writes.reloadEditor() } }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
-                    .disabled(state.saving)
+                    // Images still being prepared would land after the rebuild.
+                    .disabled(state.saving || state.preparingImages > 0)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -190,10 +221,89 @@ struct TaskEditorView: View {
                 .font(.subheadline)
                 .foregroundStyle(Theme.warning)
         }
+        if !state.draft.pendingImages.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("The description now holds references or embedded files, so it is edited on the desktop — the images you picked here were not added. Discard them to save your other changes.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                TaskImageStrip(images: state.draft.pendingImages)
+                Button("Discard these images", role: .destructive) {
+                    writes.updateDraft { $0.discardingPendingImages() }
+                }
+                .disabled(state.saving)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        }
+        if state.draft.imagesToReview {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Images were changed here and elsewhere; both changes are combined below. Check them before saving.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                TaskImageStrip(images: state.draft.images)
+                Button("Looks right") { writes.updateDraft { $0.imagesReviewed() } }
+                    .buttonStyle(.bordered)
+                    .disabled(state.saving)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        }
         if let problem = state.problem {
             Text(problem.text)
                 .font(.subheadline)
                 .foregroundStyle(Theme.danger)
+        }
+    }
+
+    /// The description's images: the stored ones, then any picked here.
+    private func images(_ state: TaskEditorState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !state.draft.images.isEmpty {
+                TaskImageStrip(images: state.draft.images) { index in
+                    writes.updateDraft { draft in
+                        var images = draft.images
+                        if images.indices.contains(index) { images.remove(at: index) }
+                        return draft.with(images: images)
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                TaskImagePickerButton(remaining: AttachmentPrep.maxCount - state.draft.images.count) { requested, prepare in
+                    writes.attachEditorImages(requested: requested, prepare: prepare)
+                }
+                if state.preparingImages > 0 {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing images…").font(.caption).foregroundStyle(Theme.textTertiary)
+                }
+            }
+            if state.imagesTrimmed {
+                Text("Some images were left out: a to-do takes at most 10 images and about 1.3 MB of new ones.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func templateAlertTitle(_ confirm: TemplateConfirm?) -> LocalizedStringKey {
+        if case .overwrite = confirm { return "Replace template?" }
+        return "Delete template?"
+    }
+
+    private func confirmLabel(_ confirm: TemplateConfirm) -> LocalizedStringKey {
+        if case .overwrite = confirm { return "Replace" }
+        return "Delete"
+    }
+
+    private func templateAlertMessage(_ confirm: TemplateConfirm) -> Text {
+        switch confirm {
+        case .overwrite(let t):
+            Text("A template named “\(t.name)” already exists. Saving replaces it with this to-do's title and description.")
+        case .delete(let t):
+            Text("“\(t.name)” will be deleted. To-dos already made from it are not affected.")
         }
     }
 
@@ -231,6 +341,9 @@ extension DraftProblem {
         case .description: "Task description is required"
         case .folder: "Select a folder"
         case .folderGone: "This project is no longer on the server — pick another"
+        case .imagesToReview: "Images were changed here and elsewhere; both changes are combined below. Check them before saving."
+        case .imagesPending: "The description now holds references or embedded files, so it is edited on the desktop — the images you picked here were not added. Discard them to save your other changes."
+        case .imagesPreparing: "Preparing images…"
         }
     }
 }
@@ -260,6 +373,16 @@ private struct TaskTemplatePicker: View {
                                 }
                             }
                             .tint(Theme.textPrimary)
+                            .swipeActions {
+                                Button("Delete template", systemImage: "trash", role: .destructive) {
+                                    writes.requestDeleteTemplate(template)
+                                }
+                            }
+                            .contextMenu {
+                                Button("Delete template", systemImage: "trash", role: .destructive) {
+                                    writes.requestDeleteTemplate(template)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -268,6 +391,16 @@ private struct TaskTemplatePicker: View {
             }
             .navigationTitle("Templates")
             .navigationBarTitleDisplayMode(.inline)
+            // Asked here while the list is up (the editor asks once it is closed).
+            .alert("Delete template?", isPresented: Binding(
+                get: { if case .delete = writes.editor?.templateConfirm { true } else { false } },
+                set: { if !$0 { writes.dismissTemplateConfirm() } }
+            ), presenting: writes.editor?.templateConfirm) { confirm in
+                Button("Delete", role: .destructive) { writes.confirmTemplateInBackground() }
+                Button("Cancel", role: .cancel) { writes.dismissTemplateConfirm() }
+            } message: { confirm in
+                Text("“\(confirm.template.name)” will be deleted. To-dos already made from it are not affected.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
