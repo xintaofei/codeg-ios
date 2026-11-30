@@ -129,8 +129,12 @@ private actor ProvidersServer: ModelProvidersBackend {
         #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "https://api.openai.com/v1", typedKey: "") == nil)
         #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "https://gw.example/v1/extra", typedKey: "") == nil)
         #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "", typedKey: "") == nil)
-        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: " HTTPS://gw.example/v1// ", typedKey: "")
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: " HTTPS://GW.example/v1// ", typedKey: "")
             == .provider(id: 7, apiKey: nil))
+        // Only scheme and host ignore case: the path and query are as written.
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: saved, url: "https://gw.example/V1", typedKey: "") == nil)
+        #expect(ProviderEditing.keySource(editing: 7, savedUrls: ["https://gw.example/v1?Region=EU"],
+                                          url: "https://gw.example/v1?region=eu", typedKey: "") == nil)
         // Picking a template replaces the rows with the vendor's URLs.
         let openai = try #require(ProviderPreset.find("openai"))
         let listing = try #require(ProviderEditing.listingEndpoint(openai.endpoints))
@@ -145,15 +149,36 @@ private actor ProvidersServer: ModelProvidersBackend {
     }
 
     @Test func fetchedModelsKeepWhatTheProviderSaid() async throws {
-        let server = ProvidersServer([])
+        let server = ProvidersServer([Self.provider(7, "GW", endpoints: [.openaiChat])])
         let model = ModelProvidersSettingsModel(backend: server, capabilities: nil)
         let list = try await model.fetchModels(ProviderEditing.modelsBody(
-            endpoint: ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/v1"), keySource: .provider(id: 7, apiKey: nil)))
+            endpoint: ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/openai_chat"), keySource: .provider(id: 7, apiKey: nil)))
         #expect(await server.listed.count == 1)
         let fetched = list.models.map(ProviderEditing.entry)
         let entries = ProviderEditing.entries(["kimi-k3", "glm-5.2", "mine", "glm-5.2", " "], known: fetched)
         #expect(try Self.encode(entries)
             == #"[{"id":"kimi-k3"},{"contextWindow":200000,"id":"glm-5.2","name":"GLM 5.2"},{"id":"mine"}]"#)
+    }
+
+    /// The server resolves the CURRENT key by id: if the desktop moved the
+    /// provider (new URL and key) after this form was read, the new key must
+    /// not go to the old address — re-checked against the row as it is now.
+    @Test func aSavedKeyFetchIsCheckedAgainstTheRowAsItIsNow() async throws {
+        let server = ProvidersServer([Self.provider(7, "GW", endpoints: [.openaiChat])])
+        let model = ModelProvidersSettingsModel(backend: server, capabilities: nil)
+        let body = ProviderEditing.modelsBody(endpoint: ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/openai_chat"),
+                                              keySource: .provider(id: 7, apiKey: nil))
+        let moved = ModelProviderInfo(id: 7, name: "GW", schema: .v2,
+                                      endpoints: [ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://new.example/v1")])
+        await server.set([moved])
+        await #expect(throws: ProviderFetchKeyError.addressChanged) { try await model.fetchModels(body) }
+        await server.set([])
+        await #expect(throws: ProviderFetchKeyError.providerGone) { try await model.fetchModels(body) }
+        #expect(await server.listed.isEmpty)
+        // A typed key isn't the saved one: no check needed.
+        _ = try await model.fetchModels(ProviderEditing.modelsBody(
+            endpoint: ProviderEndpoint(protocol: .openaiChat, baseUrl: "https://gw/openai_chat"), keySource: .inline(apiKey: "k")))
+        #expect(await server.listed.count == 1)
     }
 
     // MARK: The list
@@ -246,18 +271,29 @@ private actor ProvidersServer: ModelProvidersBackend {
                                        legacyApiUrl: "https://gw.example/anthropic")
         let request = try #require(ModelProviderEditorSheet.fetchRequest(
             editing: claude, agentType: .claudeCode, apiUrl: "https://gw.example/anthropic/", apiKey: ""))
+        // Claude Code sends the key as a bearer (ANTHROPIC_AUTH_TOKEN): asked the same way.
         #expect(try Self.encode(request)
-            == #"{"params":{"baseUrl":"https://gw.example/anthropic/","keySource":{"kind":"provider","providerId":3},"protocol":"anthropic"}}"#)
+            == #"{"params":{"baseUrl":"https://gw.example/anthropic/","keyHeader":"bearer","keySource":{"kind":"provider","providerId":3},"protocol":"anthropic"}}"#)
         // Another address: the saved key stays home; a typed key goes inline.
         #expect(ModelProviderEditorSheet.fetchRequest(editing: claude, agentType: .claudeCode,
                                                       apiUrl: "https://evil.example", apiKey: "") == nil)
         let typed = try #require(ModelProviderEditorSheet.fetchRequest(
             editing: claude, agentType: .claudeCode, apiUrl: "https://evil.example", apiKey: "sk-1"))
         #expect(try Self.encode(typed).contains(#""keySource":{"apiKey":"sk-1","kind":"inline"}"#))
-        // Codex lists over OpenAI's protocol.
+        // Codex lists over OpenAI's protocol, with its usual header.
         let codex = ModelProviderInfo(id: 4, name: "C", schema: .v1, legacyAgentType: .codex, legacyApiUrl: "https://o/v1")
-        #expect(try Self.encode(try #require(ModelProviderEditorSheet.fetchRequest(
-            editing: codex, agentType: .codex, apiUrl: "https://o/v1", apiKey: ""))).contains(#""protocol":"openai""#))
+        let codexText = try Self.encode(try #require(ModelProviderEditorSheet.fetchRequest(
+            editing: codex, agentType: .codex, apiUrl: "https://o/v1", apiKey: "")))
+        #expect(codexText.contains(#""protocol":"openai""#) && !codexText.contains("keyHeader"))
+        // A structured Codex model list stays as it is (U2): no slug over it.
+        #expect(ModelProviderEditorSheet.isStructuredCodexModel(.codex, #"{"customs":[{"slug":"m"}],"default":"m"}"#))
+        #expect(!ModelProviderEditorSheet.isStructuredCodexModel(.codex, "gpt-5"))
+        #expect(!ModelProviderEditorSheet.isStructuredCodexModel(.claudeCode, #"{"main":"a"}"#))
+        let structured = ModelProviderInfo(id: 5, name: "S", schema: .v1, legacyAgentType: .codex,
+                                           legacyModel: #"{"customs":[{"slug":"m"}]}"#, legacyApiUrl: "https://o/v1")
+        let untouched = ModelProviderEditorSheet.change(for: structured, name: "S", apiUrl: "https://o/v1", apiKey: "",
+                                                        agentType: .codex, modelValue: structured.legacyModel)
+        #expect(untouched.legacyModel == nil)
         // Picking a model for Claude fills the main slot and keeps the rest.
         var slots = ClaudeProviderModel.parse(claude.legacyModel)
         slots.main = "picked"

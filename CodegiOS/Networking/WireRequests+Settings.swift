@@ -390,6 +390,9 @@ struct ListProviderModelsBody: Encodable, Sendable {
         let `protocol`: String
         let baseUrl: String
         let keySource: KeySource
+        /// How the agent sends the key, when not the protocol's usual way
+        /// (`bearer` / `x_api_key` / `x_goog_api_key`); omitted when nil.
+        var keyHeader: String? = nil
     }
     /// Rust `ModelsKeySource`, internally tagged by `kind` (camelCase): a key
     /// typed into the form, or a saved provider's own key — so an edit can

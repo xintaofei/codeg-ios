@@ -1,6 +1,39 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This provider no longer exists on the server." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器上已经没有这个供应商了。"
+          }
+        }
+      }
+    },
+    "This provider's address changed elsewhere. Enter the API key to fetch its models, or reopen the editor." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个供应商的地址已在别处被修改。请填写 API 密钥再获取模型，或重新打开编辑器。"
+          }
+        }
+      }
+    },
+    "This binding's model list is edited on the desktop app." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该绑定的模型列表请在桌面端编辑。"
+          }
+        }
+      }
+    },
     "Changed elsewhere since this opened, in %@. Saving now would replace what's there now." : {
       "extractionState" : "manual",
       "localizations" : {

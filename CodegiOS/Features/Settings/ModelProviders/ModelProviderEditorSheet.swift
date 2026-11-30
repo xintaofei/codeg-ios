@@ -177,12 +177,16 @@ struct ModelProviderEditorSheet: View {
                 claudeField("Fable", text: $claude.fable, placeholder: "claude-fable")
             }
         } else {
-            EditorSection(title: "Model", footer: "Optional. Leave blank to use the provider default.") {
+            EditorSection(title: "Model", footer: structuredModel
+                          ? "This binding's model list is edited on the desktop app."
+                          : "Optional. Leave blank to use the provider default.") {
                 FieldRow(label: "Model") {
                     TextField(modelPlaceholder, text: $singleModel)
                         .font(.mono(15))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
+                        // A structured model list round-trips untouched.
+                        .disabled(structuredModel)
                 }
             }
         }
@@ -195,7 +199,23 @@ struct ModelProviderEditorSheet: View {
               let source = ProviderEditing.keySource(
                   editing: editing?.id, savedUrls: [editing?.legacyApiUrl ?? editing?.apiUrl].compactMap { $0 },
                   url: endpoint.baseUrl, typedKey: apiKey) else { return nil }
-        return ProviderEditing.modelsBody(endpoint: endpoint, keySource: source)
+        var body = ProviderEditing.modelsBody(endpoint: endpoint, keySource: source)
+        // Claude Code sends the key as `ANTHROPIC_AUTH_TOKEN` (a bearer), not
+        // Anthropic's own `x-api-key`: ask the way it does (the desktop's V1).
+        if agentType == .claudeCode { body = ListProviderModelsBody(params: .init(
+            protocol: body.params.protocol, baseUrl: body.params.baseUrl,
+            keySource: body.params.keySource, keyHeader: "bearer")) }
+        return body
+    }
+
+    /// A Codex model value that is structured (`customs` / `catalog`): it is
+    /// edited on the desktop only (plan U2) — never replaced with a slug.
+    static func isStructuredCodexModel(_ agentType: AgentType, _ value: String?) -> Bool {
+        agentType == .codex && ClaudeProviderModel.object(value) != nil
+    }
+
+    private var structuredModel: Bool {
+        Self.isStructuredCodexModel(agentType, editing?.legacyModel)
     }
 
     /// The model a fetched one is picked as: Claude's main slot, else the model.
@@ -204,6 +224,7 @@ struct ModelProviderEditorSheet: View {
     }
 
     private func pick(_ id: String) {
+        guard !structuredModel else { return }
         if agentType == .claudeCode { claude.main = id } else { singleModel = id }
     }
 
@@ -260,6 +281,7 @@ struct ModelProviderEditorSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(structuredModel)
                 }
             }
         }

@@ -160,8 +160,22 @@ final class ModelProvidersSettingsModel {
 
     /// The models a provider lists, through this page's server (the V2
     /// editor's "Fetch models").
+    ///
+    /// A request using the provider's SAVED key (`kind: provider`, no key
+    /// typed) is checked against the provider as the server has it NOW,
+    /// re-read just before: the server resolves the current key by id, so if
+    /// the desktop moved the provider to another address (with a new key),
+    /// that key must not go to the address this form still shows.
     func fetchModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList {
         guard let backend else { throw APIError.transport("No server selected.") }
+        if case .provider(let id, nil) = body.params.keySource {
+            guard let row = try await backend.listModelProviders().first(where: { $0.id == id }) else {
+                throw ProviderFetchKeyError.providerGone
+            }
+            guard ProviderEditing.isSavedUrl(body.params.baseUrl, ProviderEditing.savedUrls(row)) else {
+                throw ProviderFetchKeyError.addressChanged
+            }
+        }
         return try await backend.listProviderModels(body)
     }
 
@@ -297,5 +311,20 @@ final class ModelProvidersSettingsModel {
     /// (`model_provider_id`), not from running sessions.
     private static func deleteErrorMessage(_ error: Error) -> String {
         ServerErrorText.localized(error) ?? error.localizedDescription
+    }
+}
+
+/// Why a saved-key model fetch didn't go out.
+enum ProviderFetchKeyError: LocalizedError, Equatable {
+    case providerGone
+    case addressChanged
+
+    var errorDescription: String? {
+        switch self {
+        case .providerGone:
+            String(localized: "This provider no longer exists on the server.")
+        case .addressChanged:
+            String(localized: "This provider's address changed elsewhere. Enter the API key to fetch its models, or reopen the editor.")
+        }
     }
 }

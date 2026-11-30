@@ -30,11 +30,32 @@ enum ProviderEditing {
     }
 
     /// A base URL as compared with a saved one: trimmed, without trailing
-    /// slashes, case-insensitive.
+    /// slashes on the path, the scheme and host case-insensitive — the path
+    /// and query are compared as written (`/V1` is not `/v1`).
     static func normalizedUrl(_ url: String) -> String {
-        var text = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("/") { text.removeLast() }
-        return text.lowercased()
+        let text = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: text), let scheme = components.scheme, components.host != nil else {
+            var bare = text
+            while bare.hasSuffix("/") { bare.removeLast() }
+            return bare
+        }
+        components.scheme = scheme.lowercased()
+        components.host = components.host?.lowercased()
+        var path = components.path
+        while path.hasSuffix("/") { path.removeLast() }
+        components.path = path
+        return components.string ?? text
+    }
+
+    /// `url` is one of `savedUrls`, as `normalizedUrl` compares them.
+    static func isSavedUrl(_ url: String, _ savedUrls: [String]) -> Bool {
+        let target = normalizedUrl(url)
+        return !target.isEmpty && savedUrls.contains { normalizedUrl($0) == target }
+    }
+
+    /// The URLs a provider row is saved with (its endpoints; a V1 row's URL).
+    static func savedUrls(_ provider: ModelProviderInfo) -> [String] {
+        provider.schema == .v2 ? provider.endpoints.map(\.baseUrl) : [provider.legacyApiUrl ?? provider.apiUrl]
     }
 
     /// Whose key lists the models at `url`:
@@ -49,9 +70,7 @@ enum ProviderEditing {
                           typedKey: String) -> ListProviderModelsBody.KeySource? {
         let key = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty { return .inline(apiKey: key) }
-        guard let providerId else { return nil }
-        let target = normalizedUrl(url)
-        guard !target.isEmpty, savedUrls.contains(where: { normalizedUrl($0) == target }) else { return nil }
+        guard let providerId, isSavedUrl(url, savedUrls) else { return nil }
         return .provider(id: providerId, apiKey: nil)
     }
 
