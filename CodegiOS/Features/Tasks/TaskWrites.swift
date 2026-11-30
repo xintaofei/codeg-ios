@@ -27,6 +27,9 @@ struct TaskDialog: Identifiable, Equatable {
         case writebackChanged
         /// Where the delivery goes, or what it commits, changed: the latest is shown.
         case deliveryChanged
+        /// A failed delivery put the task back in review as a new round: its
+        /// destination, files and comment are read again for a look.
+        case roundAdvanced
         case failed(String)
     }
 
@@ -85,6 +88,10 @@ struct TaskDialog: Identifiable, Equatable {
     var commitMessage = ""
     var closes: Set<Int> = []
     var remote: RemoteRead = .notNeeded
+    /// The round a delivery that reached the server failed in: the server
+    /// starts a new round as it delivers, and puts a rejected one back in
+    /// review at that round — the next confirm reviews it first.
+    var failedDeliveryRound: Int?
 
     var failure: Failure?
 
@@ -130,6 +137,20 @@ struct TaskDialog: Identifiable, Equatable {
     var commits: Bool { !(leftovers ?? []).isEmpty }
     var remoteBlocked: Bool { task.deliversToFolderRemote && remote.remote?.supported != true }
     var mergeRequests: Bool { task.usesMergeRequests(folderProvider: remote.remote?.provider) }
+
+    /// Where the delivery lands, shown: the pull request it pushes into, or
+    /// the repository it opens one in — the project's `origin` as resolved
+    /// now (web root and all), or the issue's repository.
+    var destination: String? {
+        if pushBack { return task.sourceURL }
+        if intoOpen { return task.recordedPullRequest }
+        if task.deliversToFolderRemote { return remote.remote.flatMap { $0.supported ? $0.destinationURL : nil } }
+        guard let url = task.sourceURL else { return nil }
+        for marker in ["/-/issues/", "/issues/"] {
+            if let range = url.range(of: marker) { return String(url[..<range.lowerBound]) }
+        }
+        return url
+    }
 
     /// Whether the confirm does anything now (a follow-up needs text unless
     /// it is a self-check, an acceptance waits for the folder's default, …).
@@ -552,11 +573,11 @@ final class TaskWrites {
         Task {
             let blocks = await prepare()
             updateIfOpen(open.id) { d in
-                let all = d.images + blocks
-                let fit = fitImages(all)
+                // A note's images are all picked here: they share the budget.
+                let fit = addingImages(blocks, to: d.images, picked: d.images)
                 d.preparing = max(0, d.preparing - 1)
+                d.imagesTrimmed = blocks.count < requested || fit.count < d.images.count + blocks.count
                 d.images = fit
-                d.imagesTrimmed = blocks.count < requested || fit.count < all.count
             }
         }
     }
@@ -620,6 +641,8 @@ final class TaskWrites {
         var kept: TaskDialog?
         var queued = false
         var delivered: String?
+        /// The delivery itself went out (the server may have started a round).
+        var deliverSent = false
         /// What this confirm stored as the thread comment before its
         /// acceptance failed: the comment's new baseline.
         var savedComment: WorkTaskSetWritebackBody?
@@ -631,6 +654,9 @@ final class TaskWrites {
     /// confirm once the version is back), and a dialog holding typed text or a
     /// duplicate's override, kept open with the reason beside it.
     func confirmDialog() async {
+        guard let first = dialog, first.canConfirm, writable == .supported else { return }
+        // After a delivery that failed on the server: its new round first.
+        if first.kind == .deliverPr, first.failedDeliveryRound != nil, await reviewAfterFailedDelivery(first) { return }
         guard var open = dialog, open.canConfirm, writable == .supported else { return }
         open.sending = true
         open.failure = nil
@@ -638,7 +664,7 @@ final class TaskWrites {
         let d = open
         let box = ConfirmBox()
         let outcome = await guarded(d.action, d.task, d.reading, pauseOnVersion: true, onFailure: { error in
-            box.kept = self.kept(d, after: error, savedComment: box.savedComment)
+            box.kept = self.kept(d, after: error, savedComment: box.savedComment, deliverSent: box.deliverSent)
             return box.kept != nil || (d.kind == .stopWaiting && isNotWaitingForBackgroundWork(error))
         }) { backend, fresh in
             switch d.kind {
@@ -706,7 +732,7 @@ final class TaskWrites {
     /// The dialog to keep open after `error` — typed text and its reason, the
     /// server's thread comment or delivery to look at, a duplicate's override
     /// — or nil to close it.
-    private func kept(_ d: TaskDialog, after error: Error, savedComment: WorkTaskSetWritebackBody?) -> TaskDialog? {
+    private func kept(_ d: TaskDialog, after error: Error, savedComment: WorkTaskSetWritebackBody?, deliverSent: Bool = false) -> TaskDialog? {
         var k = d
         k.sending = false
         let acceptance = d.kind == .merge || d.kind == .complete || d.kind == .deliverPr
@@ -743,6 +769,7 @@ final class TaskWrites {
         case .merge, .complete, .deliverPr:
             // The form stays; what this attempt saved is the comment's new baseline.
             if let saved = savedComment { k.writeback = k.writeback?.saved(as: saved) }
+            if d.kind == .deliverPr && deliverSent { k.failedDeliveryRound = d.task.runSeq }
             k.failure = .failed(Self.message(error))
             return k
         default:
@@ -816,8 +843,60 @@ final class TaskWrites {
             expectRunSeq: try expectRunSeq(d.task)
         )
         var url = ""
-        try await accept(backend, d, fresh, box) { url = try await backend.workTaskDeliverPr(body) }
+        try await accept(backend, d, fresh, box) {
+            box.deliverSent = true
+            url = try await backend.workTaskDeliverPr(body)
+        }
         return url
+    }
+
+    /// A confirm after a delivery that failed on the server. The server
+    /// started a new round as it delivered (`run_seq` + 1) and put the
+    /// rejected task back in review at it, so the form — bound to the old
+    /// round — would be refused as stale. Instead the task is read again: the
+    /// same round goes ahead as usual (false); a new one still to be delivered
+    /// is adopted with its destination, uncommitted files and thread comment
+    /// read again (the comment against what the failed attempt saved), and
+    /// shown for an explicit look — the typed title and choices kept — before
+    /// a confirm delivers that round (true: handled, nothing sent).
+    private func reviewAfterFailedDelivery(_ d: TaskDialog) async -> Bool {
+        updateIfOpen(d.id) { $0.sending = true; $0.failure = nil }
+        do {
+            try gate(d.reading)
+            let backend = backendFor(d.reading.snapshot.identity)
+            let fresh = try await backend.workTaskGet(id: d.task.id)
+            try gate(d.reading)
+            if fresh.runSeq == d.task.runSeq {
+                updateIfOpen(d.id) { $0.sending = false; $0.failedDeliveryRound = nil }
+                return false
+            }
+            guard fresh.status == .review, fresh.archivedAt == nil, fresh.mergeQueued == nil,
+                  isStillOffered(.deliverPr, fresh) else { throw TaskChangedElsewhere(fields: [.runSeq, .status]) }
+            let files: FilesRead = fresh.isWorktreeGone ? .notNeeded : .ready(try await backend.workTaskUncommittedFiles(id: fresh.id))
+            let remote: RemoteRead = fresh.deliversToFolderRemote ? .ready(try await backend.folderForgeRemote(folderID: fresh.folderId)) : .notNeeded
+            try gate(d.reading)
+            updateIfOpen(d.id) { k in
+                if DeliveryMode(fresh) != DeliveryMode(k.task) { k.closes = fresh.defaultCloses }
+                k.task = fresh
+                k.files = files
+                k.remote = remote
+                if let comment = k.writeback, !comment.matches(fresh) { k.writeback = comment.rebased(on: fresh) }
+                k.failedDeliveryRound = nil
+                k.failure = .roundAdvanced
+                k.sending = false
+            }
+            onWritten()
+        } catch is TaskChangedElsewhere {
+            if dialog?.id == d.id { dialog = nil }
+            if isLive(d.reading) { tell(.changedElsewhere) }
+            onWritten()
+        } catch {
+            updateIfOpen(d.id) { k in
+                k.sending = false
+                if (error as? CapabilityGateError) != .versionUnknown { k.failure = .failed(Self.message(error)) }
+            }
+        }
+        return true
     }
 
     /// The round the dialog showed, for the routes that take it (cancel,
@@ -1217,10 +1296,13 @@ final class TaskWrites {
                     state.imagesTrimmed = blocks.count < requested
                     return
                 }
-                let all = state.draft.images + blocks
-                let fit = fitImages(all)
+                // The images the description already has all stay; only the
+                // ones picked in this edit count against the budget.
+                let stored = DescriptionBlocks.parse(state.draft.original?.promptBlocks)?.images ?? []
+                let current = state.draft.images
+                let fit = addingImages(blocks, to: current, picked: current.filter { !stored.contains($0) })
                 state.draft = state.draft.with(images: fit)
-                state.imagesTrimmed = blocks.count < requested || fit.count < all.count
+                state.imagesTrimmed = blocks.count < requested || fit.count < current.count + blocks.count
             }
         }
     }

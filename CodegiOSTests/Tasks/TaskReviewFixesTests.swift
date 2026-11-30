@@ -264,6 +264,38 @@ import Testing
         #expect(writes.editor?.draft.images.isEmpty == true)
         #expect(writes.editor?.draft.problem == .imagesPending)
     }
+
+    // MARK: Review fixes (Codex, iOS P3/P4)
+
+    /// Fix 3: a description's images all stay when another is picked — two
+    /// saved inline images (600 KiB, 800 KiB) are over the picking budget
+    /// together, and must not be dropped for it; only new picks count, and a
+    /// pick over what is left is refused with the message.
+    @Test func addingAPhotoNeverDropsTheDescriptionsSavedImagesOnlyNewPicksShareTheBudget() async {
+        func inline(_ kib: Int, _ fill: Character) -> JSONValue {
+            DescriptionBlocks.image(base64: Data(repeating: UInt8(fill.asciiValue ?? 65), count: kib * 1024).base64EncodedString(), mimeType: "image/png")
+        }
+        let saved = [inline(600, "a"), inline(800, "b")]
+        let opened = Self.withImages(saved)
+        let writes = await writes()
+        await server.set(opened)
+        writes.openEdit(opened)
+        let c = inline(100, "c"), d = inline(1250, "d")
+        writes.attachEditorImages(requested: 1) { [c] }
+        _ = await BoardTest.eventually { writes.editor?.draft.images.count == 3 }
+        #expect(writes.editor?.draft.images == saved + [inline(100, "c")])
+        #expect(writes.editor?.imagesTrimmed == false)
+        // New picks share 1.3 MB: one that would pass it is left out, said, and nothing else goes.
+        writes.attachEditorImages(requested: 1) { [d] }
+        _ = await BoardTest.eventually { writes.editor?.preparingImages == 0 && writes.editor?.imagesTrimmed == true }
+        #expect(writes.editor?.draft.images == saved + [inline(100, "c")])
+        #expect(writes.editor?.imagesTrimmed == true)
+        // The pure rule: existing images always stay, whatever their size or count.
+        let many = (0..<12).map { Self.image("u\($0)") }
+        #expect(addingImages([Self.picked], to: many, picked: []) == many)
+        #expect(addingImages([inline(1400, "e")], to: [], picked: []).isEmpty)
+    }
+
 }
 
 /// A gate a test opens: `wait()` returns once `open()` was called.

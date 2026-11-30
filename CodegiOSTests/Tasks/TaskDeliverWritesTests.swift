@@ -379,4 +379,108 @@ import Testing
         // Characters as Rust counts them (Unicode scalars), not UTF-16 units.
         #expect(normalizeReply(String(repeating: "é", count: 8001)) == String(repeating: "é", count: 8000) + "\n\n…")
     }
+
+    // MARK: Review fixes (Codex, iOS P3/P4)
+
+    /// Fix 1: the push goes to `{web_origin}/{owner_repo}` of the account the
+    /// server resolves now — a mirror re-pointed to another port (or mount
+    /// path) with the same host and slug is another destination.
+    @Test func theDestinationIsTheWholeResolvedAddressAndAChangedWebOriginIsShownBeforeAnythingIsWritten() async {
+        let a = ForgeRemote(serverHost: "git.local", ownerRepo: "o/r", webOrigin: "http://git.local:3000/", provider: "gitea")
+        let b = ForgeRemote(serverHost: "git.local", ownerRepo: "o/r", webOrigin: "http://git.local:3001", provider: "gitea")
+        let mounted = ForgeRemote(serverHost: "git.local", ownerRepo: "o/r", webOrigin: "http://git.local:3000/gitea", provider: "gitea")
+        #expect(a.destinationURL == "http://git.local:3000/o/r")
+        #expect(!a.sameDestination(as: b))
+        #expect(!a.sameDestination(as: mounted))
+        #expect(a.sameDestination(as: ForgeRemote(serverHost: "git.local", ownerRepo: "o/r", webOrigin: "HTTP://GIT.LOCAL:3000", provider: "gitea")))
+        #expect(sameDestination(nil, nil) && !sameDestination(a, nil))
+
+        let writes = await writes("0.50.1")
+        var first = Self.ordinary
+        first.delivery = nil
+        await server.set(first)
+        await server.set(remotes: [a, b])
+        writes.requestDeliver(first)
+        await ready(writes)
+        #expect(writes.dialog?.destination == "http://git.local:3000/o/r")
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_deliver_pr").isEmpty)
+        #expect(writes.dialog?.failure == .deliveryChanged)
+        #expect(writes.dialog?.destination == "http://git.local:3001/o/r")
+        // Confirmed again on what is shown now, it goes out.
+        writes.settleAll()
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
+    @Test func anUpdateShowsThePullRequestItPushesIntoAndAPushBackItsPullRequest() async {
+        let writes = await writes("0.50.1")
+        await server.set(Self.ordinary)
+        writes.requestDeliver(Self.ordinary)
+        await ready(writes)
+        #expect(writes.dialog?.destination == "https://github.com/o/r/pull/5")
+        writes.dismissDialog()
+        var pr = Self.prTask
+        pr.sourceMeta = .object(["provider": .string("github"), "owner_repo": .string("o/r"), "number": .number(12),
+                                 "url": .string("https://github.com/o/r/pull/12"), "head_ref": .string("feat")])
+        writes.requestDeliver(pr)
+        #expect(writes.dialog?.destination == "https://github.com/o/r/pull/12")
+        writes.dismissDialog()
+        var issue = Self.issues
+        issue.sourceMeta = .object(["provider": .string("github"), "owner_repo": .string("o/r"),
+                                    "items": .array([.object(["number": .number(3), "url": .string("https://github.com/o/r/issues/3")])])])
+        writes.requestDeliver(issue)
+        #expect(writes.dialog?.destination == "https://github.com/o/r")
+    }
+
+    /// Fix 2: the server starts a new round as it delivers and puts a
+    /// rejected push back in review at it. The form survives: the next
+    /// confirm reads the new round, shows it with its destination, files and
+    /// comment for a look — the typed title kept — and the one after delivers it.
+    @Test func aRejectedPushKeepsTheFormReviewsTheNewRoundAndThenDeliversIt() async {
+        let writes = await writes("0.50.1")
+        var round4 = Self.issues
+        round4.runSeq = 4
+        await server.set(gets: [Self.issues, round4])
+        await server.failNext("work_task_deliver_pr", [Self.dbError("validation error: push rejected"), nil])
+        await deliver(writes, Self.issues) { $0.prTitle = "Mine"; $0.draft = true; $0.closes = [4] }
+        #expect(writes.dialog?.failedDeliveryRound == 3)
+        #expect(writes.dialog?.prTitle == "Mine")
+
+        // The next confirm sends nothing: it shows the new round.
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+        #expect(await server.sentTo("work_task_set_writeback").count == 1)
+        let reviewed = writes.dialog
+        #expect(reviewed?.failure == .roundAdvanced)
+        #expect(reviewed?.task.runSeq == 4)
+        #expect(reviewed?.prTitle == "Mine" && reviewed?.draft == true && reviewed?.closes == [4])
+        #expect(reviewed?.failedDeliveryRound == nil)
+
+        // Confirmed on it: that round is delivered.
+        writes.settleAll()
+        await writes.confirmDialog()
+        #expect(await server.sentTo("work_task_set_writeback").last?.contains(#""runSeq":4"#) == true)
+        let sent = await server.sentTo("work_task_deliver_pr")
+        #expect(sent.count == 2)
+        #expect(sent.last?.contains(#""expectRunSeq":4"#) == true)
+        #expect(sent.last?.contains(#""prTitle":"Mine""#) == true)
+        #expect(sent.last?.contains(#""closes":[4]"#) == true)
+        #expect(writes.dialog == nil)
+    }
+
+    @Test func aRejectedPushWhoseTaskLeftReviewClosesTheDialogAsChangedElsewhere() async {
+        let writes = await writes("0.50.1")
+        var failed = Self.issues
+        failed.runSeq = 4
+        failed.status = .failed
+        await server.set(gets: [Self.issues, failed])
+        await server.fail("work_task_deliver_pr", with: Self.dbError("validation error: push rejected"))
+        await deliver(writes, Self.issues)
+        await writes.confirmDialog()
+        #expect(writes.dialog == nil)
+        #expect(writes.notices.last == .changedElsewhere)
+        #expect(await server.sentTo("work_task_deliver_pr").count == 1)
+    }
+
 }

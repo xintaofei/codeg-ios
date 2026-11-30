@@ -175,6 +175,9 @@ struct TaskDialogFailure: View {
         case .deliveryChanged:
             Text("Where this delivery goes, or what it commits, changed since you opened it — the latest is shown. Check it, then confirm again.")
                 .font(.subheadline).foregroundStyle(Theme.warning)
+        case .roundAdvanced:
+            Text("The delivery failed and the to-do went back to review as a new round — the latest is shown. Check where it goes, the files and the comment, then confirm again.")
+                .font(.subheadline).foregroundStyle(Theme.warning)
         case .failed(let message):
             Text(verbatim: message).font(.subheadline).foregroundStyle(Theme.danger)
         case nil:
@@ -244,6 +247,18 @@ struct TaskDeliverFields: View {
             description(d, mr: mr)
                 .font(.subheadline)
                 .foregroundStyle(d.remoteBlocked ? Theme.warning : Theme.textSecondary)
+            if let destination = d.destination {
+                VStack(alignment: .leading, spacing: 4) {
+                    (d.pushBack || d.intoOpen
+                        ? (mr ? Text("Merge request") : Text("Pull request"))
+                        : Text("Destination"))
+                        .font(.caption.weight(.medium)).foregroundStyle(Theme.textSecondary)
+                    Text(verbatim: destination)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.textPrimary)
+                        .textSelection(.enabled)
+                }
+            }
             if d.opensOne {
                 VStack(alignment: .leading, spacing: 6) {
                     (mr ? Text("Merge request title") : Text("Pull request title"))

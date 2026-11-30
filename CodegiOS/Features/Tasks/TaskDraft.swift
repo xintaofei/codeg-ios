@@ -67,16 +67,21 @@ struct DescriptionBlocks: Equatable, Sendable {
     }
 }
 
-/// The leading images that fit one request's caps — the count, and the bytes
-/// of the ones picked here (a stored image is a reference, not bytes).
-func fitImages(_ images: [JSONValue]) -> [JSONValue] {
-    var bytes = 0
-    var out: [JSONValue] = []
-    for image in images {
+/// `existing` with as many of `new` (picked just now) as fit after it. Every
+/// existing image stays — a saved one, or one a template brought, is never
+/// dropped to make room. The caps apply to the additions only: at most
+/// `AttachmentPrep.maxCount` images in all, and the bytes of the images
+/// picked in this edit (`picked`, the ones of `existing` that count, plus the
+/// new ones) within `AttachmentPrep.maxTotalBytes`. A new image that doesn't
+/// fit is left out (the caller says so).
+func addingImages(_ new: [JSONValue], to existing: [JSONValue], picked: [JSONValue]) -> [JSONValue] {
+    func size(_ image: JSONValue) -> Int { (image["data"]?.stringValue?.utf8.count ?? 0) * 3 / 4 }
+    var bytes = picked.reduce(0) { $0 + size($1) }
+    var out = existing
+    for image in new {
         if out.count >= AttachmentPrep.maxCount { break }
-        let size = (image["data"]?.stringValue?.utf8.count ?? 0) * 3 / 4
-        if bytes + size > AttachmentPrep.maxTotalBytes { break }
-        bytes += size
+        if bytes + size(image) > AttachmentPrep.maxTotalBytes { continue }
+        bytes += size(image)
         out.append(image)
     }
     return out

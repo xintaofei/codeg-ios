@@ -66,11 +66,32 @@ struct ForgeRemote: Decodable, Hashable, Sendable {
         supported = try c.decodeIfPresent(Bool.self, forKey: .supported) ?? false
     }
 
-    /// The same destination a push would go to (the web root aside).
+    /// Where a push lands, as the server builds it: the account's web root
+    /// (scheme, host, port, mount path) and the repository —
+    /// `{web_origin}/{owner_repo}` (`forge/deliver.rs` `push_work_branch`).
+    var destinationURL: String {
+        var origin = webOrigin?.trimmingCharacters(in: .whitespaces) ?? ""
+        if origin.isEmpty { origin = "https://\(serverHost)" }
+        while origin.hasSuffix("/") { origin.removeLast() }
+        return "\(origin)/\(ownerRepo)"
+    }
+
+    /// The same destination a push would go to — the whole resolved address:
+    /// two instances with the same host and repository slug but another
+    /// port or mount path (an account re-pointed meanwhile) are not the same.
     func sameDestination(as other: ForgeRemote?) -> Bool {
         guard let other else { return false }
-        return serverHost == other.serverHost && ownerRepo == other.ownerRepo
-            && provider == other.provider && supported == other.supported
+        return Self.normalized(destinationURL) == Self.normalized(other.destinationURL)
+            && serverHost == other.serverHost && provider == other.provider && supported == other.supported
+    }
+
+    /// Scheme and host compare without case (URLs do); the port, mount path
+    /// and repository as written.
+    private static func normalized(_ url: String) -> String {
+        guard var parts = URLComponents(string: url) else { return url }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.host = parts.host?.lowercased()
+        return parts.string ?? url
     }
 }
 
