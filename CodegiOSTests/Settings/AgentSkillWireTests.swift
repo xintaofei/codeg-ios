@@ -83,6 +83,9 @@ import Testing
          "i18n_params":{"code":"id_taken","detail":"/home/u/.claude/skills/foo"}}
         """#.utf8))
         #expect(error.reason == ServerErrorText.Reason.idTaken)
-        #expect(ServerErrorText.localized(error) == "“foo” is already taken.")
+        // Locale-independent (the simulator may run in Chinese): names the taken id, never the path.
+        let text = ServerErrorText.localized(error)
+        #expect(text?.contains("“foo”") == true)
+        #expect(text?.contains("/home/u") == false)
     }
 }
