@@ -13,6 +13,9 @@ struct AgentDetailView: View {
     let client: CodegClient?
 
     @State private var draft: AgentDraft
+    /// The draft as the page opened, to tell a save that only flips the Codex
+    /// warning switch (`AgentsSettingsModel.saveAgentConfig`).
+    @State private var openedDraft: AgentDraft?
     @State private var enabled: Bool
     @State private var togglingEnabled = false
     @State private var providers: [ModelProviderInfo] = []
@@ -44,6 +47,7 @@ struct AgentDetailView: View {
         self.client = client
         let agent = model.agent(agentType)
         _draft = State(initialValue: agent.map { AgentDraft(agent: $0) } ?? AgentDraft())
+        _openedDraft = State(initialValue: agent.map { AgentDraft(agent: $0) })
         _enabled = State(initialValue: agent?.enabled ?? false)
     }
 
@@ -622,7 +626,8 @@ struct AgentDetailView: View {
                     try await model.saveHermesConfig(AgentConfig.hermesStructuredBody(draft))
                     if let fresh = model.agent(.hermes) { draft = AgentDraft(agent: fresh) }
                 } else {
-                    switch await model.saveAgentConfig(agentType, draft: draft, overwriteBinding: overwriteBinding) {
+                    switch await model.saveAgentConfig(agentType, draft: draft, overwriteBinding: overwriteBinding,
+                                                       openedDraft: openedDraft) {
                     case .saved:
                         break
                     case .failed(let message):

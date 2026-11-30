@@ -32,6 +32,16 @@ enum AgentTOML {
         return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
     }
 
+    /// The table a header line opens — `[a.b]` or `[[a.b]]`, a trailing
+    /// `# comment` allowed (`[profiles.local] # Local overrides`) — or nil
+    /// for any other line. Every "where does this table end" check goes
+    /// through this, so a commented header still ends the root table.
+    static func tableHeader(_ rawLine: String) -> String? {
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("[") else { return nil }
+        return capture(#"^\[\[?\s*([^\[\]]*?)\s*\]\]?\s*(?:#.*)?$"#, line)
+    }
+
     /// Minimal JSON string quoting for TOML values (matches `JSON.stringify(str)`).
     static func jsonQuote(_ s: String) -> String {
         var out = "\""
@@ -143,7 +153,8 @@ enum AgentTOML {
         for rawLine in lines(configTomlText) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
-            if line.hasPrefix("[") { inRootTable = false }
+            let header = tableHeader(line)
+            if header != nil { inRootTable = false }
             // Root table only: the same key under `[profiles.<name>]` is that
             // profile's alone, and the writer edits the root spelling.
             if inRootTable, let on = namedBoolean(rawLine, key: codexSuppressUnstableFeaturesWarningKey) {
@@ -151,28 +162,31 @@ enum AgentTOML {
                 continue
             }
 
-            if let section = capture("^\\[\\s*model_providers\\.([A-Za-z0-9_-]+)\\s*\\]$", line) {
+            if let header, let section = capture("^model_providers\\.([A-Za-z0-9_-]+)$", header) {
                 currentProviderSection = section
                 inFeaturesSection = false
                 if !section.trimmingCharacters(in: .whitespaces).isEmpty { providerNames.insert(section.trimmingCharacters(in: .whitespaces)) }
                 continue
             }
-            if matches("^\\[\\s*features\\s*\\]$", line) {
+            if header == "features" {
                 inFeaturesSection = true; currentProviderSection = nil; continue
             }
-            if line.hasPrefix("[") && line.hasSuffix("]") {
+            if header != nil {
                 currentProviderSection = nil; inFeaturesSection = false; continue
             }
 
             let assignment = parseStringAssignment(rawLine)
-            if let a = assignment {
+            // Root table only: the same keys under `[profiles.<name>]` are that
+            // profile's, and the writer edits the root spelling — a profile's
+            // `model_reasoning_effort` must not replace the root one.
+            if let a = assignment, inRootTable {
                 if a.key == "model" { v.model = a.value; continue }
                 if a.key == "model_provider" { v.modelProvider = a.value; continue }
                 if a.key == "model_reasoning_effort" {
                     v.modelReasoningEffort = CodexReasoningEffort(rawValue: a.value.lowercased()) ?? .fallback
                     continue
                 }
-                if currentProviderSection == nil && !inFeaturesSection && a.key == "service_tier" {
+                if a.key == "service_tier" {
                     v.serviceTierFast = a.value.lowercased() == "fast"; continue
                 }
             }
@@ -304,7 +318,7 @@ enum AgentTOML {
     private static func rootEndIndex(_ lines: [String]) -> Int {
         for (i, l) in lines.enumerated() {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if matches("^\\[.*\\]$", t) { return i }
+            if tableHeader(t) != nil { return i }
         }
         return lines.count
     }
@@ -395,12 +409,11 @@ enum AgentTOML {
     // MARK: - TOML section writers
 
     private static func sectionRange(_ lines: [String], _ name: String) -> (start: Int, end: Int)? {
-        let header = "[\(name)]"
         var start = -1, end = lines.count
         for (i, l) in lines.enumerated() {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if start < 0 { if t == header { start = i }; continue }
-            if matches("^\\[.*\\]$", t) { end = i; break }
+            if start < 0 { if tableHeader(t) == name && !t.hasPrefix("[[") { start = i }; continue }
+            if tableHeader(t) != nil { end = i; break }
         }
         return start < 0 ? nil : (start, end)
     }
@@ -450,12 +463,12 @@ enum AgentTOML {
     }
 
     private static func providerSectionRange(_ lines: [String], _ provider: String) -> (start: Int, end: Int)? {
-        let pattern = "^\\[\\s*model_providers\\.\(NSRegularExpression.escapedPattern(for: provider))\\s*\\]$"
+        let wanted = "model_providers.\(provider)"
         var start = -1, end = lines.count
         for (i, l) in lines.enumerated() {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if start < 0 { if matches(pattern, t) { start = i }; continue }
-            if matches("^\\[.*\\]$", t) { end = i; break }
+            if start < 0 { if tableHeader(t) == wanted && !t.hasPrefix("[[") { start = i }; continue }
+            if tableHeader(t) != nil { end = i; break }
         }
         return start < 0 ? nil : (start, end)
     }

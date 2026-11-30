@@ -361,6 +361,11 @@ struct AgentDraft: Equatable, Sendable {
     var codexServiceTierFast = false
     var codexAuthJsonText = ""
     var codexConfigTomlText = ""
+    /// The "suppress under-development warning" switch, once flipped on this
+    /// page (nil = untouched). Kept apart from `codexConfigTomlText`: a save
+    /// that changes only this patches that one root line over the server's
+    /// latest config.toml instead of sending the page's copy of the file.
+    var codexSuppressWarningEdit: Bool?
 
     // Gemini
     var geminiAuthMode: GeminiAuthMode = .loginGoogle

@@ -403,20 +403,21 @@ struct CodexConfigSection: View {
         }
     }
 
-    /// Root `suppress_unstable_features_warning` (codeg ≥ 0.49, plan §B4).
-    /// Edits that one line of the raw config.toml — on writes `= true`, off
-    /// deletes the line — and stays out of the structured patch, which
-    /// rewrites the model line. Read from the text each render. Below 0.49
-    /// (or while the version is unknown) the switch isn't offered; a key
-    /// already in the file round-trips untouched.
+    /// Root `suppress_unstable_features_warning` (codeg ≥ 0.49, plan §B4):
+    /// on writes `= true`, off deletes the line. Its own state on the draft
+    /// (`codexSuppressWarningEdit`), applied at save as that one root line —
+    /// over the server's latest config.toml when nothing else changed — and
+    /// never through the structured patch. Below 0.49 (or while the version
+    /// is unknown) the switch isn't offered; a key already in the file
+    /// round-trips untouched.
     private var suppressWarningToggle: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Suppress under-development warning", isOn: Binding(
-                get: { AgentTOML.extractCodexToml(draft.codexConfigTomlText).suppressUnstableFeaturesWarning },
-                set: { on in
-                    draft.codexConfigTomlText = AgentTOML.setRootBoolOrRemove(
-                        draft.codexConfigTomlText, AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
-                }))
+                get: {
+                    draft.codexSuppressWarningEdit
+                        ?? AgentTOML.extractCodexToml(draft.codexConfigTomlText).suppressUnstableFeaturesWarning
+                },
+                set: { on in draft.codexSuppressWarningEdit = on }))
                 .tint(Theme.accent).foregroundStyle(Theme.textPrimary)
             Text("Hides codex’s “Under-development features enabled” notice.")
                 .font(.caption).foregroundStyle(Theme.textTertiary)

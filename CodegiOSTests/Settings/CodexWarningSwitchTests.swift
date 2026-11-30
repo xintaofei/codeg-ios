@@ -62,4 +62,88 @@ import Testing
             #expect(caps.state(.codexSuppressWarningSwitch) == expected)
         }
     }
+
+    // MARK: Review #6
+
+    /// A header with a comment still ends the root table: the key never
+    /// lands inside `[profiles.local]`.
+    @Test func aCommentedHeaderEndsTheRootTable() {
+        let text = "model = \"m\"\n[profiles.local] # Local overrides\nmodel_reasoning_effort = \"low\"\n"
+        #expect(AgentTOML.setRootBoolOrRemove(text, key, true)
+            == "model = \"m\"\nsuppress_unstable_features_warning = true\n[profiles.local] # Local overrides\nmodel_reasoning_effort = \"low\"\n")
+        #expect(AgentTOML.tableHeader("[profiles.local] # Local overrides") == "profiles.local")
+        #expect(AgentTOML.tableHeader("[[array.of]]") == "array.of")
+        #expect(AgentTOML.tableHeader("model = \"[x]\"") == nil)
+        #expect(!AgentTOML.extractCodexToml("[profiles.local] # c\nsuppress_unstable_features_warning = true\n")
+            .suppressUnstableFeaturesWarning)
+    }
+
+    /// The root cause of the rebuilt file: a profile's model keys were read
+    /// as the root's, so the structured patch wrote the profile's value at
+    /// the root.
+    @Test func modelKeysAreReadFromTheRootTableOnly() {
+        let text = """
+        model = "gpt-5"
+        model_reasoning_effort = "high"
+
+        [profiles.fast] # quick
+        model = "gpt-5-mini"
+        model_reasoning_effort = "low"
+        model_provider = "other"
+        """
+        let values = AgentTOML.extractCodexToml(text)
+        #expect(values.model == "gpt-5")
+        #expect(values.modelReasoningEffort == .high)
+        #expect(values.modelProvider == "")
+        var draft = AgentDraft()
+        draft.codexConfigTomlText = text
+        draft.model = "gpt-5"
+        draft.codexReasoningEffort = .high
+        draft.reapply(.codex)
+        #expect(draft.codexConfigTomlText.contains("model_reasoning_effort = \"high\""))
+        #expect(draft.codexConfigTomlText.contains("model_reasoning_effort = \"low\""))
+        #expect(draft.codexConfigTomlText.contains("model = \"gpt-5-mini\""))
+    }
+
+    /// Only the switch changed: one config write — that root line patched
+    /// over the config.toml the server has NOW — and no env write.
+    @MainActor @Test func aWarningOnlySavePatchesTheLatestFile() async throws {
+        let opened = "model = \"gpt-5\"\n"
+        let row = try AgentFixtures.agent(.codex, providerId: 7, protocol: "openai_responses", model: "gpt-5",
+                                          codexConfigToml: opened)
+        let backend = RecordingBackend(agents: [row])
+        let model = AgentsSettingsModel(backend: backend)
+        await model.load()
+        let start = AgentDraft(agent: row)
+        var draft = start
+        draft.codexSuppressWarningEdit = true
+        // The desktop edits config.toml meanwhile (and with a commented profile).
+        let desktop = "model = \"gpt-5.5\"\r\n[profiles.local] # mine\r\nmodel_reasoning_effort = \"low\"\r\n"
+        await backend.set(agents: [try AgentFixtures.agent(.codex, providerId: 7, protocol: "openai_responses",
+                                                           model: "gpt-5", codexConfigToml: desktop)])
+        #expect(await model.saveAgentConfig(.codex, draft: draft, openedDraft: start) == .saved)
+        #expect(await backend.envWrites.isEmpty)
+        let writes = await backend.configWrites
+        #expect(writes.count == 1)
+        #expect(writes.first?.codexConfigToml
+            == "model = \"gpt-5.5\"\r\nsuppress_unstable_features_warning = true\r\n[profiles.local] # mine\r\nmodel_reasoning_effort = \"low\"\r\n")
+        #expect(writes.first?.codexAuthJson == nil && writes.first?.configJson == nil)
+    }
+
+    /// With other edits too, the full save carries the switch as that one line.
+    @MainActor @Test func aFullSaveCarriesTheSwitch() async throws {
+        let row = try AgentFixtures.agent(.codex, codexConfigToml: "model = \"gpt-5\"\n")
+        let backend = RecordingBackend(agents: [row])
+        let model = AgentsSettingsModel(backend: backend)
+        await model.load()
+        let start = AgentDraft(agent: row)
+        var draft = start
+        draft.codexSuppressWarningEdit = true
+        draft.codexSkills = true
+        draft.reapply(.codex)
+        #expect(await model.saveAgentConfig(.codex, draft: draft, openedDraft: start) == .saved)
+        let toml = await backend.configWrites.first?.codexConfigToml ?? ""
+        #expect(AgentTOML.extractCodexToml(toml).suppressUnstableFeaturesWarning)
+        #expect(await backend.envWrites.count == 1)
+    }
 }

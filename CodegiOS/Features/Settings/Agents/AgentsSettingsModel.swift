@@ -162,7 +162,13 @@ final class AgentsSettingsModel {
     /// native config's binding-managed model keys follow that final binding —
     /// never the draft the page opened with, which a stale local value would
     /// otherwise put back over the new binding at the next launch.
-    func saveAgentConfig(_ agentType: AgentType, draft: AgentDraft, overwriteBinding: Bool = false) async -> SaveOutcome {
+    ///
+    /// `openedDraft` is the draft the page opened with: a Codex save whose
+    /// only change is the under-development warning switch writes just that
+    /// root line, over the config.toml the server has now — no env write, no
+    /// rebuilt file.
+    func saveAgentConfig(_ agentType: AgentType, draft: AgentDraft, overwriteBinding: Bool = false,
+                         openedDraft: AgentDraft? = nil) async -> SaveOutcome {
         let prior = opTail
         let task = Task { @MainActor () -> SaveOutcome in
             await prior.value
@@ -172,6 +178,13 @@ final class AgentsSettingsModel {
             // merge agent would diff against `[:]` and emit a destructive delete-all.
             if let parseError = JSONConfig.parse(draft.configText).error { return .failed(parseError) }
             do {
+                if agentType == .codex, let on = draft.codexSuppressWarningEdit, let openedDraft {
+                    var rest = draft
+                    rest.codexSuppressWarningEdit = nil
+                    if rest == openedDraft {
+                        return try await self.saveCodexWarningOnly(on, backend: backend)
+                    }
+                }
                 let latest = try await self.latestRow(agentType, backend)
                 guard let plan = try await Self.planBinding(
                     agentType, draft: draft, latest: latest, overwrite: overwriteBinding, backend: backend
@@ -199,7 +212,11 @@ final class AgentsSettingsModel {
                     await self.loadBody()
                     return .saved
                 }
-                let body = self.makeConfigBody(agentType, draft: payload, original: original)
+                var body = self.makeConfigBody(agentType, draft: payload, original: original)
+                if agentType == .codex, let on = draft.codexSuppressWarningEdit {
+                    body.codexConfigToml = AgentTOML.setRootBoolOrRemove(
+                        body.codexConfigToml ?? "", AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
+                }
                 let affectedConfig: Int
                 do {
                     affectedConfig = try await backend.updateAgentConfig(body)
@@ -231,6 +248,20 @@ final class AgentsSettingsModel {
         }
         opTail = Task { @MainActor in _ = await task.value }
         return await task.value
+    }
+
+    /// The warning switch alone: that one root line, patched over the
+    /// config.toml the server has NOW (re-read just before), so nothing the
+    /// desktop changed since the page opened is sent back.
+    private func saveCodexWarningOnly(_ on: Bool, backend: AgentSettingsBackend) async throws -> SaveOutcome {
+        let latest = try await latestRow(.codex, backend)
+        let current = latest.codexConfigToml ?? ""
+        let next = AgentTOML.setRootBoolOrRemove(current, AgentTOML.codexSuppressUnstableFeaturesWarningKey, on ? true : nil)
+        if next != current {
+            surfaceAffected(try await backend.updateAgentConfig(UpdateAgentConfigBody(agentType: .codex, codexConfigToml: next)))
+        }
+        await loadBody()
+        return .saved
     }
 
     /// The binding a detail save sends, and what it does to the native config.

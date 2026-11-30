@@ -112,7 +112,8 @@ import Testing
 enum AgentFixtures {
     static func agent(
         _ type: AgentType, providerId: Int? = nil, protocol proto: String? = nil, model: String? = nil,
-        env: [String: String] = [:], configJson: String? = nil, enabled: Bool = true, v2Keys: Bool = true
+        env: [String: String] = [:], configJson: String? = nil, enabled: Bool = true, v2Keys: Bool = true,
+        codexConfigToml: String? = nil
     ) throws -> AcpAgentInfo {
         var row: [String: Any] = [
             "agent_type": type.rawValue, "registry_id": type.rawValue, "name": type.rawValue,
@@ -124,6 +125,7 @@ enum AgentFixtures {
             row["model_provider_model"] = model.map { $0 as Any } ?? NSNull()
         }
         if let configJson { row["config_json"] = configJson }
+        if let codexConfigToml { row["codex_config_toml"] = codexConfigToml }
         let data = try JSONSerialization.data(withJSONObject: row)
         return try CodegJSON.decoder.decode(AcpAgentInfo.self, from: data)
     }
