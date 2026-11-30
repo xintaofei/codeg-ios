@@ -34,6 +34,21 @@ the text as the git tag message and the GitHub Release notes.
   hide codex's "Under-development features enabled" notice.
 - **Reasoning-effort ranges** — on codeg 0.48 and later the model list
   shows each model's reasoning-effort range when the agent names it.
+- **Antigravity settings** — on codeg 0.50 and later, Antigravity's page
+  sets its authentication method and credentials, Turbo, the terminal
+  sandbox and telemetry, and signs in without a browser on the server: get
+  a sign-in link, approve it on the phone, paste the code back. Sign out to
+  switch accounts. On codeg 0.50.1 its models can come from a model
+  provider's OpenAI Chat or Gemini endpoint, with the levels each model
+  offers in the reasoning-level picker.
+- **DeepSeek settings** — DeepSeek's page sets its endpoint and API key,
+  or on codeg 0.50.1 a model provider's Anthropic Messages endpoint; on
+  codeg 0.47 and later with deepseek-acp 0.10 or later it also edits the
+  other providers a DeepSeek session can switch models to.
+- **System agent installs** — for agents codeg runs from the server's own
+  install (Antigravity's `agy`, Kiro CLI, …) the Version card says whether
+  it was found on the server and where to get it, and upgrades it through
+  its own updater with the updater's output shown live.
 
 ### Changed
 
@@ -63,6 +78,10 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Fixed
 
+- **Why an agent's switch didn't flip** — the Agents list now says why the
+  server refused an enable switch, and when the cause is a model-provider
+  format the provider no longer serves, points to the agent's page, where
+  saving switches it to one the provider does serve.
 - **Deleting a provider that's in use** — the app checks the provider as
   the server has it now and names the agents still using it instead of
   sending the delete; an endpoint change that would leave a bound agent
