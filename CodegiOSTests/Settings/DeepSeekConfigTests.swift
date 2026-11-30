@@ -169,6 +169,9 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
     nonisolated let serverEndpoint: ServerEndpoint? = nil
     var document: DeepSeekProviderRoutes
     var adapterVersion: String? = "0.10.1"
+    var failLoads = false
+
+    func set(failLoads: Bool) { self.failLoads = failLoads }
 
     func set(adapter: String?) { adapterVersion = adapter }
     func deepSeekAgentVersion() async throws -> String? { adapterVersion }
@@ -178,7 +181,10 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
 
     func set(_ document: DeepSeekProviderRoutes) { self.document = document }
 
-    func loadDeepSeekProviderRoutes() async throws -> DeepSeekProviderRoutes { document }
+    func loadDeepSeekProviderRoutes() async throws -> DeepSeekProviderRoutes {
+        if failLoads { throw APIError.transport("offline") }
+        return document
+    }
 
     func updateDeepSeekProviderRoutes(_ routes: [DeepSeekProviderRoute]?) async throws {
         updates.append(routes)
@@ -267,6 +273,40 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         #expect(await model.overwriteTheirs() == .saved)
         #expect(await fake.updates.count == 1)
         #expect(await fake.updates.first! == nil)
+    }
+
+    /// "Remove all anyway" approves clearing exactly the routes the conflict
+    /// showed. Its re-read failing keeps the conflict open — a later plain
+    /// Save stays refused — and the routes changing again re-asks.
+    @Test func aFailedRemoveAllAnywayKeepsTheConflictOpen() async {
+        let fake = FakeDeepSeekRoutes(DeepSeekProviderRoutes(path: Self.path, configured: true,
+                                                             routes: [DeepSeekProviderRoute(id: "a")]))
+        let model = DeepSeekRoutesModel(backend: fake, capabilities: await capabilities("0.50.1"))
+        await model.load()
+        model.draft[0].apiKeyEnv = "K"
+        let desktop = DeepSeekProviderRoutes(path: Self.path, configured: true,
+                                             routes: [DeepSeekProviderRoute(id: "a"), DeepSeekProviderRoute(id: "desktop")])
+        await fake.set(desktop)
+        #expect(await model.save(clearing: true) == .changedElsewhere)
+        await fake.set(failLoads: true)
+        guard case .failed = await model.overwriteTheirs() else { Issue.record("not failed"); return }
+        #expect(model.conflict == desktop)
+        #expect(model.conflictClears)
+        #expect(model.stored?.routes == [DeepSeekProviderRoute(id: "a")])
+        await fake.set(failLoads: false)
+        #expect(await model.save() == .changedElsewhere)
+        #expect(await fake.updates.isEmpty)
+        // Changed again since the conflict was shown: asked again, nothing written.
+        let again = DeepSeekProviderRoutes(path: Self.path, configured: true, routes: [DeepSeekProviderRoute(id: "third")])
+        await fake.set(again)
+        #expect(await model.overwriteTheirs() == .changedElsewhere)
+        #expect(model.conflict == again)
+        #expect(model.conflictClears)
+        #expect(await fake.updates.isEmpty)
+        #expect(await model.overwriteTheirs() == .saved)
+        #expect(await fake.updates.count == 1)
+        #expect(await fake.updates.first! == nil)
+        #expect(model.conflict == nil)
     }
 
     /// The bridge on the server was downgraded to a release that reads no
@@ -420,6 +460,42 @@ actor FakeDeepSeekRoutes: DeepSeekRoutesBackend {
         let sent = try #require(await backend.envWrites.last)
         #expect(sent.binding == nil)
         #expect(sent.env == ["DEEPSEEK_BASE_URL": "https://desk", "DEEPSEEK_API_KEY": "sk-desk"])
+    }
+
+    /// Switched from the provider to Custom with both fields left blank; the
+    /// desktop then saved its own pair. The prompt lists the pair too — a
+    /// blank draft would erase it.
+    @Test func aBlankCustomDraftAsksBeforeErasingADesktopPair() async throws {
+        let opened = try AgentFixtures.agent(.deepSeek, providerId: 3, protocol: "anthropic_messages",
+                                             env: ["DEEPSEEK_BASE_URL": "https://gw/anthropic", "DEEPSEEK_API_KEY": "sk-gw"])
+        let (backend, model) = await setUp(opened)
+        await backend.set(agents: [try AgentFixtures.agent(.deepSeek, env: ["DEEPSEEK_BASE_URL": "https://desk",
+                                                                            "DEEPSEEK_API_KEY": "sk-desk"])])
+        let request = save(opened, binding: .custom)
+        #expect(request.draftApiKey.isEmpty && request.draftBaseUrl.isEmpty)
+        #expect(await model.saveDeepSeek(request, ticket: nil) == .changedElsewhere([.binding, .deepSeekCredentials]))
+        #expect(await model.saveDeepSeek(request, ticket: nil, approved: [.binding]) == .changedElsewhere([.deepSeekCredentials]))
+        #expect(await backend.envWrites.isEmpty)
+    }
+
+    /// A key or endpoint typed under Custom and then left behind by picking a
+    /// provider again is not the user's edit.
+    @Test func fieldsLeftBehindInAnotherModeDontCount() {
+        let abandoned = DeepSeekSave.make(toProvider: true, opened: ("k", "https://a"), typed: ("k", "https://typed"),
+                                          bindingOrigin: nil, binding: .provider(id: 3))
+        #expect(abandoned.draftBaseUrl == "https://a")
+        let custom = DeepSeekSave.make(toProvider: false, opened: ("k", "https://a"), typed: ("k", "https://typed"),
+                                       bindingOrigin: nil, binding: .custom)
+        #expect(custom.draftBaseUrl == "https://typed")
+        var typed = AntigravityFormValues(method: .geminiApiKey, sandbox: true, geminiApiKey: "left-behind")
+        let opened = AntigravityFormValues(method: .oauthPersonal)
+        let bound = AntigravitySave.make(toProvider: true, opened: opened, typed: typed, bindingOrigin: nil,
+                                         binding: .provider(id: 7, protocolChoice: nil, levels: nil))
+        #expect(!bound.draft.googleDiffers(from: opened))
+        #expect(bound.draft.sandbox)
+        typed.sandbox = false
+        #expect(AntigravitySave.make(toProvider: false, opened: opened, typed: typed, bindingOrigin: nil,
+                                     binding: .google).draft.geminiApiKey == "left-behind")
     }
 
     /// Everything a save would overwrite is asked about in one prompt, and

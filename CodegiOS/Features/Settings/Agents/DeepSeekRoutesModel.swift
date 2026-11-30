@@ -92,11 +92,20 @@ final class DeepSeekRoutesModel {
         phase = .loaded
     }
 
-    /// Save the draft (pruned), or clear every route.
+    /// Save the draft (pruned), or clear every route — over the stored
+    /// routes this editor loaded. Refused while a conflict is open.
     func save(clearing: Bool = false) async -> SaveOutcome {
-        guard let backend, let basis = stored, !saving else { return .failed(String(localized: "No server selected.")) }
+        guard backend != nil, let basis = stored, !saving else { return .failed(String(localized: "No server selected.")) }
         guard conflict == nil else { return .changedElsewhere }
         guard clearing || canSave else { return .failed(issue?.message ?? String(localized: "Nothing to save.")) }
+        return await write(clearing: clearing, over: basis)
+    }
+
+    /// Write the draft, or no routes, if the document still holds `basis`.
+    /// A different document opens (or replaces) the conflict; only a write
+    /// that went through closes it.
+    private func write(clearing: Bool, over basis: DeepSeekProviderRoutes) async -> SaveOutcome {
+        guard let backend else { return .failed(String(localized: "No server selected.")) }
         saving = true
         defer { saving = false }
         do {
@@ -108,6 +117,8 @@ final class DeepSeekRoutesModel {
                 if fresh.error != nil {
                     // Unreadable now: nothing to overwrite safely.
                     adopt(fresh, ticket: self.ticket, keepDraft: false)
+                    conflict = nil
+                    conflictClears = false
                 } else {
                     conflict = fresh
                     conflictClears = clearing
@@ -123,6 +134,8 @@ final class DeepSeekRoutesModel {
             let routes = clearing ? nil : draft.map(DeepSeekRoutes.prune)
             try verify()
             try await backend.updateDeepSeekProviderRoutes(routes)
+            conflict = nil
+            conflictClears = false
             let after = try await backend.loadDeepSeekProviderRoutes()
             if isCurrent(ticket) { adopt(after, ticket: ticket, keepDraft: false) }
             return .saved
@@ -152,13 +165,16 @@ final class DeepSeekRoutesModel {
     /// explicit choice — with what was asked for when the conflict was found:
     /// the draft, or (from "Remove all routes") no routes at all. Re-read and
     /// checked against them again before writing.
+    ///
+    /// The approval covers exactly the routes shown in the conflict: the
+    /// write goes out only over that snapshot, and the conflict stays open
+    /// (the editor's own basis untouched) unless the write goes through — a
+    /// failed attempt can't leave a later plain Save free to overwrite.
     func overwriteTheirs() async -> SaveOutcome {
-        guard let conflict else { return .failed(String(localized: "Nothing to save.")) }
+        guard let snapshot = conflict, !saving else { return .failed(String(localized: "Nothing to save.")) }
         let clearing = conflictClears
-        stored = conflict
-        self.conflict = nil
-        conflictClears = false
-        return await save(clearing: clearing)
+        if !clearing, let issue { return .failed(issue.message) }
+        return await write(clearing: clearing, over: snapshot)
     }
 
     static var noRoutesMessage: String {

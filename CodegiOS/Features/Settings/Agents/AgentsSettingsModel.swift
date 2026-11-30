@@ -770,8 +770,8 @@ final class AgentsSettingsModel {
     ///   `DEEPSEEK_ACP_MODEL`.
     /// Conflicts — all found, listed together, written only once all are
     /// `approved`: the binding edited here and changed elsewhere; the pair
-    /// edited here while the pair the row shows now (blank while bound)
-    /// differs from the one the panel showed.
+    /// a Custom save over a pair the row shows now (blank while bound) that
+    /// differs from the one the panel showed — typed here or not.
     static func planDeepSeek(_ save: DeepSeekSave, latest: AcpAgentInfo, approved: Set<PanelConflict>,
                              backend: AgentSettingsBackend) async throws -> PanelPlan {
         let latestEnv = latest.env ?? [:]
@@ -783,9 +783,11 @@ final class AgentsSettingsModel {
         var found = Set<PanelConflict>()
         if saved != save.bindingOrigin { found.insert(.binding) }
         if case .custom = save.binding {
-            let edited = !save.draftApiKey.sameBytes(save.openedApiKey) || !save.draftBaseUrl.sameBytes(save.openedBaseUrl)
+            // Custom writes the phone's pair over whatever is stored — even
+            // a blank one: a pair changed since the panel opened is asked
+            // about, whether or not anything was typed.
             let now = DeepSeekConfig.shownPair(latest)
-            if edited, !now.key.sameBytes(save.openedApiKey) || !now.url.sameBytes(save.openedBaseUrl) {
+            if !now.key.sameBytes(save.openedApiKey) || !now.url.sameBytes(save.openedBaseUrl) {
                 found.insert(.deepSeekCredentials)
             }
         }
@@ -977,6 +979,16 @@ struct AntigravitySave: Sendable, Equatable {
     var bindingOrigin: ProviderBindingArgs?
     var binding: Binding
 
+    /// The save a panel's state asks for. Only the active mode's fields are
+    /// the user's: with a provider picked, Google fields edited and then
+    /// left behind go out as opened (the switches always count).
+    static func make(toProvider: Bool, opened: AntigravityFormValues, typed: AntigravityFormValues,
+                     bindingOrigin: ProviderBindingArgs?, binding: Binding) -> AntigravitySave {
+        var draft = typed
+        if toProvider { draft.takeGoogle(from: opened) }
+        return AntigravitySave(opened: opened, draft: draft, bindingOrigin: bindingOrigin, binding: binding)
+    }
+
     enum Binding: Sendable, Equatable {
         /// Nothing about the source edited: the row's binding as it is now.
         case untouched
@@ -1030,6 +1042,16 @@ struct DeepSeekSave: Sendable, Equatable {
     var draftBaseUrl: String
     var bindingOrigin: ProviderBindingArgs?
     var binding: Binding
+
+    /// The save a panel's state asks for. Only the active mode's fields are
+    /// the user's: with a provider picked, a key or endpoint typed and then
+    /// left behind goes out as opened.
+    static func make(toProvider: Bool, opened: (key: String, url: String), typed: (key: String, url: String),
+                     bindingOrigin: ProviderBindingArgs?, binding: Binding) -> DeepSeekSave {
+        let draft = toProvider ? opened : typed
+        return DeepSeekSave(openedApiKey: opened.key, openedBaseUrl: opened.url, draftApiKey: draft.key,
+                            draftBaseUrl: draft.url, bindingOrigin: bindingOrigin, binding: binding)
+    }
 
     enum Binding: Sendable, Equatable {
         case untouched

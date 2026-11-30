@@ -94,7 +94,7 @@ struct DeepSeekConfigSection: View {
         source == .provider ? DeepSeekConfig.isValidBaseUrl(providerUrl ?? "") : DeepSeekConfig.isValidBaseUrl(baseUrl)
     }
 
-    private var dirty: Bool { fieldsTouched || bindingEdit != .untouched }
+    private var dirty: Bool { (source == .custom && fieldsTouched) || bindingEdit != .untouched }
 
     private var saveBlocked: Bool {
         saving || !urlValid
@@ -225,8 +225,8 @@ struct DeepSeekConfigSection: View {
     /// fresh tap of Save).
     private func save(approved: Set<PanelConflict> = []) {
         self.approved = approved
-        let request = DeepSeekSave(openedApiKey: openedApiKey, openedBaseUrl: openedBaseUrl, draftApiKey: apiKey,
-                                   draftBaseUrl: baseUrl, bindingOrigin: openedBinding, binding: bindingEdit)
+        let request = DeepSeekSave.make(toProvider: source == .provider, opened: (openedApiKey, openedBaseUrl),
+                                        typed: (apiKey, baseUrl), bindingOrigin: openedBinding, binding: bindingEdit)
         let submitted = (apiKey, baseUrl, source, providerId)
         saving = true
         Task {

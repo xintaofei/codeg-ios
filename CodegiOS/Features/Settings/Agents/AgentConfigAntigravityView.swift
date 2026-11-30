@@ -684,7 +684,8 @@ struct AntigravityConfigSection: View {
     /// fresh tap of Save).
     private func save(approved: Set<PanelConflict> = []) {
         self.approved = approved
-        let request = AntigravitySave(opened: opened, draft: values, bindingOrigin: openedBinding, binding: bindingEdit)
+        let request = AntigravitySave.make(toProvider: source == .provider, opened: opened, typed: values,
+                                           bindingOrigin: openedBinding, binding: bindingEdit)
         let submitted = (values, source, providerId, protocolChoice, levelEdit)
         saving = true
         Task {
