@@ -102,13 +102,34 @@ extension PromptAdmission {
     /// as it was into an empty one, else above what was typed (its images
     /// first) — nothing on either side is dropped. `whole`: the composer is
     /// now that message alone, the only case it may count as restored.
+    ///
+    /// Idempotent: a composer already holding the message (its text, and
+    /// each of its images by content) is left as it is. Every image put in is
+    /// a fresh copy (its own id), so removing one never removes another.
     static func putBack(_ message: String, _ images: [Attachment], into draft: String,
                         _ attachments: [Attachment]) -> (draft: String, attachments: [Attachment], whole: Bool) {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if typed.isEmpty, attachments.isEmpty { return (message, images, true) }
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if holds(text: text, images: images, draft: typed, attachments: attachments) {
+            return (draft, attachments, typed == text && attachments.count == images.count)
+        }
+        let copies = images.map { Attachment(name: $0.name, mimeType: $0.mimeType, data: $0.data) }
+        if typed.isEmpty, attachments.isEmpty { return (message, copies, true) }
         let merged = text.isEmpty ? draft : (typed.isEmpty ? text : text + "\n\n" + draft)
-        return (merged, images + attachments, false)
+        return (merged, copies + attachments, false)
+    }
+
+    /// The composer already holds the message: its text (when it has any) and
+    /// every image, by content.
+    private static func holds(text: String, images: [Attachment], draft: String, attachments: [Attachment]) -> Bool {
+        guard !text.isEmpty || !images.isEmpty else { return true }
+        if !text.isEmpty, !draft.contains(text) { return false }
+        var remaining = attachments.map(\.data)
+        for image in images {
+            guard let index = remaining.firstIndex(of: image.data) else { return false }
+            remaining.remove(at: index)
+        }
+        return true
     }
 
     static func collapsed(_ text: String) -> String {

@@ -237,6 +237,10 @@ final class SessionDetailViewModel {
     /// looked up (older history may be paged). The composer waits — anything
     /// typed meanwhile would race the question coming back.
     private(set) var isRecoveringAsk = false
+    /// Asks whose parked question this screen already recovered. Recovery
+    /// runs once per screen: coming back (from a pushed screen) re-takes the
+    /// claim, but puts nothing back or sends nothing again.
+    @ObservationIgnored private var recoveredAsks: Set<Int> = []
     /// The selection an ask was set up with, for every connect this screen
     /// makes for it (the agent's defaults don't hold it).
     @ObservationIgnored private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
@@ -5346,6 +5350,14 @@ final class SessionDetailViewModel {
         guard let id = conversationID,
               var entry = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
                                       owner: attentionOwner) else { return }
+        // Already recovered here: the composer holds it (or the user moved
+        // on from it). Hold it again, nothing more.
+        if recoveredAsks.contains(id) {
+            claimedAsk = id
+            selectionOverride = (entry.agentType, entry.selection)
+            return
+        }
+        recoveredAsks.insert(id)
         let arrived = PendingAsk.promptArrived(in: detail)
         var mayHaveArrived = false
         isRecoveringAsk = true

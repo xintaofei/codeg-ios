@@ -383,19 +383,52 @@ import Testing
     @Test func intoAnEmptyComposerItIsTheWholeDraft() {
         let merged = PromptAdmission.putBack("> q\nwhy?", [one], into: "  ", [])
         #expect(merged.draft == "> q\nwhy?")
-        #expect(merged.attachments == [one])
+        #expect(merged.attachments.map(\.data) == [one.data])
         #expect(merged.whole)
     }
 
     @Test func besideTypedTextItGoesAboveAndIsNotClearable() {
         let merged = PromptAdmission.putBack("why?", [one], into: "follow-up", [two])
         #expect(merged.draft == "why?\n\nfollow-up")
-        #expect(merged.attachments == [one, two])
+        #expect(merged.attachments.map(\.data) == [one.data, two.data])
         #expect(!merged.whole)
         // An image alone beside typed text: the text stays as typed.
         let imageOnly = PromptAdmission.putBack("", [one], into: "follow-up", [])
         #expect(imageOnly.draft == "follow-up")
-        #expect(imageOnly.attachments == [one])
+        #expect(imageOnly.attachments.map(\.data) == [one.data])
         #expect(!imageOnly.whole)
+    }
+}
+
+/// Round 6: putting a message back twice (a screen coming back to its own
+/// recovery) adds nothing, and every image put in is its own copy.
+@MainActor
+@Suite struct PutBackIdempotenceTests {
+    private let shot = Codeg.Attachment(name: "shot", mimeType: "image/png", data: Data([5, 6]))
+
+    @Test func aSecondPutBackOfTheSameMessageAddsNothing() {
+        let first = PromptAdmission.putBack("why?", [shot], into: "", [])
+        let again = PromptAdmission.putBack("why?", [shot], into: first.draft, first.attachments)
+        #expect(again.draft == first.draft)
+        #expect(again.attachments == first.attachments)
+        #expect(again.whole)
+        // Beside typed text too.
+        let beside = PromptAdmission.putBack("why?", [shot], into: "follow-up", [])
+        let besideAgain = PromptAdmission.putBack("why?", [shot], into: beside.draft, beside.attachments)
+        #expect(besideAgain.draft == beside.draft)
+        #expect(besideAgain.attachments.count == 1)
+        #expect(!besideAgain.whole)
+    }
+
+    @Test func everyPutBackImageIsAFreshCopy() {
+        let merged = PromptAdmission.putBack("", [shot], into: "", [])
+        #expect(merged.attachments.count == 1)
+        #expect(merged.attachments[0].data == shot.data)
+        #expect(merged.attachments[0].id != shot.id)
+        // The same image again, beside a copy already there, by content:
+        // nothing added — and two copies never share an id.
+        let twoShots = PromptAdmission.putBack("", [shot, shot], into: "", merged.attachments)
+        #expect(twoShots.attachments.count == 3)
+        #expect(Set(twoShots.attachments.map(\.id)).count == 3)
     }
 }
