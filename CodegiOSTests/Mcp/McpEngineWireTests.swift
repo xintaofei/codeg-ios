@@ -127,7 +127,7 @@ import Testing
         #expect(env == ["ROOT_DIR": "/tmp"])
         #expect(servers.servers[2].definition == nil)
         let toml = try McpFixtures.snippet(McpFixtures.snippetToml)
-        #expect(McpJSONDraft.reading(toml) == .definition(.stdio(command: "uvx", args: ["srv"], env: [:])))
+        #expect(McpJSONDraft.reading(toml) == .definition(.stdio(command: "uvx", args: ["srv"], env: [:]), problems: []))
         let unknown = try McpFixtures.snippet(McpFixtures.snippetUnknown)
         #expect(McpJSONDraft.reading(unknown) == .problems([McpIssue(code: "snippet_unrecognized")]))
         #expect(McpJSONDraft.reading(servers) == .several)
@@ -140,5 +140,37 @@ import Testing
             #expect(app.displayName != id || id == "pi")
             #expect(app.agentType != nil)
         }
+    }
+
+    /// Review #3: `headers` given as a list is read as no headers, with
+    /// `invalid_headers` — the reading carries the problem so the editor
+    /// stops before preflight, and a pasted entry like it starts unticked.
+    @Test func aDefinitionReadWithProblemsSaysSo() throws {
+        let snippet = try McpFixtures.snippet(#"""
+        {"format":"json_server","servers":[{"key":null,"definition":{"type":"http","url":"https://h"},
+          "extra":{},"problems":[{"code":"invalid_headers","field":"headers"}]}],"problems":[]}
+        """#)
+        #expect(McpJSONDraft.reading(snippet)
+            == .definition(.http(url: "https://h", headers: [:]), problems: [McpIssue(code: "invalid_headers", field: "headers")]))
+        #expect(McpPaste.choices(snippet) == [McpPasteChoice(name: "", chosen: false)])
+    }
+
+    /// Review #4: an issue's detail never shows a parser's source excerpt or
+    /// a credential; the message, position and paths stay.
+    @Test func detailsAreScrubbed() {
+        let toml = """
+        TOML parse error at line 3, column 9
+          |
+        3 | token = "ghp_abcdef"
+          |         ^
+        invalid string in /h/.codex/config.toml
+        """
+        #expect(McpText.safeDetail(toml) == "TOML parse error at line 3, column 9\ninvalid string in /h/.codex/config.toml")
+        #expect(McpText.safeDetail("request failed: Authorization: Bearer abc.def") == "request failed: Authorization: ••••••••")
+        #expect(McpText.safeDetail("sent Bearer abc to the gateway") == "sent Bearer •••••••• to the gateway")
+        #expect(McpText.safeDetail("api_key = \"s3cret\" rejected") == "api_key = •••••••• rejected")
+        #expect(McpText.safeDetail("value sk-live-123 refused") == "value •••••••• refused")
+        #expect(McpText.safeDetail("EACCES: /h/.gemini/settings.json") == "EACCES: /h/.gemini/settings.json")
+        #expect(McpText.safeDetail("  |\n  ^^^ ") == nil)
     }
 }

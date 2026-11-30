@@ -45,6 +45,10 @@ private struct McpDialogFrame<Content: View>: View {
     let canReview: Bool
     let review: () -> Void
     let commit: () -> Void
+    /// Throw the user's version away and start again from what the agents
+    /// hold now (the editor reloads the definition); nil to only close.
+    var startOver: (() -> Void)? = nil
+    let keepMine: () -> Void
     @ViewBuilder var content: () -> Content
     @Environment(\.dismiss) private var dismiss
 
@@ -54,11 +58,7 @@ private struct McpDialogFrame<Content: View>: View {
                 CodegBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if flow.notice == .drifted {
-                            Label("This server was changed elsewhere. Review it again.", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.caption).foregroundStyle(Theme.warning)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        if !flow.driftedAgents.isEmpty { driftNotice }
                         content()
                             .disabled(flow.step != .input)
                             .opacity(flow.step == .input ? 1 : 0.6)
@@ -82,6 +82,30 @@ private struct McpDialogFrame<Content: View>: View {
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(flow.step == .saving)
+    }
+
+    /// What changed elsewhere, and the two ways on: keep this version (it
+    /// will replace what's there now) or start over from what's there.
+    private var driftNotice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text("Changed elsewhere since this opened, in \(McpText.list(flow.driftedAgents.map(McpText.agent))). Saving now would replace what's there now.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
+            .font(.caption).foregroundStyle(Theme.warning)
+            HStack(spacing: 10) {
+                Button("Keep my version", action: keepMine)
+                    .codegGlassButtonStyle().tint(Theme.accent)
+                Button(startOver == nil ? "Close" : "Start over") {
+                    if let startOver { startOver() } else { dismiss() }
+                }
+                .codegGlassButtonStyle().tint(Theme.textSecondary)
+            }
+        }
+        .padding(12)
+        .background(Theme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 }
 
@@ -145,6 +169,11 @@ private struct McpEditorSheet: View {
     @State private var parsing = false
     @State private var readError: [String] = []
     @State private var parsed: McpDefinition?
+    /// The text was read with problems: what the engine made of it, until
+    /// the user corrects the text or accepts it as read.
+    @State private var readWithIssues: (definition: McpDefinition, issues: [McpIssue])?
+    /// The text whose problematic reading the user accepted.
+    @State private var acceptedText: String?
 
     init(model: McpSettingsModel, flow: McpFlow, editing: (key: String, fingerprint: String)?) {
         self.model = model
@@ -192,7 +221,8 @@ private struct McpEditorSheet: View {
         McpDialogFrame(
             title: isEdit ? (origin?.letter.map { Text("Edit definition \($0) of \(key)") } ?? Text("Edit \(key)"))
                           : Text("Add an MCP server"),
-            flow: flow, canReview: canReview, review: review, commit: commit
+            flow: flow, canReview: canReview, review: review, commit: commit,
+            startOver: isEdit ? reloadFromAgents : nil, keepMine: keepMine
         ) {
             if !isEdit {
                 EditorSection(title: "Name",
@@ -215,11 +245,32 @@ private struct McpEditorSheet: View {
                     .frame(minHeight: 180)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .onChange(of: text) { _, _ in readError = []; parsed = nil }
+                    .onChange(of: text) { _, _ in readError = []; parsed = nil; readWithIssues = nil }
             }
             ForEach(readError, id: \.self) { message in
                 Text(verbatim: message).font(.caption).foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let read = readWithIssues {
+                EditorSection(title: "Read with problems") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(read.issues.enumerated()), id: \.offset) { _, issue in
+                            Text(verbatim: McpText.issue(issue, .snippet)).font(.caption).foregroundStyle(Theme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("This is what would be written. Fix the JSON, or use it as read.")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 11)
+                    McpDefinitionView(definition: read.definition)
+                    Button("Use it as read") {
+                        acceptedText = text
+                        readWithIssues = nil
+                        review()
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 16).padding(.bottom, 11)
+                }
             }
             if let inventory = model.model {
                 EditorSection(title: "Apply to",
@@ -250,33 +301,53 @@ private struct McpEditorSheet: View {
             case .problems(let issues):
                 readError = issues.isEmpty ? [String(localized: "This is not a server definition.")]
                     : issues.map { McpText.issue($0, .snippet) }
-            case .definition(let definition):
+            case .definition(let definition, let issues):
+                // Read with problems (headers given as a list…): not what
+                // was typed — shown, and saved only once accepted as read.
+                if !issues.isEmpty, acceptedText != text {
+                    readWithIssues = (definition, issues)
+                    return
+                }
                 parsed = definition
-                await model.review(flow, build: build, drifted: drifted)
+                await model.review(flow, build: build(definition))
             }
         }
     }
 
     private func commit() {
-        Task { await model.commit(flow, build: build, drifted: drifted) }
+        guard let parsed else { return }
+        Task { await model.commit(flow, build: build(parsed)) }
     }
 
-    private var build: (McpModel) -> [McpOp]? {
-        { [parsed, targets, trimmedKey, isEdit] inventory in
-            guard let parsed else { return nil }
+    private func keepMine() {
+        model.keepMyVersion(flow)
+        review()
+    }
+
+    /// Start over on the definition the edited one's agents hold now.
+    private func reloadFromAgents() {
+        guard let editing, let inventory = model.model, let server = inventory.server(editing.key) else { return }
+        let agents = Set(origin?.snapshot.keys.map { $0 } ?? [])
+        guard let holder = server.holders.first(where: { agents.contains($0.info.id) && $0.group != nil }),
+              let index = holder.group else { return }
+        let group = server.groups[index]
+        text = group.definition.prettyJSON
+        origin = McpEditorOrigin(server: server, group: group)
+        targets = Set(group.holders.compactMap { $0.info.known ? $0.info.agent : nil })
+        flow.opened = inventory.inventory
+        flow.notice = nil
+    }
+
+    private func build(_ definition: McpDefinition) -> (McpModel) -> [McpOp]? {
+        { [targets, trimmedKey, isEdit] inventory in
             let agents = inventory.agents.compactMap { info -> McpAppType? in
                 guard info.known, targets.contains(info.agent),
-                      McpRules.setTargetBlock(info, transport: parsed.transport, key: trimmedKey,
+                      McpRules.setTargetBlock(info, transport: definition.transport, key: trimmedKey,
                                               rules: inventory.rules, newKey: isEdit) == nil else { return nil }
                 return info.agent
             }
-            return McpOps.set(trimmedKey, parsed, agents)
+            return McpOps.set(trimmedKey, definition, agents)
         }
-    }
-
-    private var drifted: ((McpModel) -> Bool)? {
-        guard let origin, let editing else { return nil }
-        return { inventory in origin.drift(inventory.server(editing.key)) != nil }
     }
 }
 
@@ -298,7 +369,7 @@ private struct McpPasteSheet: View {
 
     var body: some View {
         McpDialogFrame(title: Text("Paste configuration"), flow: flow, canReview: canReview,
-                       review: review, commit: commit) {
+                       review: review, commit: commit, keepMine: keepMine) {
             if let snippet, let inventory = model.model {
                 servers(snippet, inventory)
                 EditorSection(title: "Add to") {
@@ -358,6 +429,11 @@ private struct McpPasteSheet: View {
                         }
                         if let definition = server.definition {
                             McpDefinitionView(definition: definition)
+                        }
+                        // Read with problems: unticked to start with, and saying why.
+                        ForEach(Array(server.problems.enumerated()), id: \.offset) { _, issue in
+                            Text(verbatim: McpText.issue(issue, .snippet)).font(.caption).foregroundStyle(Theme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         if let issue = McpPaste.issue(snippet, choices, index, inventory.rules) {
                             Text(verbatim: issue == .repeated ? String(localized: "Another server here has the same name.")
@@ -425,6 +501,10 @@ private struct McpPasteSheet: View {
 
     private func review() { Task { await model.review(flow, build: build) } }
     private func commit() { Task { await model.commit(flow, build: build) } }
+    private func keepMine() {
+        model.keepMyVersion(flow)
+        review()
+    }
 }
 
 // MARK: - Rename / remove
@@ -454,7 +534,7 @@ private struct McpRenameSheet: View {
         let kept = (inventory?.server(key)?.holderAgentIds ?? []).filter { id in !renamed.contains { $0.rawValue == id } }
         McpDialogFrame(title: Text("Rename \(key)"), flow: flow,
                        canReview: problem == nil && trimmed != key && !renamed.isEmpty,
-                       review: review, commit: commit) {
+                       review: review, commit: commit, keepMine: keepMine) {
             EditorSection(title: "New name",
                           footer: "Every agent that has it is renamed together, so it stays one server.") {
                 FieldRow(label: "New name") {
@@ -483,6 +563,10 @@ private struct McpRenameSheet: View {
 
     private func review() { Task { await model.review(flow, build: build) } }
     private func commit() { Task { await model.commit(flow, build: build) } }
+    private func keepMine() {
+        model.keepMyVersion(flow)
+        review()
+    }
 }
 
 /// Remove a server from the ticked agents (all that can take it, by
@@ -503,7 +587,8 @@ private struct McpRemoveSheet: View {
     var body: some View {
         let removable = model.model.map { McpRules.editableHolders($0, key: key) } ?? []
         McpDialogFrame(title: Text("Remove \(key)"), flow: flow,
-                       canReview: !agents.intersection(removable).isEmpty, review: review, commit: commit) {
+                       canReview: !agents.intersection(removable).isEmpty, review: review, commit: commit,
+                       keepMine: keepMine) {
             EditorSection(title: "Remove from", footer: "Agents left unticked keep it.") {
                 ForEach(Array(removable.enumerated()), id: \.element) { index, agent in
                     if index > 0 { Divider().overlay(Theme.hairline) }
@@ -532,6 +617,10 @@ private struct McpRemoveSheet: View {
 
     private func review() { Task { await model.review(flow, build: build) } }
     private func commit() { Task { await model.commit(flow, build: build) } }
+    private func keepMine() {
+        model.keepMyVersion(flow)
+        review()
+    }
 }
 
 // MARK: - A switch's question

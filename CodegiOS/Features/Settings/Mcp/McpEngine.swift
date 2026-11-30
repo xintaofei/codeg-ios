@@ -556,7 +556,10 @@ enum McpPasteIssue: Hashable, Sendable {
 
 enum McpPaste {
     static func choices(_ snippet: McpSnippet) -> [McpPasteChoice] {
-        snippet.servers.map { McpPasteChoice(name: $0.key ?? "", chosen: $0.definition != nil) }
+        // An entry the engine read with problems (headers that weren't a
+        // map, an args list with non-text) starts unticked: what would be
+        // written isn't quite what was pasted.
+        snippet.servers.map { McpPasteChoice(name: $0.key ?? "", chosen: $0.definition != nil && $0.problems.isEmpty) }
     }
 
     static func issue(_ snippet: McpSnippet, _ choices: [McpPasteChoice], _ index: Int, _ rules: McpKeyRules) -> McpPasteIssue? {
@@ -666,7 +669,11 @@ enum McpJSONDraft {
 
     /// The one definition the parsed text holds, or why not.
     enum Reading: Equatable {
-        case definition(McpDefinition)
+        /// With the problems the engine found reading it — e.g. `headers`
+        /// given as a list, read as no headers (`invalid_headers`). A reading
+        /// with problems is not what was typed: shown, and saved only once
+        /// the user accepts it as read.
+        case definition(McpDefinition, problems: [McpIssue])
         /// Not a server — the engine's problems say why.
         case problems([McpIssue])
         /// The text names several servers: use Paste for that.
@@ -676,9 +683,52 @@ enum McpJSONDraft {
     static func reading(_ snippet: McpSnippet) -> Reading {
         if snippet.servers.count > 1 { return .several }
         if let server = snippet.servers.first {
-            if let definition = server.definition { return .definition(definition) }
+            if let definition = server.definition {
+                return .definition(definition, problems: server.problems + snippet.problems)
+            }
             return .problems(server.problems + snippet.problems)
         }
         return .problems(snippet.problems)
+    }
+}
+
+// MARK: - Drift
+
+/// Whether what a dialog writes over has changed since it opened. Every
+/// (agent, key) an op touches — the rename target too — is compared in the
+/// inventory the dialog opened on and the one on show now, ABSENT ones
+/// included: a server added elsewhere under the name being created, a
+/// definition replaced, an entry removed. The engine's basis only says a file
+/// changed; this says the user's own target did.
+enum McpDrift {
+    /// What `agent` holds under `key`: each entry's fingerprint (or, for an
+    /// entry Codeg can't describe, its problems and fields), in file order;
+    /// `[]` when absent; nil when the agent isn't listed or its file can't
+    /// be read.
+    static func state(_ inventory: McpInventory, agent: McpAppType, key: String) -> [String]? {
+        guard let row = inventory.agents.first(where: { $0.agent == agent }), row.config.status != "unreadable" else {
+            return nil
+        }
+        return row.entries.filter { $0.key == key }.map { entry in
+            entry.fingerprint
+                ?? "undescribed:\(entry.problems.map(\.code))\(JSONValue.object(entry.extra).canonicalString)"
+        }
+    }
+
+    static func targets(_ ops: [McpOp]) -> [(agent: McpAppType, key: String)] {
+        ops.flatMap { op -> [(agent: McpAppType, key: String)] in
+            if case .rename(let newKey) = op.action { return [(op.agent, op.key), (op.agent, newKey)] }
+            return [(op.agent, op.key)]
+        }
+    }
+
+    /// The agents whose touched entries differ, each once, in op order.
+    static func changedAgents(_ ops: [McpOp], opened: McpInventory, now: McpInventory) -> [McpAppType] {
+        var seen = Set<McpAppType>()
+        return targets(ops).compactMap { target in
+            guard state(opened, agent: target.agent, key: target.key) != state(now, agent: target.agent, key: target.key),
+                  seen.insert(target.agent).inserted else { return nil }
+            return target.agent
+        }
     }
 }

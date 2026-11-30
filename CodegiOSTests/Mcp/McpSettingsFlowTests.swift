@@ -79,16 +79,30 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
 
     // MARK: Gating
 
-    @Test func unknownVersionSendsNoApply() async throws {
+    /// Review #9: the engine's minimum is the app's, and a server without it
+    /// 501s — so behind a proxy that blocks /health, MCP still writes once
+    /// the inventory has been read on the current connection.
+    @Test func unknownVersionStillWrites() async throws {
         let (model, server, caps) = try await loaded(nil)
         #expect(caps.state(.mcpEngine) == .unknown)
-        #expect(model.model != nil)   // reads go ahead
-        #expect(model.writeTicket != nil)
-        #expect(await model.requestSwitch(key: "github", agent: "claude_code") == nil)
-        #expect(model.rowWrites.values.first?.state != .saving)
-        let flow = McpFlow(ticket: try #require(model.writeTicket))
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.queue(try McpFixtures.result(McpFixtures.preflightReady), try McpFixtures.result(McpFixtures.applied))
         await model.review(flow, build: Self.removeCodex)
-        #expect(flow.failure == CapabilityGateError.versionUnknown.localizedDescription)
+        #expect(flow.failure == nil && flow.canCommit)
+        await model.commit(flow, build: Self.removeCodex)
+        #expect(await server.applies.map(\.preflight) == [true, false])
+        #expect(flow.result?.isSaved == true)
+    }
+
+    @Test func noInventoryNoWrite() async throws {
+        let server = McpServerStub(try McpFixtures.decodedInventory())
+        await server.set(error: APIError.transport("down"))
+        let caps = await caps(nil)
+        let model = McpSettingsModel(backend: server, capabilities: caps)
+        await model.load()
+        #expect(model.writeTicket == nil)
+        let flow = McpFlow(ticket: try #require(caps.ticket()))
+        await model.review(flow, build: Self.removeCodex)
         #expect(await server.applies.isEmpty)
     }
 
@@ -116,17 +130,17 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(await server.applies.allSatisfy(\.preflight))
     }
 
-    /// The re-check after a socket drop holds writes until /health answers.
-    @Test func awaitingRecheckHoldsTheCommit() async throws {
+    /// A /health re-read in flight (socket dropped) doesn't hold MCP: the
+    /// connection is still the one the inventory was read on.
+    @Test func aRecheckInFlightDoesntHoldTheCommit() async throws {
         let (model, server, caps) = try await loaded()
         let flow = McpFlow(ticket: try #require(model.writeTicket))
-        await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
+        await server.queue(try McpFixtures.result(McpFixtures.preflightReady), try McpFixtures.result(McpFixtures.applied))
         await model.review(flow, build: Self.removeCodex)
-        caps.fetchTask?.cancel()
         caps.connectionLost(identity: Self.a)
         #expect(caps.awaitingRecheck)
         await model.commit(flow, build: Self.removeCodex)
-        #expect(await server.applies.count == 1)
+        #expect(await server.applies.count == 2)
     }
 
     // MARK: Review and commit
@@ -171,23 +185,86 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(!flow.canCommit)
     }
 
-    /// The definition being edited is what changed: back to editing, the
-    /// user decides — no second preflight.
-    @Test func driftedDefinitionGoesBackToEditing() async throws {
-        let (model, server, _) = try await loaded()
-        let github = try #require(model.model?.server("github"))
-        let origin = McpEditorOrigin(server: github, group: github.groups[0])
-        let flow = McpFlow(ticket: try #require(model.writeTicket))
-        await server.queue(try McpFixtures.result(McpFixtures.changedElsewhere))
-        // Meanwhile the desktop changed Claude's github.
-        let changed = McpInventory(agents: [McpAgentInventory(
-            agent: .claudeCode, config: McpConfigFile(path: "/h/.claude.json", basis: "b2"),
-            entries: [McpEntry(key: "github", definition: .stdio(command: "new", args: [], env: [:]))])])
-        await server.set(changed)
-        await model.review(flow, build: { _ in McpOps.set("github", .stdio(command: "x", args: [], env: [:]), [.claudeCode]) },
-                           drifted: { origin.drift($0.server("github")) != nil })
-        #expect(flow.step == .input && flow.notice == .drifted)
+    // MARK: Drift (review #2)
+
+    private static func inventory(_ rows: [McpAgentInventory]) -> McpInventory { McpInventory(agents: rows) }
+    private static func row(_ agent: McpAppType, basis: String = "b", _ entries: [McpEntry]) -> McpAgentInventory {
+        McpAgentInventory(agent: agent, config: McpConfigFile(path: "/\(agent.rawValue)", basis: basis),
+                          transports: ["stdio", "http"], canDisable: true, entries: entries)
+    }
+    private static let mine = McpDefinition.stdio(command: "mine", args: [], env: [:])
+    private static let theirs = McpDefinition.stdio(command: "theirs", args: [], env: [:])
+
+    /// The desktop added a server under the name being created, after the
+    /// dialog opened: the review stops and names the agent, nothing is sent
+    /// until the user keeps their version.
+    @Test func aServerAddedElsewhereUnderTheNewNameStopsTheReview() async throws {
+        let server = McpServerStub(Self.inventory([Self.row(.codex, []), Self.row(.gemini, [])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.theirs)]),
+                                         Self.row(.gemini, [])]))
+        await model.load()
+        let build: (McpModel) -> [McpOp]? = { _ in McpOps.set("fs", Self.mine, [.codex, .gemini]) }
+        await model.review(flow, build: build)
+        #expect(flow.notice == .drifted([.codex]) && flow.step == .input)
+        #expect(await server.applies.isEmpty)
+        // Kept on purpose: now the newer basis may be used.
+        model.keepMyVersion(flow)
+        await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
+        await model.review(flow, build: build)
+        #expect(await server.applies.first?.basis == ["codex": "b2", "gemini": "b"])
+    }
+
+    @Test func removeOfADefinitionReplacedElsewhereStops() async throws {
+        let server = McpServerStub(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine)])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.theirs)])]))
+        await model.load()
+        await model.review(flow, build: { McpOps.remove("fs", McpRules.editableHolders($0, key: "fs")) })
+        #expect(flow.notice == .drifted([.codex]))
+        #expect(await server.applies.isEmpty)
+    }
+
+    /// Changes to entries the dialog doesn't touch are not its business.
+    @Test func otherEntriesChangingDontStopIt() async throws {
+        let server = McpServerStub(Self.inventory([Self.row(.codex, [McpEntry(key: "fs", definition: Self.mine)])]))
+        let model = McpSettingsModel(backend: server, capabilities: await caps("0.50.1"))
+        await model.load()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.set(Self.inventory([Self.row(.codex, basis: "b2", [McpEntry(key: "fs", definition: Self.mine),
+                                                                         McpEntry(key: "other", definition: Self.theirs)])]))
+        await model.load()
+        await server.queue(try McpFixtures.result(McpFixtures.preflightReady))
+        await model.review(flow, build: { _ in McpOps.remove("fs", [.codex]) })
+        #expect(flow.notice == nil)
         #expect(await server.applies.count == 1)
+    }
+
+    /// A preflight's changed_elsewhere re-reads — and when that shows the
+    /// target itself changed, it stops instead of re-preflighting.
+    @Test func theRetryChecksForDriftToo() async throws {
+        let (model, server, _) = try await loaded()
+        let flow = McpFlow(ticket: try #require(model.writeTicket), opened: model.model?.inventory)
+        await server.queue(try McpFixtures.result(McpFixtures.changedElsewhere))
+        var changed = try McpFixtures.decodedInventory()
+        changed = McpInventory(agents: changed.agents.map { row in
+            row.agent == .codex ? Self.row(.codex, basis: "b9", [McpEntry(key: "github", definition: Self.theirs)]) : row
+        })
+        await server.set(changed)
+        await model.review(flow, build: Self.removeCodex)
+        #expect(flow.notice == .drifted([.codex]))
+        #expect(await server.applies.count == 1)
+    }
+
+    @Test func renameChecksItsTargetName() throws {
+        let opened = Self.inventory([Self.row(.codex, [McpEntry(key: "old", definition: Self.mine)])])
+        let now = Self.inventory([Self.row(.codex, [McpEntry(key: "old", definition: Self.mine),
+                                                    McpEntry(key: "new", definition: Self.theirs)])])
+        #expect(McpDrift.changedAgents(McpOps.rename("old", to: "new", [.codex]), opened: opened, now: now) == [.codex])
     }
 
     @Test func commitChangedElsewhereReviewsAgain() async throws {
@@ -250,11 +327,28 @@ private struct HealthDown: LocalizedError { var errorDescription: String? { "dow
         #expect(await server.applies.first?.ops == [McpOp(agent: .codex, key: "github", action: .remove)])
     }
 
+    /// Review #5: a switch that failed part-way keeps the engine's per-agent
+    /// result — backup paths included — after the refresh, even once the row
+    /// is gone from the inventory.
+    @Test func aPartWaySwitchFailureKeepsItsResult() async throws {
+        let (model, server, _) = try await loaded()
+        await server.queue(try McpFixtures.result(McpFixtures.writeFailed))
+        await server.set(McpInventory(agents: []))   // the refresh no longer lists it
+        _ = await model.requestSwitch(key: "github", agent: "claude_code")
+        let failed = try #require(model.failedRows.first)
+        #expect(failed.agent == "claude_code" && failed.key == "github")
+        #expect(failed.result?.agents.flatMap(\.backupPaths).count == 3)
+        #expect(failed.result?.agents.map(\.status).contains("restore_skipped") == true)
+        #expect(model.model?.server("github") == nil)
+        model.dismissRow(agent: "claude_code", key: "github")
+        #expect(model.failedRows.isEmpty)
+    }
+
     @Test func aBusySwitchSaysSo() async throws {
         let (model, server, _) = try await loaded()
         await server.queue(try McpFixtures.result(McpFixtures.busy))
         _ = await model.requestSwitch(key: "github", agent: "claude_code")
-        guard case .failed(let message)? = model.rowWrites[McpSettingsModel.rowID("claude_code", "github")]?.state else {
+        guard case .failed(let message, _)? = model.rowWrites[McpSettingsModel.rowID("claude_code", "github")]?.state else {
             Issue.record("no failure"); return
         }
         #expect(message == McpSettingsModel.rowFailure(try McpFixtures.result(McpFixtures.busy)))

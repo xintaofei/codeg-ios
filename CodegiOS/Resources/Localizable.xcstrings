@@ -1,6 +1,72 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Changed elsewhere since this opened, in %@. Saving now would replace what's there now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开之后，%@ 里的内容已在别处被修改。现在保存会替换那里现在的内容。"
+          }
+        }
+      }
+    },
+    "Keep my version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留我的版本"
+          }
+        }
+      }
+    },
+    "Start over" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新开始"
+          }
+        }
+      }
+    },
+    "Read with problems" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "识别时发现问题"
+          }
+        }
+      }
+    },
+    "This is what would be written. Fix the JSON, or use it as read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下面是将会写入的内容。请修正 JSON，或按识别结果使用。"
+          }
+        }
+      }
+    },
+    "Use it as read" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按识别结果使用"
+          }
+        }
+      }
+    },
     "The saved key is only used at the provider's saved addresses. Enter the API key to fetch models from this one." : {
       "extractionState" : "manual",
       "localizations" : {

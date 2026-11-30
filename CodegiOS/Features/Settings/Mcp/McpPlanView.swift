@@ -144,7 +144,9 @@ struct McpResultView: View {
             Text(verbatim: (issue.key.map { "\($0): " } ?? "") + McpText.issue(issue, context))
                 .font(.caption).foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
-            if let detail = issue.detail, !detail.isEmpty {
+            // Never the raw detail: a parser's source excerpt can quote a
+            // secret from the file (`McpText.safeDetail`).
+            if let detail = McpText.safeDetail(issue.detail) {
                 Text(verbatim: detail).font(.mono(10)).foregroundStyle(Theme.textTertiary)
                     .lineLimit(3).textSelection(.enabled)
             }

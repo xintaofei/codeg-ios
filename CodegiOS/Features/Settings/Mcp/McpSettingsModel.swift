@@ -24,12 +24,17 @@ final class McpFlow {
     enum Notice: Equatable {
         /// Shown again because a file changed after it was read.
         case changedElsewhere
-        /// The definition being edited changed elsewhere since the editor
-        /// opened: back to editing, the user decides.
-        case drifted
+        /// What these agents hold under a name this dialog writes changed
+        /// since it opened (an entry added, removed or redefined elsewhere):
+        /// nothing goes out until the user keeps their version or starts over.
+        case drifted([McpAppType])
     }
 
     let ticket: ServerCapabilities.ReadingTicket
+    /// The inventory when the dialog opened: what every entry it touches is
+    /// measured against before each review (`McpDrift`). Moved to the current
+    /// inventory only when the user keeps their version.
+    var opened: McpInventory?
     var step: Step = .input
     var plan: McpPlan?
     var preflight: McpApplyResult?
@@ -39,7 +44,15 @@ final class McpFlow {
     var notice: Notice?
     var request = 0
 
-    init(ticket: ServerCapabilities.ReadingTicket) { self.ticket = ticket }
+    init(ticket: ServerCapabilities.ReadingTicket, opened: McpInventory? = nil) {
+        self.ticket = ticket
+        self.opened = opened
+    }
+
+    var driftedAgents: [McpAppType] {
+        if case .drifted(let agents)? = notice { return agents }
+        return []
+    }
 
     /// The save can go: a preflight that says everything would be written,
     /// or a save the lock turned away, to try again.
@@ -93,9 +106,10 @@ struct McpSwitchQuestion: Identifiable {
 /// `changed_elsewhere`. Replaces the retired `mcp_scan_local` /
 /// `mcp_upsert_local_server` / `mcp_remove_server` page.
 ///
-/// Every write is version-gated (`ServerFeature.mcpEngine`) and verified
-/// against the reading its inventory — and so its basis — was listed under;
-/// an answer that lands under a reading that has moved on is dropped.
+/// Every write is verified against the reading its inventory — and so its
+/// basis — was listed under, and refused on a server known to lack the
+/// engine (`ensureWritable`); an answer that lands under a reading that has
+/// moved on is dropped.
 @MainActor
 @Observable
 final class McpSettingsModel {
@@ -114,12 +128,31 @@ final class McpSettingsModel {
         var generation = 0
     }
 
-    struct RowWrite: Equatable {
-        enum State: Equatable {
+    struct RowWrite: Hashable, Identifiable {
+        enum State: Hashable {
             case saving
-            case failed(String)
+            /// Why it wasn't saved, and the engine's own per-agent result when
+            /// there is one — kept until dismissed, whatever the inventory
+            /// shows after: a part-way failure's `restore_failed` /
+            /// `restore_skipped` and backup paths are how to recover.
+            case failed(String, result: McpApplyResult?)
         }
+        let agent: String
+        let key: String
         var state: State
+
+        var result: McpApplyResult? {
+            if case .failed(_, let result) = state { return result }
+            return nil
+        }
+
+        var id: String { McpSettingsModel.rowID(agent, key) }
+    }
+
+    /// The switch writes that failed, newest last, for the banners.
+    var failedRows: [RowWrite] {
+        rowWrites.values.filter { if case .failed = $0.state { return true }; return false }
+            .sorted { ($0.key, $0.agent) < ($1.key, $1.agent) }
     }
 
     private(set) var phase: Phase = .loading
@@ -141,7 +174,7 @@ final class McpSettingsModel {
 
     var model: McpModel? { listing.model }
 
-    static func rowID(_ agent: String, _ key: String) -> String { "\(agent)\u{1F}\(key)" }
+    nonisolated static func rowID(_ agent: String, _ key: String) -> String { "\(agent)\u{1F}\(key)" }
 
     // MARK: Readings
 
@@ -170,14 +203,23 @@ final class McpSettingsModel {
     }
 
     /// A write may go out under `ticket`: the selected server is still the
-    /// one it was decided against, its version is confirmed to have the
-    /// engine, and the inventory on show (whose basis the write carries) was
-    /// read under that same connection.
+    /// one it was decided against, and the inventory on show (whose basis the
+    /// write carries) was read under that same connection.
+    ///
+    /// The version need NOT be confirmed: the engine's minimum is the app's
+    /// minimum, and a server without it answers every engine route with
+    /// codeg's own 501 — nothing an older server would misread as something
+    /// else. So a successful `mcp_inventory` on the current identity is
+    /// enough, and the page keeps working behind a proxy that blocks
+    /// `/health`. Only a server KNOWN to be below the minimum (or whose
+    /// engine 501'd) is refused.
     func ensureWritable(_ ticket: ServerCapabilities.ReadingTicket) throws {
         guard let caps = capabilities else { throw CapabilityGateError.versionUnknown }
         try caps.verify(ticket.snapshot)
-        guard serves(ticket), listing.ticket?.snapshot == ticket.snapshot else { throw CapabilityGateError.identityChanged }
-        _ = try caps.gate(.mcpEngine)
+        guard serves(ticket), listing.ticket?.snapshot == ticket.snapshot, listing.model != nil else {
+            throw CapabilityGateError.identityChanged
+        }
+        if caps.state(.mcpEngine) == .unsupported { throw CapabilityGateError.unsupported(.mcpEngine) }
     }
 
     // MARK: Loading
@@ -265,10 +307,10 @@ final class McpSettingsModel {
         guard let backend else { return }
         let id = Self.rowID(agent.rawValue, key)
         do { try ensureWritable(ticket) } catch {
-            rowWrites[id] = RowWrite(state: .failed(error.localizedDescription))
+            rowWrites[id] = RowWrite(agent: agent.rawValue, key: key, state: .failed(error.localizedDescription, result: nil))
             return
         }
-        rowWrites[id] = RowWrite(state: .saving)
+        rowWrites[id] = RowWrite(agent: agent.rawValue, key: key, state: .saving)
         let body = McpApplyBody(basis: basis.map { [agent.rawValue: $0] } ?? [:], ops: [op], preflight: false)
         var outcome: Result<McpApplyResult, Error>
         do { outcome = .success(try await backend.mcpApply(body)) } catch { outcome = .failure(error) }
@@ -276,17 +318,23 @@ final class McpSettingsModel {
         // have been someone else's save.
         await load()
         guard isCurrent(ticket) else {
-            rowWrites[id] = nil
+            // Another server now: but a write that left a file changed is
+            // still worth knowing about.
+            if case .success(let result) = outcome, !result.isSaved, result.agents.contains(where: \.changedFile) {
+                rowWrites[id] = RowWrite(agent: agent.rawValue, key: key, state: .failed(Self.rowFailure(result), result: result))
+            } else {
+                rowWrites[id] = nil
+            }
             return
         }
         switch outcome {
         case .success(let result) where result.isSaved:
             rowWrites[id] = nil
         case .success(let result):
-            rowWrites[id] = RowWrite(state: .failed(Self.rowFailure(result)))
+            rowWrites[id] = RowWrite(agent: agent.rawValue, key: key, state: .failed(Self.rowFailure(result), result: result))
         case .failure(let error):
             capabilities?.markUnsupported(route: "mcp_apply", after: error, sentUnder: ticket.snapshot)
-            rowWrites[id] = RowWrite(state: .failed(McpText.failure(error)))
+            rowWrites[id] = RowWrite(agent: agent.rawValue, key: key, state: .failed(McpText.failure(error), result: nil))
         }
     }
 
@@ -302,6 +350,9 @@ final class McpSettingsModel {
         case "busy":
             return String(localized: "Not saved: another save was in progress.")
         default:
+            if result.outcome == "write_failed" {
+                return McpText.headline(.writeFailed, committed: true)
+            }
             let reason = result.agents.lazy.flatMap(\.issues).first.map { McpText.issue($0, .op) }
             return reason.map { String(localized: "Not saved: \($0)") } ?? String(localized: "Not saved.")
         }
@@ -310,17 +361,21 @@ final class McpSettingsModel {
     // MARK: Dialogs
 
     /// Show what a dialog would write: a preflight, built against the
-    /// inventory on show. If a file changed since it was read, read them
-    /// again and ask once more, saying why — unless the definition being
-    /// edited is itself what changed (`drifted`): then back to editing.
+    /// inventory on show. First, every entry the ops touch is compared with
+    /// what it was when the dialog opened (`McpDrift`): one added, removed or
+    /// redefined elsewhere stops it, naming the agents, until the user keeps
+    /// their version (`keepMyVersion`) — a newer basis is never used to write
+    /// over a change the user hasn't seen. If a file changed since it was
+    /// read, read them again and ask once more, saying why.
     func review(_ flow: McpFlow, notice: McpFlow.Notice? = nil, retry: Bool = true,
-                build: (McpModel) -> [McpOp]?, drifted: ((McpModel) -> Bool)? = nil) async {
+                build: (McpModel) -> [McpOp]?) async {
         guard let backend else { return }
         do { try ensureWritable(flow.ticket) } catch {
             flow.failure = error.localizedDescription
             return
         }
         guard let model, let ops = build(model), !ops.isEmpty else { return }
+        if stopsOnDrift(flow, ops, model) { return }
         let plan = McpPlan(ops: ops, inventory: model.inventory)
         flow.request += 1
         let request = flow.request
@@ -336,12 +391,7 @@ final class McpSettingsModel {
             if preflight.outcome == "changed_elsewhere", retry {
                 await load()
                 guard flow.request == request else { return }
-                if let drifted, let now = self.model, drifted(now) {
-                    flow.step = .input
-                    flow.notice = .drifted
-                    return
-                }
-                await review(flow, notice: .changedElsewhere, retry: false, build: build, drifted: drifted)
+                await review(flow, notice: .changedElsewhere, retry: false, build: build)
                 return
             }
             flow.preflight = preflight
@@ -352,9 +402,33 @@ final class McpSettingsModel {
         }
     }
 
+    /// Back to editing, naming the agents, when an entry the ops touch is no
+    /// longer what the dialog opened on.
+    private func stopsOnDrift(_ flow: McpFlow, _ ops: [McpOp], _ model: McpModel) -> Bool {
+        guard let opened = flow.opened else { return false }
+        let changed = McpDrift.changedAgents(ops, opened: opened, now: model.inventory)
+        guard !changed.isEmpty else { return false }
+        flow.request += 1
+        flow.step = .input
+        flow.plan = nil
+        flow.preflight = nil
+        flow.result = nil
+        flow.notice = .drifted(changed)
+        return true
+    }
+
+    /// The user saw what changed elsewhere and keeps their version: the
+    /// inventory on show becomes what the dialog is measured against.
+    func keepMyVersion(_ flow: McpFlow) {
+        guard let model else { return }
+        flow.opened = model.inventory
+        flow.notice = nil
+    }
+
     /// Save what the review showed, with the basis the preflight found. A
-    /// file changed in between is not written: read again and review again.
-    func commit(_ flow: McpFlow, build: @escaping (McpModel) -> [McpOp]?, drifted: ((McpModel) -> Bool)? = nil) async {
+    /// file changed in between is not written: read again and review again
+    /// (which checks for drift first).
+    func commit(_ flow: McpFlow, build: @escaping (McpModel) -> [McpOp]?) async {
         guard let backend, flow.canCommit, let plan = flow.plan else { return }
         do { try ensureWritable(flow.ticket) } catch {
             flow.failure = error.localizedDescription
@@ -375,12 +449,7 @@ final class McpSettingsModel {
         guard flow.request == request else { return }
         switch outcome {
         case .success(let result) where result.outcome == "changed_elsewhere":
-            if let drifted, let now = model, drifted(now) {
-                flow.step = .input
-                flow.notice = .drifted
-                return
-            }
-            await review(flow, notice: .changedElsewhere, build: build, drifted: drifted)
+            await review(flow, notice: .changedElsewhere, build: build)
         case .success(let result):
             flow.step = .result
             flow.result = result

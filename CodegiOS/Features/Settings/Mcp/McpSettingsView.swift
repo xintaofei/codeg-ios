@@ -17,9 +17,10 @@ struct McpSettingsView: View {
     }
 
     /// Writes can be decided now: the inventory's reading is current and the
-    /// engine's version is confirmed.
+    /// server isn't known to lack the engine (an unknown version is fine —
+    /// see `McpSettingsModel.ensureWritable`).
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        guard capabilities?.state(.mcpEngine) == .supported else { return nil }
+        guard capabilities?.state(.mcpEngine) != .unsupported else { return nil }
         return model.writeTicket
     }
 
@@ -62,7 +63,7 @@ struct McpSettingsView: View {
 
     private func open(_ kind: McpSheetRoute.Kind) {
         guard let ticket = writeTicket else { return }
-        sheet = McpSheetRoute(kind: kind, flow: McpFlow(ticket: ticket))
+        sheet = McpSheetRoute(kind: kind, flow: McpFlow(ticket: ticket, opened: model.model?.inventory))
     }
 
     @ViewBuilder
@@ -94,6 +95,7 @@ struct McpSettingsView: View {
                     RefreshErrorBanner(message: error, retry: { Task { await model.load() } },
                                        dismiss: { model.refreshError = nil })
                 }
+                McpRowFailureBanners(model: model, key: nil)
                 // One agent's file being unreadable hides only its servers.
                 ForEach(inventory.agents.filter { $0.unreadable || ($0.editBlock?.isProblem ?? false) }, id: \.id) { info in
                     McpFileProblemBanner(info: info)
@@ -126,8 +128,14 @@ private struct McpFileProblemBanner: View {
     let info: McpAgentInfo
 
     private var reason: String {
-        if let block = info.editBlock { return McpText.block(block) }
-        return info.inventory.config.reason.map { McpText.issue($0, .file) } ?? ""
+        let text = info.editBlock.map(McpText.block) ?? info.inventory.config.reason.map { McpText.issue($0, .file) } ?? ""
+        // The parser's own words (line, column), with any source excerpt dropped.
+        let issue: McpIssue? = info.inventory.config.reason ?? {
+            if case .related(_, let reason)? = info.editBlock { return reason }
+            return nil
+        }()
+        guard let detail = McpText.safeDetail(issue?.detail) else { return text }
+        return "\(text) (\(detail))"
     }
 
     var body: some View {
@@ -233,7 +241,7 @@ struct McpServerDetailView: View {
     @Environment(ServerCapabilities.self) private var capabilities: ServerCapabilities?
 
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        guard capabilities?.state(.mcpEngine) == .supported else { return nil }
+        guard capabilities?.state(.mcpEngine) != .unsupported else { return nil }
         return model.writeTicket
     }
 
@@ -246,6 +254,7 @@ struct McpServerDetailView: View {
                         if let capabilities, writeTicket == nil {
                             ServerVersionNotice(capabilities: capabilities, scope: .all)
                         }
+                        McpRowFailureBanners(model: model, key: key)
                         definitions(server, inventory)
                         if !server.undescribed.isEmpty { undescribed(server) }
                         agents(server, inventory)
@@ -255,8 +264,14 @@ struct McpServerDetailView: View {
                     .padding(.vertical, 12)
                 }
             } else {
-                EmptyStateView(icon: "questionmark.folder", title: "Server not found",
-                               message: "It may have been renamed or removed. The list shows what every agent has now.")
+                VStack(spacing: 14) {
+                    // A switch that failed part-way stays explained even when
+                    // its server is gone from the list.
+                    McpRowFailureBanners(model: model, key: key)
+                        .padding(.horizontal, Theme.Layout.screenHMargin)
+                    EmptyStateView(icon: "questionmark.folder", title: "Server not found",
+                                   message: "It may have been renamed or removed. The list shows what every agent has now.")
+                }
             }
         }
         .navigationTitle(Text(verbatim: key))
@@ -269,7 +284,7 @@ struct McpServerDetailView: View {
 
     private func open(_ kind: McpSheetRoute.Kind) {
         guard let ticket = writeTicket else { return }
-        sheet = McpSheetRoute(kind: kind, flow: McpFlow(ticket: ticket))
+        sheet = McpSheetRoute(kind: kind, flow: McpFlow(ticket: ticket, opened: model.model?.inventory))
     }
 
     // MARK: Definitions
@@ -378,7 +393,7 @@ struct McpServerDetailView: View {
                         .disabled(toggle.action == nil || writeTicket == nil)
                 }
             }
-            if case .failed(let message)? = write?.state {
+            if case .failed(let message, _)? = write?.state {
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: message).font(.caption).foregroundStyle(Theme.danger)
                         .fixedSize(horizontal: false, vertical: true)
@@ -484,5 +499,65 @@ struct McpDefinitionView: View {
                     .textSelection(.enabled)
             }
         }
+    }
+}
+
+/// Switch writes that didn't save, each until dismissed — kept apart from the
+/// inventory, so one that left a file changed (`restore_failed` /
+/// `restore_skipped`) stays explained after a refresh, even once its row or
+/// its server is gone. "Details" shows the engine's per-agent result, backup
+/// paths included. `key` nil: all of them.
+struct McpRowFailureBanners: View {
+    let model: McpSettingsModel
+    let key: String?
+    @State private var details: McpSettingsModel.RowWrite?
+
+    var body: some View {
+        let rows = model.failedRows.filter { key == nil || $0.key == key }
+        if !rows.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(rows, id: \.self) { row in banner(row) }
+            }
+            .sheet(item: $details) { row in
+                NavigationStack {
+                    ScrollView {
+                        if let result = row.result {
+                            McpResultView(result: result, committed: true).padding(16)
+                        }
+                    }
+                    .background(CodegBackground())
+                    .navigationTitle(Text(verbatim: row.key))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { details = nil } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func banner(_ row: McpSettingsModel.RowWrite) -> some View {
+        let message: String = if case .failed(let text, _) = row.state { text } else { "" }
+        return VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(verbatim: "\(McpText.agent(McpAppType(rawValue: row.agent))) · \(row.key): \(message)")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.danger)
+            HStack(spacing: 14) {
+                if row.result != nil {
+                    Button("Details") { details = row }
+                }
+                Button("Dismiss") { model.dismissRow(agent: row.agent, key: row.key) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 }

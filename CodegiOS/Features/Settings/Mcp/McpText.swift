@@ -202,6 +202,37 @@ enum McpText {
         }
     }
 
+    /// An issue's technical `detail`, fit to show: a parser's source
+    /// excerpt (`3 | token = "…"` and the `^^^` under it) is dropped — it can
+    /// quote a secret straight from the file — and what still looks like a
+    /// credential is masked (a bearer / basic / token value, a known key
+    /// prefix, a `secret_name = value` pair). Codes, messages, line and
+    /// column, and paths stay. Nil when nothing is left.
+    static func safeDetail(_ detail: String?) -> String? {
+        guard let detail else { return nil }
+        let kept = detail.components(separatedBy: .newlines).filter { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { return false }
+            // A gutter (`|`, `3 |`) or caret line from a TOML / JSON / YAML parser.
+            if t.range(of: #"^\d*\s*\|"#, options: .regularExpression) != nil { return false }
+            if t.range(of: #"^[\^~\s]+$"#, options: .regularExpression) != nil { return false }
+            return true
+        }
+        var text = kept.joined(separator: "\n")
+        let rules: [(String, String)] = [
+            (#"(?i)\b(bearer|basic|token)\s+[^\s"',;]+"#, "$1 \(McpSecrets.mask)"),
+            (#"(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_\-]+"#, McpSecrets.mask),
+            (#"(?i)\b([\w.-]*(?:key|token|secret|passw(?:or)?d|credential|auth|cookie)[\w.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|(?:(?i:bearer|basic|token)\s+)?[^\s,;]+)"#,
+             "$1$2\(McpSecrets.mask)"),
+        ]
+        for (pattern, template) in rules {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            text = re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// A request that never reached the engine (a non-2xx answer).
     static func failure(_ error: Error) -> String {
         if let api = error as? APIError, api.isNotImplemented {
