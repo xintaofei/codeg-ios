@@ -181,6 +181,20 @@ private actor ProvidersServer: ModelProvidersBackend {
         #expect(await server.listed.count == 1)
     }
 
+    /// Compared on the text, never decoded: `%2F` is not `/`. An unchanged
+    /// saved URL always matches, and an internationalised host compares
+    /// case-aside like any other.
+    @Test func urlMatchingKeepsEncodingAndHandlesIDN() {
+        #expect(!ProviderEditing.isSavedUrl("https://gw.example/team/a/v1", ["https://gw.example/team%2Fa/v1"]))
+        #expect(!ProviderEditing.isSavedUrl("https://gw.example/team%2fa/v1", ["https://gw.example/team%2Fa/v1"]))
+        #expect(ProviderEditing.isSavedUrl(" https://gw.example/team%2Fa/v1 ", ["https://gw.example/team%2Fa/v1"]))
+        #expect(ProviderEditing.isSavedUrl("weird value", ["weird value"]))
+        #expect(ProviderEditing.isSavedUrl("https://模型.Example/v1", ["https://模型.example/v1/"]))
+        #expect(!ProviderEditing.isSavedUrl("https://模型.example/V1", ["https://模型.example/v1"]))
+        #expect(!ProviderEditing.isSavedUrl("https://gw.example/v1?a=%2F", ["https://gw.example/v1?a=/"]))
+        #expect(!ProviderEditing.isSavedUrl("", [""]))
+    }
+
     // MARK: The list
 
     @Test func filterByFormat() {

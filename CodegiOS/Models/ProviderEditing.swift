@@ -29,28 +29,46 @@ enum ProviderEditing {
         endpoints.first { !$0.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.protocol.isKnown }
     }
 
-    /// A base URL as compared with a saved one: trimmed, without trailing
-    /// slashes on the path, the scheme and host case-insensitive — the path
-    /// and query are compared as written (`/V1` is not `/v1`).
+    /// A base URL as compared with a saved one, worked on the text itself
+    /// (no decoding: `%2F` stays `%2F`, never `/`): trimmed; the scheme and
+    /// host lower-cased (an internationalised host as typed, lower-cased the
+    /// same way); the path's literal trailing slashes dropped; the path and
+    /// query otherwise exactly as written.
     static func normalizedUrl(_ url: String) -> String {
         let text = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var components = URLComponents(string: text), let scheme = components.scheme, components.host != nil else {
-            var bare = text
-            while bare.hasSuffix("/") { bare.removeLast() }
-            return bare
+        guard let schemeEnd = text.range(of: "://"),
+              text[..<schemeEnd.lowerBound].range(of: #"^[A-Za-z][A-Za-z0-9+.-]*$"#, options: .regularExpression) != nil
+        else { return trimTrailingSlashes(text) }
+        let scheme = text[..<schemeEnd.lowerBound].lowercased()
+        let afterScheme = text[schemeEnd.upperBound...]
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? afterScheme.endIndex
+        let authority = afterScheme[..<authorityEnd]
+        // Credentials before the host keep their case; the host doesn't.
+        let host: String
+        if let at = authority.lastIndex(of: "@") {
+            host = String(authority[...at]) + authority[authority.index(after: at)...].lowercased()
+        } else {
+            host = authority.lowercased()
         }
-        components.scheme = scheme.lowercased()
-        components.host = components.host?.lowercased()
-        var path = components.path
-        while path.hasSuffix("/") { path.removeLast() }
-        components.path = path
-        return components.string ?? text
+        let rest = afterScheme[authorityEnd...]
+        let pathEnd = rest.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? rest.endIndex
+        return scheme + "://" + host + trimTrailingSlashes(String(rest[..<pathEnd])) + rest[pathEnd...]
+    }
+
+    private static func trimTrailingSlashes(_ text: String) -> String {
+        var out = text
+        while out.hasSuffix("/") { out.removeLast() }
+        return out
     }
 
     /// `url` is one of `savedUrls`, as `normalizedUrl` compares them.
     static func isSavedUrl(_ url: String, _ savedUrls: [String]) -> Bool {
-        let target = normalizedUrl(url)
-        return !target.isEmpty && savedUrls.contains { normalizedUrl($0) == target }
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        // An unchanged saved URL always matches, however it is written.
+        if savedUrls.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) { return true }
+        let target = normalizedUrl(trimmed)
+        return savedUrls.contains { normalizedUrl($0) == target }
     }
 
     /// The URLs a provider row is saved with (its endpoints; a V1 row's URL).
